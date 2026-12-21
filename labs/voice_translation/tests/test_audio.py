@@ -175,6 +175,40 @@ class AudioTests(unittest.TestCase):
                                 with self.assertRaises(ValueError):
                                     StreamingSegmenter().feed(model)
 
+    def test_terminal_resampled_continuation_refusal_is_atomic(self):
+        limit = 2**63 - 1
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        for rate in rates:
+            for channels in (1, 2):
+                shape = lambda n: (n,) if channels == 1 else (n, channels)
+                n = rate // 50 + 3
+                count = rate * 120 // 1000
+                first = frame(np.full(shape(n), 0.125, dtype=np.float32),
+                              rate=rate, seq=limit - 1, start=limit - count, capture=10.0)
+                last = frame(np.full(shape(count - n), -0.25, dtype=np.float32),
+                             rate=rate, seq=limit, start=limit - count + n,
+                             capture=10.0 + n / rate)
+                ref = StreamingSegmenter(target_ms=400, max_ms=400)
+                self.assertEqual(ref.feed(first), [])
+                expected = ref.feed(last) + ref.flush()
+                self.assertEqual(len(expected), 1)
+                self.assertEqual(expected[0].pcm, first.pcm + last.pcm)
+                self.assertEqual(expected[0].source_start_frame + expected[0].source_frame_count,
+                                 limit)
+                for target in rates:
+                    if target == rate:
+                        continue
+                    with self.subTest(rate=rate, channels=channels, target=target):
+                        poison = dataclasses.replace(last, pcm=encode_pcm(
+                            np.full(shape(last.frames), 0.75, dtype=np.float32)))
+                        derived = resample_frame(poison, target, mono=True)
+                        trial = StreamingSegmenter(target_ms=400, max_ms=400)
+                        self.assertEqual(trial.feed(first), [])
+                        with self.assertRaisesRegex(ValueError, "original capture"):
+                            trial.feed(derived)
+                        self.assertEqual(trial.feed(last) + trial.flush(), expected)
+                        self.assertEqual(trial.flush(), [])
+
     def test_pcm_duration_limit_resampling_at_exact_boundary(self):
         for source_rate in (8000, 22050, 48000):
             for channels in (1, 2):
