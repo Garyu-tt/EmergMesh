@@ -182,6 +182,8 @@ class WireCodec:
             if type(packet.rendered) is not bool:
                 raise ValueError("rendered must be boolean")
             f = packet.frame
+            if packet.rendered and f.source_start_frame + packet.source_frames >= 2**63:
+                raise ValueError("invalid source sample span")
             if not packet.rendered and (f.sample_rate != SAMPLE_RATE
                     or f.source_sample_rate != SAMPLE_RATE or f.source_frame_count != f.frames):
                 raise ValueError("Opus capture requires original canonical 48 kHz PCM")
@@ -339,6 +341,11 @@ class WireCodec:
         if fields[4] != SAMPLE_RATE or fields[3] not in (1, 2):
             raise ValueError("Opus wire must describe 48 kHz mono/stereo")
         metadata = decode_packet(header + b"\0" * (valid * fields[3] * 2))
+        # Rendered packets carry a separate capture span, which can exceed
+        # the useful decoded sample count. Validate it before touching state.
+        if (metadata.rendered and
+                metadata.frame.source_start_frame + metadata.source_frames >= 2**63):
+            raise ValueError("invalid source sample span")
         return metadata, valid, pre_skip
 
     def identity(self, data: bytes) -> tuple[str, int, bool]:

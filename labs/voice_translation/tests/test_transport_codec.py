@@ -71,6 +71,40 @@ class OptionalTransportTests(unittest.TestCase):
         with tc.WireCodec() as pcm:
             self.assertEqual(pcm.identity(encode_packet(source)), ("incoming", 1, True))
 
+    def test_rendered_source_span_overflow_refused_before_codec_state(self):
+        # Valid PCM/Opus payload length but the authoritative capture span
+        # exceeds the representable source position. No native codec call.
+        for valid in (1, 648, 960):
+            for channels in (1, 2):
+                start = 2**63 - 1 - valid
+                source = packet(bytes(valid * channels * 2), channels=channels,
+                                rendered=True, source_frames=valid + 1,
+                                start=start)
+                header = encode_packet(source)[:HEADER.size]
+                envelope = tc.MAGIC + header + tc.TRIM.pack(valid, 960-valid) + bytes(1)
+                with self.subTest(valid=valid, channels=channels):
+                    with mock.patch.object(tc, "OpusDecoder") as decoder, \
+                         mock.patch.object(tc, "OpusEncoder") as encoder, \
+                         tc.WireCodec("opus") as transport:
+                        transport.reset("incoming", 0)
+                        original = transport._directions["incoming"]
+                        for operation in (transport.identity, transport.duration,
+                                          transport.decode):
+                            with self.assertRaisesRegex(ValueError, "source sample span"):
+                                operation(envelope)
+                            self.assertIs(transport._directions["incoming"], original)
+                        with self.assertRaisesRegex(ValueError, "source sample span"):
+                            transport.encode(source)
+                        self.assertIs(transport._directions["incoming"], original)
+                        decoder.assert_not_called()
+                        encoder.assert_not_called()
+                        fields = list(HEADER.unpack(header))
+                        fields[8] = valid
+                        good = tc.MAGIC + HEADER.pack(*fields) + envelope[4+HEADER.size:]
+                        self.assertEqual(transport.identity(good), ("incoming", 1, True))
+                        self.assertEqual(transport.duration(good), valid / 48000)
+                        self.assertIs(transport._directions["incoming"], original)
+
     def test_missing_soxr_is_explicit_for_native_tts(self):
         with mock.patch.dict(sys.modules, {"soxr": None}), tc.WireCodec("opus") as transport:
             source = packet(tone(480, 24000), rate=24000, rendered=True, source_frames=1000)
