@@ -943,14 +943,16 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(expected[0].capture_monotonic, 60.0)
                     self.assertEqual(expected[0].source_start_frame, 1234)
                     self.assertEqual(expected[0].sequence, 0)
-                    for rejected in ((bad_rate,), (bad_span,), (bad_rate, bad_span, bad_rate)):
+                    sequences = ((bad_rate,), (bad_span,), (bad_rate, bad_span, bad_rate))
+                    for rejected, flush_before in ((r, f) for r in sequences for f in (False, True)):
                         trial = StreamingSegmenter(context_ms=80)
                         trial.feed(other)
                         trial.reset()
                         for bad in rejected:
                             with self.assertRaises(ValueError):
                                 trial.feed(bad)
-                        self.assertEqual(trial.flush(), [])
+                        if flush_before:
+                            self.assertEqual(trial.flush(), [])
                         self.assertEqual(trial.feed(fresh) + trial.flush(), expected)
                         self.assertEqual(trial.flush(), [])
 
