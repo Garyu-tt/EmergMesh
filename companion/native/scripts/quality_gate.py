@@ -75,10 +75,11 @@ def digest(value, length: int, label: str) -> str:
     return value
 
 
-def sha(path: Path, expected_bytes: int | None = None) -> str:
+def sha(path: Path, expected_bytes: int | None = None, *, expected_metadata=None) -> str:
     with path.open("rb") as stream:
         if expected_bytes is None:
             return hashlib.file_digest(stream, "sha256").hexdigest()
+        opened = file_signature(os.fstat(stream.fileno())) if expected_metadata is not None else None
         # The stat check is not a read budget: a file can grow after stat.
         # Read at most the declared bytes plus one EOF probe, in chunks.
         digest = hashlib.sha256()
@@ -89,6 +90,9 @@ def sha(path: Path, expected_bytes: int | None = None) -> str:
             digest.update(block)
             remaining -= len(block)
         need(not stream.read(1), f"Evidence hash/size mismatch: {path}")
+        if expected_metadata is not None:
+            need(opened == file_signature(expected_metadata) == file_signature(os.fstat(stream.fileno())),
+                 f"{path} changed after evidence verification (open file identity)")
         return digest.hexdigest()
 
 
@@ -233,7 +237,7 @@ def application_identity(application: Path) -> tuple[str, int]:
     need(stat.S_ISREG(initial.st_mode) and size > 0,
          "Application must be a nonempty regular non-symlink file")
     try:
-        checksum = sha(application, size)
+        checksum = sha(application, size, expected_metadata=initial)
         final = application.lstat()
     except (GateError, OSError) as error:
         raise GateError("Application changed during hashing") from error
@@ -306,7 +310,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         seen_resolved.add(resolved)
         if metadata.st_ino:
             seen_files.add(file_id)
-        need(metadata.st_size == entry["bytes"] and sha(path, entry["bytes"]) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
+        need(metadata.st_size == entry["bytes"] and sha(path, entry["bytes"], expected_metadata=metadata) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
         # Hash equality alone cannot establish that the file used for the
         # alias check is still the same file after reading.
         try:

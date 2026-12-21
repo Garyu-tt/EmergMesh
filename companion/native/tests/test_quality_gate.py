@@ -61,7 +61,7 @@ class QualityGateTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="em-quality-gate-")
         self.addCleanup(self.temporary.cleanup)
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.application = self.root / "app.exe"
         self.application.write_bytes(b"not a PE; validator fixture only")
         self.lock = self.root / "EXOUI.lock.json"
@@ -104,6 +104,23 @@ class QualityGateTests(unittest.TestCase):
                     finally:
                         target.write_bytes(original)
                     self.assertEqual(gate.json_bytes(target), original)
+
+    def test_hash_refuses_a_different_open_file_with_identical_bytes(self):
+        original_open = Path.open
+        self.application = self.application.resolve()
+        evidence = (self.manifest.parent / "recording.json").resolve()
+        for target in (self.application, evidence):
+            alias = target.with_suffix(".alternate")
+            alias.write_bytes(target.read_bytes())
+            for mode in ("candidate", "stable"):
+                with self.subTest(target=target.name, mode=mode):
+                    def redirect(path, *args, **kwargs):
+                        return original_open(alias if path == target and args == ("rb",) else path, *args, **kwargs)
+                    with patch.object(Path, "open", redirect):
+                        with self.assertRaisesRegex(gate.GateError, "Application changed|changed after evidence"):
+                            self.evaluate(mode=mode)
+            alias.unlink()
+        self.assertTrue(self.evaluate(mode="stable")["stable_eligible"])
 
     def test_application_growth_during_hash_is_refused_in_all_modes(self):
         original = self.application.read_bytes()
@@ -237,6 +254,8 @@ class QualityGateTests(unittest.TestCase):
                 return self
             def __exit__(self, *args):
                 self.stream.close()
+            def fileno(self):
+                return self.stream.fileno()
             def readable(self):
                 return True
             def read(self, n=-1):
@@ -447,8 +466,8 @@ class QualityGateTests(unittest.TestCase):
         self.manifest.write_bytes(original)
         receipt = self.manifest.parent / "build_receipt.json"
         digest = gate.sha
-        def mutate_receipt_after_hash(path, expected_bytes=None):
-            value = digest(path, expected_bytes)
+        def mutate_receipt_after_hash(path, expected_bytes=None, **kwargs):
+            value = digest(path, expected_bytes, **kwargs)
             if path == receipt:
                 path.write_bytes(b"different receipt after evidence hash")
             return value
