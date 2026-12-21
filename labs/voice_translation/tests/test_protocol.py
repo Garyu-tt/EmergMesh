@@ -59,6 +59,19 @@ class ProtocolTests(unittest.TestCase):
         for ascii_only in (False, True):
             self.assertEqual(decode_control(json.dumps(valid, ensure_ascii=ascii_only)), valid)
 
+    def test_control_rejects_raw_surrogates_with_protocol_error(self):
+        for codepoint in (0xd800, 0xdfff):
+            char = chr(codepoint)
+            for raw in ('{"x":"' + char + '"}', '{"' + char + '":0}'):
+                with self.subTest(codepoint=codepoint, raw=repr(raw)):
+                    with self.assertRaisesRegex(ValueError, "invalid Unicode scalar string") as caught:
+                        decode_control(raw)
+                    self.assertIs(type(caught.exception), ValueError)
+        # A character-count excess already proves an oversized UTF-8 message.
+        with self.assertRaisesRegex(ValueError, "oversized"):
+            decode_control('{"x":"' + 'a' * MAX_JSON + chr(0xd800) + '"}')
+        self.assertEqual(decode_control('{"x":"😀"}'), {"x": "😀"})
+
     def test_control_duplicate_keys_after_unicode_unescaping(self):
         for raw in (r'{"x":1,"\u0078":2}',
                     r'{"nested":[{"😀":1,"\ud83d\ude00":2}]}',

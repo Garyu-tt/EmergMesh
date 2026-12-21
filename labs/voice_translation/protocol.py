@@ -78,7 +78,14 @@ def decode_packet(data: bytes) -> AudioPacket:
 
 
 def decode_control(text: str) -> dict:
-    if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_JSON:
+    # UTF-8 uses at least one byte per character; avoid encoding unbounded input.
+    if not isinstance(text, str) or len(text) > MAX_JSON:
+        raise ValueError("oversized control")
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise ValueError("invalid Unicode scalar string") from error
+    if size > MAX_JSON:
         raise ValueError("oversized control")
     def scalar_string(value):
         # JSON escapes can produce lone UTF-16 surrogates despite valid UTF-8 input.
