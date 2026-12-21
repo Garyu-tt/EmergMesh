@@ -1,0 +1,18 @@
+{
+  "repository": "Garyu-tt/EmergMesh",
+  "description": "Experimental distributed infrastructure and native Companion workspace for devices, services and people. Recorded demo UI; live integrations are separately qualified.",
+  "homepage": "https://github.com/Garyu-tt",
+  "topics": [
+    "distributed-systems",
+    "infrastructure",
+    "native-ui",
+    "companion",
+    "exoui",
+    "emergmesh",
+    "systems-programming"
+  ],
+  "social_preview": "docs/assets/brand/emergmesh-social.svg",
+  "upload_png_sha256": "c72eb8f8565af42947297e70f3b094a9f519e51fa971ebab93cf16c42f511e86",
+  "application_status": "prepared; final application recorded in the presentation PR",
+  "visibility": "public"
+}
