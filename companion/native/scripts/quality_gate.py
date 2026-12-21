@@ -57,9 +57,21 @@ def digest(value, length: int, label: str) -> str:
     return value
 
 
-def sha(path: Path) -> str:
+def sha(path: Path, expected_bytes: int | None = None) -> str:
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        if expected_bytes is None:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+        # The stat check is not a read budget: a file can grow after stat.
+        # Read at most the declared bytes plus one EOF probe, in chunks.
+        digest = hashlib.sha256()
+        remaining = expected_bytes
+        while remaining:
+            block = stream.read(min(remaining, 256 * 1024))
+            need(bool(block), f"Evidence hash/size mismatch: {path}")
+            digest.update(block)
+            remaining -= len(block)
+        need(not stream.read(1), f"Evidence hash/size mismatch: {path}")
+        return digest.hexdigest()
 
 
 def unique_object(pairs):
@@ -238,7 +250,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         seen_resolved.add(resolved)
         if metadata.st_ino:
             seen_files.add(file_id)
-        need(metadata.st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
+        need(metadata.st_size == entry["bytes"] and sha(path, entry["bytes"]) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
         evidence[identity], files[identity] = entry, path
     def verified_json(field: str, kind: str):
         identity = document[field]

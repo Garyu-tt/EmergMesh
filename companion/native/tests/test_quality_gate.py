@@ -123,6 +123,42 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaises(gate.StableBlocked):
             self.evaluate(mode="stable")
 
+    def test_evidence_growth_after_stat_is_read_within_declared_budget(self):
+        path = self.manifest.parent / "recording.json"
+        expected = path.stat().st_size
+        original_open = Path.open
+        reads = []
+        class BoundedReader:
+            def __init__(self, stream):
+                self.stream = stream
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                self.stream.close()
+            def readable(self):
+                return True
+            def read(self, n=-1):
+                reads.append(n)
+                if n < 0 or n > expected + 1:
+                    raise AssertionError("unbounded evidence read")
+                return self.stream.read(n)
+            def readinto(self, buffer):
+                reads.append(len(buffer))
+                if len(buffer) > expected + 1:
+                    raise AssertionError("unbounded evidence readinto")
+                return self.stream.readinto(buffer)
+        def grow_then_open(target, *args, **kwargs):
+            if target == path and args == ("rb",):
+                with original_open(target, "ab") as stream:
+                    stream.write(b"x" * 4096)
+                return BoundedReader(original_open(target, *args, **kwargs))
+            return original_open(target, *args, **kwargs)
+        with patch.object(Path, "open", grow_then_open):
+            with self.assertRaisesRegex(gate.GateError, "Evidence hash/size mismatch"):
+                self.evaluate(mode="stable")
+        self.assertTrue(reads)
+        self.assertLessEqual(sum(reads), expected + 1)
+
     def test_mutated_evidence_refused_even_for_candidate(self):
         (self.manifest.parent / "test_report.json").write_bytes(b"changed evidence")
         with self.assertRaisesRegex(gate.GateError, "hash/size mismatch"):
@@ -286,8 +322,8 @@ class QualityGateTests(unittest.TestCase):
         self.manifest.write_bytes(original)
         receipt = self.manifest.parent / "build_receipt.json"
         digest = gate.sha
-        def mutate_receipt_after_hash(path):
-            value = digest(path)
+        def mutate_receipt_after_hash(path, expected_bytes=None):
+            value = digest(path, expected_bytes)
             if path == receipt:
                 path.write_bytes(b"different receipt after evidence hash")
             return value
