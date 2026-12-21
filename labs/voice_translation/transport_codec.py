@@ -423,6 +423,9 @@ class WireCodec:
             if (metadata.rendered and not changed_segment
                     and rendered_metadata != state.rx_rendered_metadata):
                 raise ValueError("rendered source metadata changed within segment")
+            # A rendered segment has exactly one initial codec delay.
+            if metadata.rendered and not changed_segment and pre_skip:
+                raise ValueError("unexpected pre-skip within rendered segment")
             fresh = state.decoder is None or pre_skip > 0 or changed_segment
             if (state.decoder is None or changed_segment) and pre_skip == 0:
                 raise ValueError("fresh Opus stream requires an explicit positive pre-skip")
