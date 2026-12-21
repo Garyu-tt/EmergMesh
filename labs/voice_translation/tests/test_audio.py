@@ -293,6 +293,33 @@ class AudioTests(unittest.TestCase):
                             if target == rate:
                                 self.assertIs(result, original)
 
+    def test_max_duration_resample_preserves_exact_boundary_and_provenance(self):
+        # Exact maximum duration must remain admissible after rational
+        # rate conversion, including a downmix and a repeated model copy.
+        for source_rate, target_rate in ((22050, 48000), (48000, 22050),
+                                         (44100, 16000), (16000, 44100)):
+            for channels in (1, 2):
+                for mono in (False, True):
+                    with self.subTest(source=source_rate, target=target_rate,
+                                      channels=channels, mono=mono):
+                        payload = bytes(source_rate * 30 * channels * 2)
+                        original = PCMFrame(payload, source_rate, channels, 9,
+                                            123.0, 17, 123.125)
+                        result = resample_frame(original, target_rate, mono=mono)
+                        expected_channels = 1 if mono else channels
+                        self.assertEqual(result.channels, expected_channels)
+                        self.assertEqual(result.sample_rate, target_rate)
+                        self.assertEqual(result.frames, target_rate * 30)
+                        self.assertEqual(result.duration_s, 30.0)
+                        self.assertEqual(result.pcm,
+                                         bytes(target_rate * 30 * expected_channels * 2))
+                        for attr in ("source_start_frame", "source_sample_rate",
+                                     "source_frame_count", "sequence",
+                                     "capture_monotonic", "speech_onset_monotonic"):
+                            self.assertEqual(getattr(result, attr), getattr(original, attr))
+                        self.assertIs(resample_frame(result, target_rate), result)
+                        self.assertIs(original.pcm, payload)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
