@@ -47,8 +47,10 @@ def _strict_json(raw):
                 raise ValueError('duplicate private permission JSON key')
             result[key] = item
         return result
+    def reject_constant(_token):
+        raise ValueError("nonstandard private permission JSON constant")
     try:
-        return json.loads(raw, object_pairs_hook=unique_object)
+        return json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
     except RecursionError as exc:
         raise ValueError('private permission JSON nesting exceeds parser limit') from exc
 

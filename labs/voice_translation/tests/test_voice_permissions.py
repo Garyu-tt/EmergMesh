@@ -246,6 +246,28 @@ class PermissionTests(unittest.TestCase):
             self.path.write_bytes(store)
         self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
 
+    def test_nonstandard_json_constants_in_evidence_are_refused(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original = evidence.read_bytes()
+        store_bytes = self.path.read_bytes()
+        try:
+            for token in (b'NaN', b'Infinity', b'-Infinity'):
+                with self.subTest(token=token):
+                    raw = original.rstrip()[:-1] + b', "extra_metadata": ' + token + b'}'
+                    evidence.write_bytes(raw)
+                    store = json.loads(store_bytes)
+                    for record in store['speakers'].values():
+                        if record['evidence_path'] == str(evidence):
+                            record['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+                    self.path.write_text(json.dumps(store))
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions(self.path)
+        finally:
+            evidence.write_bytes(original)
+            self.path.write_bytes(store_bytes)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
     def test_ambiguous_operator_records_are_rejected(self):
         import hashlib
         original = self.path.read_bytes()
