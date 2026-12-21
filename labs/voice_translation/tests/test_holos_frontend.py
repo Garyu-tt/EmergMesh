@@ -113,6 +113,13 @@ class FrontendTests(unittest.TestCase):
         accepted = engine(vocabulary={'p', 'a', '!'})
         self.assertTrue(accepted.convert('Дякую!').diagnostics['model_vocabulary_checked'])
 
+    def test_invalid_unicode_from_phonemizer_is_structured(self):
+        value = engine(phonemizer=lambda *args, **kwargs: 'pa\ud800')
+        with self.assertRaises(front.FrontendError) as found:
+            value.convert('Дякую!')
+        self.assertEqual(found.exception.code, 'invalid_phoneme_unicode')
+        self.assertEqual(found.exception.diagnostics['offset'], 2)
+
     def test_missing_local_resource_fails_before_network_or_neural_import(self):
         real_import = __import__
         def guarded_import(name, *args, **kwargs):
