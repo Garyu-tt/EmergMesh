@@ -1063,6 +1063,14 @@ class AudioTests(unittest.TestCase):
                         dataclasses.replace(poison, source_start_frame=last.source_start_frame + 1),
                         dataclasses.replace(poison, source_sample_rate=other_rate),
                         dataclasses.replace(poison, source_frame_count=2),
+                        # Valid original PCM, but with a different actual format.
+                        frame(np.full(shape(1), 0.75, dtype=np.float32),
+                              rate=other_rate, seq=1, start=last.source_start_frame,
+                              capture=last.capture_monotonic),
+                        frame(np.full((1, 2) if channels == 1 else (1,), 0.75,
+                                      dtype=np.float32),
+                              rate=rate, seq=1, start=last.source_start_frame,
+                              capture=last.capture_monotonic),
                     )
                     def fresh():
                         segmenter = StreamingSegmenter(target_ms=400, max_ms=400,
@@ -1077,6 +1085,14 @@ class AudioTests(unittest.TestCase):
                     control = fresh()
                     expected = control.feed(last) + control.flush()
                     self.assertEqual(len(expected), int(delta >= 0))
+                    if expected:
+                        self.assertEqual(expected[0].pcm, first.pcm + last.pcm)
+                        self.assertEqual(expected[0].source_start_frame, 700)
+                        self.assertEqual(expected[0].source_frame_count, count)
+                        self.assertEqual(expected[0].capture_monotonic, 50.0)
+                        self.assertEqual(expected[0].sequence, 0)
+                        self.assertEqual((expected[0].sample_rate, expected[0].channels),
+                                         (rate, channels))
                     for case, bad in enumerate(rejected):
                         with self.subTest(rate=rate, channels=channels, delta=delta, case=case):
                             trial = fresh()
