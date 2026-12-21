@@ -66,6 +66,24 @@ class PermissionTests(unittest.TestCase):
         path.write_bytes(b'x' * 64)
         self.assertEqual(_private_file(path, limit=64), b'x' * 64)
 
+    def test_private_read_refuses_short_read_with_unchanged_metadata(self):
+        from contextlib import contextmanager
+        path = self.root / 'private.json'
+        path.write_bytes(b'{}trailing-data')
+        path.chmod(0o600)
+        actual_fdopen = os.fdopen
+
+        @contextmanager
+        def short_open(*args, **kwargs):
+            with actual_fdopen(*args, **kwargs) as stream:
+                with mock.patch.object(stream, 'read', return_value=b'{}'):
+                    yield stream
+
+        with mock.patch.object(os, 'fdopen', side_effect=short_open):
+            with self.assertRaises(ValueError):
+                _private_file(path)
+        self.assertEqual(_private_file(path), b'{}trailing-data')
+
     def test_private_read_refuses_changes_during_read(self):
         path = self.root / 'private.json'
         actual_fstat = os.fstat
