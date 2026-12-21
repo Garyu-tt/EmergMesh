@@ -267,6 +267,39 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertIs(state.decoder, fresh)
                         old.close.assert_called_once()
 
+    def test_rendered_segment_rejects_second_pre_skip(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    source = packet(tone(960, channels=channels), channels=channels,
+                                    direction=direction, rendered=True, source_frames=1200)
+                    fields = list(HEADER.unpack_from(encode_packet(source)))
+
+                    def wire(seq, start, skip, count):
+                        header = fields.copy()
+                        header[3], header[6], header[7] = count, seq, start
+                        return tc.MAGIC + HEADER.pack(*header) + tc.TRIM.pack(648, skip) + b"\x01"
+
+                    old, fresh = mock.Mock(), mock.Mock()
+                    old.decode.return_value = bytes(1920 * channels)
+                    fresh.decode.return_value = bytes(1920 * (3 - channels))
+                    with mock.patch.object(tc, "OpusDecoder", side_effect=[old, fresh]) as factory, tc.WireCodec("opus") as receiver:
+                        receiver.decode(wire(0, 0, 312, channels))
+                        state = receiver._directions[direction]
+                        snapshot = vars(state).copy()
+                        for count in (channels, 3 - channels):
+                            with self.assertRaisesRegex(ValueError, "pre-skip within rendered segment"):
+                                receiver.decode(wire(1, 0, 312, count))
+                            self.assertEqual(vars(state), snapshot)
+                            self.assertEqual(factory.call_count, 1)
+                            self.assertEqual(old.decode.call_count, 1)
+                            old.close.assert_not_called()
+                        self.assertEqual(receiver.decode(wire(1, 0, 0, channels)).frame.sequence, 1)
+                        next_segment = receiver.decode(wire(2, 1200, 312, 3 - channels))
+                        self.assertEqual(next_segment.frame.channels, 3 - channels)
+                        self.assertIs(state.decoder, fresh)
+                        old.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
