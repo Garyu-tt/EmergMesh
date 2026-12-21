@@ -77,6 +77,30 @@ class ProtocolTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "source sample span"):
                         decode_packet(HEADER.pack(*fields) + pcm)
 
+    def test_capture_wire_refuses_unrepresentable_source_metadata(self):
+        from dataclasses import replace
+        from labs.voice_translation.audio import resample_frame
+        from labs.voice_translation.transport_codec import WireCodec
+        source = self.frame()
+        for changed in (resample_frame(source, 24000),
+                        replace(source, source_sample_rate=24000),
+                        replace(source, source_frame_count=source.frames + 1)):
+            packet = AudioPacket("incoming", 7, changed)
+            with self.subTest(rate=changed.sample_rate, source_rate=changed.source_sample_rate,
+                              source_count=changed.source_frame_count):
+                with self.assertRaisesRegex(ValueError, "original"):
+                    encode_packet(packet)
+                with WireCodec("pcm_s16le") as wire:
+                    with self.assertRaisesRegex(ValueError, "original"):
+                        wire.encode(packet)
+                    original = AudioPacket("incoming", 7, source)
+                    self.assertEqual(wire.decode(wire.encode(original)[0]), original)
+        # Rendered native-rate packets retain their separate source_frames contract.
+        rendered = AudioPacket("outgoing", 7, resample_frame(source, 24000), True, source.frames)
+        decoded = decode_packet(encode_packet(rendered))
+        self.assertEqual(decoded.frame.pcm, rendered.frame.pcm)
+        self.assertEqual(decoded.source_frames, source.frames)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):

@@ -44,6 +44,11 @@ def encode_packet(packet: AudioPacket) -> bytes:
     if type(packet.rendered) is not bool:
         raise ValueError("invalid rendered flag")
     f = packet.frame
+    # EMV2 has no separate source rate/count for capture PCM. Reject
+    # inference copies rather than silently erasing their provenance.
+    if not packet.rendered and (f.source_sample_rate != f.sample_rate
+                               or f.source_frame_count != f.frames):
+        raise ValueError("capture wire requires original PCM source metadata")
     integer(packet.epoch, "epoch")
     integer(f.sequence, "sequence")
     integer(f.source_start_frame, "source frame", maximum=2**63-1)
