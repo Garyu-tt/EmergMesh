@@ -399,6 +399,42 @@ class PermissionTests(unittest.TestCase):
         self.policy.revoke('operator', 'outgoing')
         self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
 
+    def test_same_tick_temporary_rewrite_does_not_publish(self):
+        grant = self.grant()
+        self.policy.revoke('other', 'incoming')
+        ledger = self.root / 'revocations.json'
+        saved = ledger.read_bytes()
+        fsync, fstat, lstat = os.fsync, os.fstat, os.lstat
+        sealed = []
+
+        def mutate(fd):
+            fsync(fd)
+            info = fstat(fd)
+            temporary = next(self.root.glob('.voice-revoke-*'), None)
+            if temporary is None or not stat.S_ISREG(info.st_mode):
+                return
+            sealed.append(info)
+            data = temporary.read_bytes()
+            key = self.policy._key('operator', 'outgoing').encode()
+            changed = data.replace(key, (b'0' if key[:1] != b'0' else b'1') + key[1:], 1)
+            self.assertNotEqual(data, changed)
+            self.assertEqual(len(data), len(changed))
+            temporary.write_bytes(changed)
+
+        def same_tick(info):
+            if sealed and (info.st_dev, info.st_ino) == (sealed[0].st_dev, sealed[0].st_ino):
+                return sealed[0]
+            return info
+
+        with mock.patch.object(os, 'fsync', side_effect=mutate), \
+                mock.patch.object(os, 'fstat', side_effect=lambda fd: same_tick(fstat(fd))), \
+                mock.patch.object(os, 'lstat', side_effect=lambda *a, **kw: same_tick(lstat(*a, **kw))):
+            with self.assertRaises(ValueError):
+                self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(len(sealed), 1)
+        self.assertEqual(ledger.read_bytes(), saved)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+
     def test_withdrawal_refuses_ledger_rollback_during_directory_sync(self):
         grant = self.grant()
         self.policy.revoke('other', 'incoming')

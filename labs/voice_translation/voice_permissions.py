@@ -251,8 +251,10 @@ class OperatorVoicePermissions:
                 values.add(add)
                 fd, temporary = tempfile.mkstemp(prefix='.voice-revoke-', dir=self.revocations_path.parent)
                 try:
-                    with os.fdopen(fd, 'w') as stream:
-                        json.dump({'schema': 'emergmesh.voice_revocations.v1', 'revoked': sorted(values)}, stream)
+                    with os.fdopen(fd, 'w+b') as stream:
+                        expected = json.dumps({'schema': 'emergmesh.voice_revocations.v1',
+                                               'revoked': sorted(values)}).encode('ascii')
+                        stream.write(expected)
                         stream.flush()
                         sealed = os.fstat(stream.fileno())
                         os.fsync(stream.fileno())
@@ -261,6 +263,9 @@ class OperatorVoicePermissions:
                         def identity(info):
                             return (info.st_dev, info.st_ino, info.st_mode,
                                     info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                        stream.seek(0)
+                        if stream.read(len(expected) + 1) != expected:
+                            raise ValueError('temporary revocation record changed')
                         validate_lock()
                         if (identity(os.fstat(stream.fileno())) != identity(sealed)
                                 or identity(os.lstat(temporary)) != identity(sealed)):
