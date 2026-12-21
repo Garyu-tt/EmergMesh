@@ -88,6 +88,7 @@ class _Direction:
     rx_start: int | None = None
     rx_end: int | None = None
     rx_rendered_metadata: tuple[int, float, float | None] | None = None
+    rx_rendered_samples: int = 0
 
     def close(self):
         if self.segment is not None:
@@ -426,6 +427,13 @@ class WireCodec:
             # A rendered segment has exactly one initial codec delay.
             if metadata.rendered and not changed_segment and pre_skip:
                 raise ValueError("unexpected pre-skip within rendered segment")
+            # Mirror the sender's segment limit in useful 48 kHz samples.
+            # Count neither pre-skip nor padding, and commit only after decode.
+            rendered_samples = 0
+            if metadata.rendered:
+                rendered_samples = valid + (0 if changed_segment else state.rx_rendered_samples)
+                if rendered_samples > SAMPLE_RATE * MAX_SEGMENT_SECONDS:
+                    raise ValueError("rendered segment exceeds 30 seconds")
             fresh = state.decoder is None or pre_skip > 0 or changed_segment
             if (state.decoder is None or changed_segment) and pre_skip == 0:
                 raise ValueError("fresh Opus stream requires an explicit positive pre-skip")
@@ -451,6 +459,7 @@ class WireCodec:
             state.rx_rendered, state.rx_channels = metadata.rendered, f.channels
             state.rx_start, state.rx_end = f.source_start_frame, f.source_start_frame + valid
             state.rx_rendered_metadata = rendered_metadata
+            state.rx_rendered_samples = rendered_samples
             if advancing:
                 if previous is not None:
                     previous.close()
