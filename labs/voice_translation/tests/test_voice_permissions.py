@@ -81,5 +81,25 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(self.policy.check(grant), 'authorized')
 
 
+    def test_dangling_ledger_redirect_fails_closed_for_existing_authority(self):
+        grant = self.grant()
+        other = OperatorVoicePermissions(self.path)
+        other.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        saved = ledger.read_bytes()
+        ledger.unlink()
+        ledger.symlink_to(self.root / 'missing-ledger.json')
+        self.assertEqual(self.policy.check(grant), 'unavailable')
+        with self.assertRaises(ConsentRequired):
+            self.grant()
+        with self.assertRaises(ValueError):
+            self.policy.revoke('other', 'incoming')
+        self.assertTrue(ledger.is_symlink())
+        ledger.unlink()
+        ledger.write_bytes(saved)
+        ledger.chmod(0o600)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+
 if __name__ == '__main__':
     unittest.main()

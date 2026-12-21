@@ -137,7 +137,11 @@ class OperatorVoicePermissions:
             yield
 
     def _read_ledger(self):
-        if not self.revocations_path.exists():
+        # exists() follows symlinks and treats a dangling redirect as an
+        # absent ledger, which could silently reauthorize a revoked grant.
+        try:
+            self.revocations_path.lstat()
+        except FileNotFoundError:
             return set()
         value = json.loads(_private_file(self.revocations_path, 524288))
         if (set(value) != {'schema', 'revoked'} or value['schema'] != 'emergmesh.voice_revocations.v1'
