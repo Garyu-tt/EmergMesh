@@ -121,6 +121,16 @@ def validate_stressed(original, stressed):
             raise FrontendError('excessive_stress_marks', offset=match.start())
 
 
+def iter_parsed_tokens(parsed):
+    # Some NLP adapters parse eagerly but expose a lazy token iterator.
+    # Normalize failures from both iterator creation and advancement without
+    # catching the consumer's own validation errors or echoing sentence text.
+    try:
+        yield from parsed.iter_tokens()
+    except Exception as exc:
+        raise FrontendError('tokenization_or_pos_failed', error_type=type(exc).__name__) from None
+
+
 @dataclass(frozen=True)
 class FrontendResult:
     normalized_text: str
@@ -162,7 +172,7 @@ class UkrainianTextEngine:
             previous, edits, coverage = 0, [], [False] * len(normalized)
             counts = {'tokens': 0, 'dictionary_words': 0, 'fallback_words': 0,
                       'explicit_stress_words': 0, 'multiword_tokens': 0}
-            for token in parsed.iter_tokens():
+            for token in iter_parsed_tokens(parsed):
                 counts['tokens'] += 1
                 if counts['tokens'] > MAX_TOKENS:
                     raise FrontendError('token_budget', max_tokens=MAX_TOKENS)
