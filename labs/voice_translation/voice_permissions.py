@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -49,8 +50,14 @@ def _strict_json(raw):
         return result
     def reject_constant(_token):
         raise ValueError("nonstandard private permission JSON constant")
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError('private permission JSON number exceeds finite float range')
+        return value
     try:
-        return json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
+        return json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant,
+                          parse_float=finite_float)
     except RecursionError as exc:
         raise ValueError('private permission JSON nesting exceeds parser limit') from exc
 

@@ -268,6 +268,33 @@ class PermissionTests(unittest.TestCase):
             self.path.write_bytes(store_bytes)
         self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
 
+    def test_overflowing_json_numbers_in_evidence_are_refused(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original = evidence.read_bytes()
+        store_bytes = self.path.read_bytes()
+        try:
+            for token, accepted in ((b'1e309', False), (b'-1e309', False),
+                                    (b'1.25E+999', False), (b'-2.5E999', False),
+                                    (b'1e308', True), (b'-1e308', True)):
+                with self.subTest(token=token):
+                    raw = original.rstrip()[:-1] + b', "extra_metadata": ' + token + b'}'
+                    evidence.write_bytes(raw)
+                    store = json.loads(store_bytes)
+                    for record in store['speakers'].values():
+                        if record['evidence_path'] == str(evidence):
+                            record['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+                    self.path.write_text(json.dumps(store))
+                    if accepted:
+                        OperatorVoicePermissions(self.path)
+                    else:
+                        with self.assertRaises(ValueError):
+                            OperatorVoicePermissions(self.path)
+        finally:
+            evidence.write_bytes(original)
+            self.path.write_bytes(store_bytes)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
     def test_ambiguous_operator_records_are_rejected(self):
         import hashlib
         original = self.path.read_bytes()
