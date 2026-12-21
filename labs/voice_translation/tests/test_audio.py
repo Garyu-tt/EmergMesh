@@ -899,6 +899,19 @@ class AudioTests(unittest.TestCase):
                         self.assertAlmostEqual(dsp.gain, end)
                         gain = end
 
+    def test_attenuator_rejects_invalid_numeric_configuration(self):
+        for value in (None, True, False, "6", 6+0j, 10**400,
+                      -(10**400), float("nan"), float("inf"),
+                      -float("inf"), -0.01, 12.01):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    AdaptiveNoiseSuppressor(max_attenuation_db=value)
+        for value in (0, 0.0, 6, 6.5, 12, 12.0):
+            with self.subTest(value=value):
+                self.assertAlmostEqual(
+                    AdaptiveNoiseSuppressor(max_attenuation_db=value).minimum_gain,
+                    10 ** (-value / 20))
+
     def test_zero_attenuation_is_bit_exact_across_frame_lengths(self):
         # A disabled attenuator must not change even the asymmetric signed
         # PCM16 endpoints, including single-frame and long-frame calls.
