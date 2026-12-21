@@ -339,6 +339,12 @@ class WireCodec:
         if fields[4] != SAMPLE_RATE or fields[3] not in (1, 2):
             raise ValueError("Opus wire must describe 48 kHz mono/stereo")
         metadata = decode_packet(header + b"\0" * (valid * fields[3] * 2))
+        # Rendered Opus reconstructs authoritative source_frame_count from
+        # source_frames, not the useful waveform length. Validate before
+        # selecting an epoch or allocating/advancing a native decoder.
+        if (metadata.rendered and metadata.source_frames
+                and metadata.frame.source_start_frame + metadata.source_frames >= 2**63):
+            raise ValueError("invalid Opus source sample span")
         return metadata, valid, pre_skip
 
     def identity(self, data: bytes) -> tuple[str, int, bool]:

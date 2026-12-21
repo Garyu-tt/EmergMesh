@@ -71,6 +71,37 @@ class OptionalTransportTests(unittest.TestCase):
         with tc.WireCodec() as pcm:
             self.assertEqual(pcm.identity(encode_packet(source)), ("incoming", 1, True))
 
+    def test_opus_rendered_source_span_refused_before_epoch_or_native_decode(self):
+        limit = 2**63 - 1
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    source = packet(bytes(200 * channels), channels=channels,
+                                    start=limit - 100, epoch=2, rendered=True,
+                                    source_frames=101, direction=direction)
+                    header = encode_packet(source)[:HEADER.size]
+                    envelope = tc.MAGIC + header + tc.TRIM.pack(100, 312) + b"\0"
+                    with mock.patch.object(tc, "OpusDecoder") as decoder, tc.WireCodec("opus") as wire:
+                        wire.reset(direction, 1)
+                        before = wire._directions[direction]
+                        for operation in (wire.identity, wire.duration, wire.decode):
+                            with self.subTest(operation=operation.__name__):
+                                with self.assertRaisesRegex(ValueError, "source sample span"):
+                                    operation(envelope)
+                                self.assertIs(wire._directions[direction], before)
+                                decoder.assert_not_called()
+                        fields = list(HEADER.unpack(header))
+                        fields[8] = 100
+                        valid = tc.MAGIC + HEADER.pack(*fields) + tc.TRIM.pack(100, 312) + b"\0"
+                        self.assertEqual(wire.identity(valid), (direction, 2, True))
+                        self.assertEqual(wire.duration(valid), 100 / 48000)
+                        decoder.return_value.decode.return_value = bytes(960 * channels * 2)
+                        result = wire.decode(valid)
+                        self.assertEqual(result.frame.source_frame_count, 100)
+                        self.assertEqual(result.frame.source_start_frame, limit - 100)
+                        self.assertEqual(result.frame.frames, 100)
+                        decoder.assert_called_once_with(channels)
+
     def test_missing_soxr_is_explicit_for_native_tts(self):
         with mock.patch.dict(sys.modules, {"soxr": None}), tc.WireCodec("opus") as transport:
             source = packet(tone(480, 24000), rate=24000, rendered=True, source_frames=1000)
