@@ -265,10 +265,22 @@ class WireCodec:
 
     def _convert_chunk(self, segment, frame):
         if segment.resampler is None:
-            return frame.pcm
-        samples = segment.resampler.resample_chunk(
-            decode_pcm(frame.pcm, frame.sample_rate, frame.channels), last=False)
-        return self._resampled_bytes(samples, frame.channels)
+            converted = frame.pcm
+        else:
+            samples = segment.resampler.resample_chunk(
+                decode_pcm(frame.pcm, frame.sample_rate, frame.channels), last=False)
+            converted = self._resampled_bytes(samples, frame.channels)
+        self._check_output_budget(segment, converted)
+        return converted
+
+    @staticmethod
+    def _check_output_budget(segment, converted):
+        # The input limit alone cannot guarantee the receiver's 48 kHz
+        # output limit, particularly when an optional resampler misbehaves.
+        if (segment.first.rendered
+                and segment.output_frames + len(converted) // (2 * segment.channels)
+                > SAMPLE_RATE * MAX_SEGMENT_SECONDS):
+            raise ValueError("rendered output exceeds segment duration limit")
 
     @staticmethod
     def _resampled_bytes(samples, channels):
@@ -323,6 +335,7 @@ class WireCodec:
             shape = (0,) if s.channels == 1 else (0, s.channels)
             final = s.resampler.resample_chunk(np.empty(shape, dtype=np.float32), last=True)
             converted = self._resampled_bytes(final, s.channels)
+            self._check_output_budget(s, converted)
             s.output_frames += len(converted) // (2 * s.channels)
             s.pending.extend(converted)
         result.extend(self._emit_full(state))
