@@ -393,6 +393,63 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(factory.call_count, 2)
                         old.close.assert_called_once()
 
+    def test_opus_explicit_reset_fences_both_roles_and_preserves_peer(self):
+        for direction, peer in (("incoming", "outgoing"), ("outgoing", "incoming")):
+            for rendered in (False, True):
+                with self.subTest(direction=direction, rendered=rendered):
+                    def source(which, epoch, seq, start, role):
+                        return packet(tone(960), direction=which, epoch=epoch,
+                                      seq=seq, start=start, rendered=role,
+                                      source_frames=960 if role else 0)
+
+                    encoders = [mock.Mock() for _ in range(3)]
+                    decoders = [mock.Mock() for _ in range(3)]
+                    for encoder in encoders:
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                    for decoder in decoders:
+                        decoder.decode.return_value = bytes(1920)
+                    with mock.patch.object(tc, "OpusEncoder", side_effect=encoders) as ef, mock.patch.object(tc, "OpusDecoder", side_effect=decoders) as df, tc.WireCodec("opus") as codec:
+                        initial = source(direction, 1, 0, 0, rendered)
+                        old_wire = codec.encode(initial)[0]
+                        codec.decode(old_wire)
+                        codec.decode(codec.encode(source(peer, 1, 0, 0, rendered))[0])
+                        active = codec._directions[direction]
+                        peer_state = codec._directions[peer]
+                        peer_snapshot = vars(peer_state).copy()
+                        with self.assertRaisesRegex(ValueError, "advance epoch"):
+                            codec.reset(direction, 1)
+                        self.assertIs(codec._directions[direction], active)
+                        encoders[0].close.assert_not_called()
+                        decoders[0].close.assert_not_called()
+                        codec.reset(direction, 2)
+                        unused = codec._directions[direction]
+                        codec.reset(direction, 2)
+                        self.assertIs(codec._directions[direction], unused)
+                        encoders[0].close.assert_called_once()
+                        decoders[0].close.assert_called_once()
+                        with self.assertRaisesRegex(ValueError, "stale codec epoch"):
+                            codec.reset(direction, 1)
+                        with self.assertRaisesRegex(ValueError, "stale codec epoch"):
+                            codec.encode(initial)
+                        with self.assertRaisesRegex(ValueError, "stale codec epoch"):
+                            codec.decode(old_wire)
+                        self.assertEqual(codec.flush(direction, 1), [])
+                        self.assertEqual((ef.call_count, df.call_count), (2, 2))
+                        self.assertEqual(vars(peer_state), peer_snapshot)
+                        self.assertIs(codec._directions[peer], peer_state)
+                        encoders[1].close.assert_not_called()
+                        decoders[1].close.assert_not_called()
+                        new_wire = codec.encode(source(direction, 2, 0, 0, not rendered))[0]
+                        frame = codec.decode(new_wire)
+                        self.assertEqual((frame.epoch, frame.rendered, frame.frame.sequence),
+                                         (2, not rendered, 0))
+                        self.assertEqual((ef.call_count, df.call_count), (3, 3))
+                        peer_tail = codec.flush(peer, 1)
+                        self.assertEqual(len(peer_tail), 1)
+                        self.assertEqual(codec.decode(peer_tail[0]).frame.sequence, 1)
+                        decoders[1].close.assert_not_called()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
