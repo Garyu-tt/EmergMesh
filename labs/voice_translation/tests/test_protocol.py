@@ -48,6 +48,35 @@ class ProtocolTests(unittest.TestCase):
                                 encode_packet(replace(packet, source_frames=bad))
                         self.assertEqual(decode_packet(raw), packet)
 
+    def test_wire_duration_and_terminal_source_position_at_every_native_rate(self):
+        from dataclasses import replace
+        from labs.voice_translation.audio import SAMPLE_RATES
+        for rate in sorted(SAMPLE_RATES):
+            for channels in (1, 2):
+                count = rate * 120 // 1000
+                width = channels * 2
+                pcm = bytes(range(width)) * count
+                start = 2**63 - 1 - count
+                frame = PCMFrame(pcm, rate, channels, 2**32-1, 0.0, start)
+                packet = AudioPacket("incoming", 2**32-1, frame)
+                with self.subTest(rate=rate, channels=channels):
+                    raw = encode_packet(packet)
+                    self.assertEqual(decode_packet(raw), packet)
+                    self.assertEqual(len(raw), HEADER.size + count * width)
+                    # Test duration alone: move away from the terminal position.
+                    ordinary = replace(frame, source_start_frame=0)
+                    too_long = PCMFrame(pcm + bytes(width), rate, channels,
+                                        ordinary.sequence, ordinary.capture_monotonic)
+                    with self.assertRaisesRegex(ValueError, "120 ms"):
+                        encode_packet(replace(packet, frame=too_long))
+                    ordinary_wire = encode_packet(replace(packet, frame=ordinary))
+                    with self.assertRaisesRegex(ValueError, "frame duration"):
+                        decode_packet(ordinary_wire + bytes(width))
+                    fields = list(HEADER.unpack_from(raw))
+                    fields[7] += 1
+                    with self.assertRaisesRegex(ValueError, "source sample span"):
+                        decode_packet(HEADER.pack(*fields) + pcm)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):
