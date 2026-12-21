@@ -300,6 +300,42 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertIs(state.decoder, fresh)
                         old.close.assert_called_once()
 
+    def test_role_and_channel_refusal_does_not_consume_wire_sequence(self):
+        for direction in ("incoming", "outgoing"):
+            for rendered in (False, True):
+                for channels in (1, 2):
+                    with self.subTest(direction=direction, rendered=rendered, channels=channels):
+                        def wire(seq, start, count, role, skip):
+                            source = packet(tone(960, channels=count), channels=count,
+                                            seq=seq, start=start, direction=direction,
+                                            rendered=role, source_frames=1200 if role else 0)
+                            return (tc.MAGIC + encode_packet(source)[:HEADER.size]
+                                    + tc.TRIM.pack(648, skip) + b"\x01")
+                        decoder = mock.Mock()
+                        decoder.decode.return_value = bytes(1920 * channels)
+                        with mock.patch.object(tc, "OpusDecoder", return_value=decoder) as factory, tc.WireCodec("opus") as receiver:
+                            receiver.decode(wire(0, 0, channels, rendered, 312))
+                            state = receiver._directions[direction]
+                            snapshot = vars(state).copy()
+                            start = 0 if rendered else 648
+                            for invalid, message in (
+                                (wire(1, start, channels, not rendered, 0), "stream role changed"),
+                                (wire(1, start, 3 - channels, rendered, 0), "channel count changed"),
+                            ):
+                                with self.assertRaisesRegex(ValueError, message):
+                                    receiver.decode(invalid)
+                                self.assertIs(receiver._directions[direction], state)
+                                self.assertEqual(vars(state), snapshot)
+                                self.assertEqual(factory.call_count, 1)
+                                self.assertEqual(decoder.decode.call_count, 1)
+                                decoder.close.assert_not_called()
+                            accepted = receiver.decode(wire(1, start, channels, rendered, 0))
+                            self.assertEqual(accepted.frame.sequence, 1)
+                            self.assertEqual(accepted.frame.channels, channels)
+                            self.assertEqual(accepted.rendered, rendered)
+                            self.assertEqual(len(accepted.frame.pcm), 648 * channels * 2)
+                            self.assertEqual(decoder.decode.call_count, 2)
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
