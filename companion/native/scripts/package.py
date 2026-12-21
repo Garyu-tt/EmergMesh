@@ -234,7 +234,7 @@ def source_bundle(exoui_files: dict[str, bytes], provenance: dict,
     return source
 
 
-def package(build: Path, out: Path) -> dict:
+def package(build: Path, out: Path, include_source: bool = True) -> dict:
     application, setup = build / "EmergMeshCompanion.exe", build / "EmergMeshSetup.exe"
     names = (
         application.name,
@@ -243,6 +243,10 @@ def package(build: Path, out: Path) -> dict:
         f"EmergMesh-Companion-{VERSION}-Windows-x64-Tests.zip",
         f"EmergMesh-Companion-{VERSION}-Source.zip",
     )
+    if not include_source:
+        # Public CI: the complete source carries the private ExoUI tree, so it is
+        # never built here; the private pipeline builds the full package.
+        names = names[:4]
     metadata_names = ("SHA256SUMS.txt", "build-artifacts.json")
     test_outputs = {name: built_binary(build, name, name in EXOUI_TEST_NAMES) for name in TEST_NAMES}
     benchmark_outputs = {name: built_binary(build, name, True) for name in BENCHMARK_NAMES}
@@ -288,13 +292,16 @@ def package(build: Path, out: Path) -> dict:
                      "labs/r05-readonly-bridge.mjs", "labs/r05-upstream.lock.json"):
             tests[name] = (ROOT / name).read_bytes()
         archive(stage / names[3], tests)
-        archive(stage / names[4], source_bundle(exoui_files, provenance, (stage, out)))
+        if include_source:
+            archive(stage / names[4], source_bundle(exoui_files, provenance, (stage, out)))
         records = [{"file": name, "bytes": (stage / name).stat().st_size, "sha256": sha(stage / name)}
                    for name in sorted(names)]
         manifest = {
             "version": VERSION, "format": "native Windows PE32+ x86_64", "artifacts": records,
-            "embedded_resources": verification, "exoui": provenance,
-            "source_complete_without_private_clone": True,
+            "embedded_resources": verification,
+            "exoui": provenance if include_source else {
+                key: provenance[key] for key in ("repository", "locked_commit", "source_tree_sha256")},
+            "source_complete_without_private_clone": include_source,
             "isolated_r05_lab_requires_pinned_gateway_checkout": True,
             "test_executables": [{"file": name, "bytes": path.stat().st_size, "sha256": sha(path)}
                                  for name, path in sorted(test_outputs.items())],
@@ -311,19 +318,23 @@ def package(build: Path, out: Path) -> dict:
 
 
 def main() -> int:
-    if len(sys.argv) != 3:
-        print("Usage: package.py BUILD_DIRECTORY OUTPUT_DIRECTORY (requires app, installer, test EXEs and complete ExoUI source)", file=sys.stderr)
+    args = sys.argv[1:]
+    include_source = True
+    if args[:1] == ["--public"]:
+        include_source, args = False, args[1:]
+    if len(args) != 2:
+        print("Usage: package.py [--public] BUILD_DIRECTORY OUTPUT_DIRECTORY (requires app, installer, test EXEs and complete ExoUI source; --public omits the Source package)", file=sys.stderr)
         return 2
     try:
-        result = package(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+        result = package(Path(args[0]).resolve(), Path(args[1]).resolve(), include_source)
     except (OSError, ValueError, PEVerificationError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1
     print(json.dumps({
         "version": result["version"], "artifacts": result["artifacts"],
         "exoui_source_tree_sha256": result["exoui"]["source_tree_sha256"],
-        "exoui_source_files": len(result["exoui"]["files"]),
-        "source_complete_without_private_clone": True,
+        "exoui_source_files": len(result["exoui"].get("files", {})),
+        "source_complete_without_private_clone": result["source_complete_without_private_clone"],
     }, indent=2))
     return 0
 
