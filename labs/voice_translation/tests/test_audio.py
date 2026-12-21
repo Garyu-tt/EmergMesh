@@ -1101,6 +1101,13 @@ class AudioTests(unittest.TestCase):
                     segmenter = StreamingSegmenter(target_ms=400, max_ms=400)
                     self.assertEqual(segmenter.feed(first), [])
                     self.assertEqual(segmenter.feed(last), [])
+                    # At the sequence ceiling, even a valid wire frame cannot
+                    # continue the capture without a reset. A refused duplicate
+                    # must not replace the buffered final sample.
+                    duplicate = frame(-pcm[-1:], rate=rate, seq=limit,
+                                      start=limit - 1, capture=99.0)
+                    with self.assertRaisesRegex(ValueError, "sequence discontinuity"):
+                        segmenter.feed(duplicate)
                     emitted = segmenter.flush()
                     self.assertEqual(len(emitted), 1)
                     self.assertEqual(emitted[0].pcm, encode_pcm(pcm))
