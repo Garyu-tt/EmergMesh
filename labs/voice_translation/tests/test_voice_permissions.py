@@ -71,6 +71,31 @@ class PermissionTests(unittest.TestCase):
                 with self.assertRaises(ConsentRequired):
                     OperatorVoicePermissions(self.path)
 
+    def test_evidence_must_explicitly_disclaim_unrelated_or_future_permission(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original = json.loads(evidence.read_bytes())
+        field = 'permission_for_unrelated_voices_or_future_tasks_inferred'
+        for invalid in (True, 0, 1, 'false', [], {}, None, 'missing'):
+            with self.subTest(invalid=invalid):
+                value = dict(original)
+                if invalid == 'missing':
+                    del value[field]
+                else:
+                    value[field] = invalid
+                evidence.write_text(json.dumps(value))
+                for speaker in self.value['speakers'].values():
+                    speaker['evidence_sha256'] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+                self.path.write_text(json.dumps(self.value))
+                with self.assertRaises(ConsentRequired):
+                    OperatorVoicePermissions(self.path)
+        evidence.write_text(json.dumps(original))
+        for speaker in self.value['speakers'].values():
+            speaker['evidence_sha256'] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+        self.path.write_text(json.dumps(self.value))
+        policy = OperatorVoicePermissions(self.path)
+        self.assertTrue(policy.verify(self.grant(policy)))
+
     def test_modified_evidence_or_public_permissions_file_is_rejected(self):
         evidence = Path(self.value['speakers']['operator']['evidence_path'])
         evidence.write_bytes(evidence.read_bytes() + b' ')
