@@ -1071,6 +1071,35 @@ class AudioTests(unittest.TestCase):
                         self.assertAlmostEqual(dsp.gain, end)
                         gain = end
 
+    def test_segmenter_duration_configuration_rejects_invalid_types_and_bounds(self):
+        fields = ("target_ms", "max_ms", "pause_ms", "min_voice_ms",
+                  "preroll_ms", "context_ms")
+        for field in fields:
+            for value in (True, False, None, 400.0, "400", np.int64(400), 21):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(ValueError):
+                        StreamingSegmenter(**{field: value})
+        for kwargs in (
+            {"target_ms": 380}, {"max_ms": 1620}, {"target_ms": 1220},
+            {"pause_ms": 0}, {"pause_ms": 1200}, {"min_voice_ms": 0},
+            {"min_voice_ms": 820}, {"preroll_ms": -20},
+            {"preroll_ms": 680}, {"context_ms": -20}, {"context_ms": 140},
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    StreamingSegmenter(**kwargs)
+        for kwargs in (
+            {"target_ms": 400, "max_ms": 400, "pause_ms": 20,
+             "min_voice_ms": 20, "preroll_ms": 0, "context_ms": 0},
+            {"target_ms": 1600, "max_ms": 1600, "pause_ms": 1580,
+             "min_voice_ms": 20, "preroll_ms": 1560, "context_ms": 1560},
+        ):
+            with self.subTest(kwargs=kwargs):
+                segmenter = StreamingSegmenter(**kwargs)
+                self.assertEqual(segmenter.flush(), [])
+                for field, value in kwargs.items():
+                    self.assertEqual(getattr(segmenter, field), value)
+
     def test_segmenter_rejects_invalid_adaptive_threshold_configuration(self):
         invalid = (None, True, False, "0.01", 2+0j, 10**400, -(10**400),
                    float("nan"), float("inf"), -float("inf"))
