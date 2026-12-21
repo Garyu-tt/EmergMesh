@@ -236,9 +236,11 @@ class WireCodec:
                 raise ValueError("rendered segment exceeds 30 seconds")
         result = []
         if new_segment:
-            # Resolve optional dependencies before flushing/mutating old audio.
+            # Validate the new segment's first conversion before draining
+            # the old tail. A failing resampler must not discard queued audio.
             candidate = self._new_segment(packet)
             try:
+                converted = self._convert_chunk(candidate, f)
                 result.extend(self._flush_state(state))
             except Exception:
                 candidate.encoder.close()
@@ -246,14 +248,10 @@ class WireCodec:
             state.segment = candidate
             if packet.rendered:
                 state.last_rendered_start = f.source_start_frame
+        else:
+            converted = self._convert_chunk(state.segment, f)
         segment = state.segment
         segment.input_frames += f.frames
-        if segment.resampler is None:
-            converted = f.pcm
-        else:
-            samples = segment.resampler.resample_chunk(
-                decode_pcm(f.pcm, f.sample_rate, f.channels), last=False)
-            converted = self._resampled_bytes(samples, f.channels)
         segment.output_frames += len(converted) // (2 * f.channels)
         segment.pending.extend(converted)
         result.extend(self._emit_full(state))
@@ -262,6 +260,14 @@ class WireCodec:
         if not packet.rendered:
             state.expected_capture_start = f.source_start_frame + f.frames
         return result
+
+    @staticmethod
+    def _convert_chunk(segment, frame):
+        if segment.resampler is None:
+            return frame.pcm
+        samples = segment.resampler.resample_chunk(
+            decode_pcm(frame.pcm, frame.sample_rate, frame.channels), last=False)
+        return WireCodec._resampled_bytes(samples, frame.channels)
 
     @staticmethod
     def _resampled_bytes(samples, channels):

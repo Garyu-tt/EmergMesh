@@ -198,6 +198,50 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(transport._directions[direction].epoch, 2)
                         old.close.assert_called_once()
 
+    def test_rendered_segment_resampler_failure_preserves_queued_tail(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                for failure in ("exception", "shape"):
+                    with self.subTest(direction=direction, channels=channels, failure=failure):
+                        old, bad, fresh = (mock.Mock() for _ in range(3))
+                        for encoder in (old, bad, fresh):
+                            encoder.lookahead_samples = 312
+                            encoder.encode.return_value = b"\x01"
+                        resampler = mock.Mock()
+                        if failure == "exception":
+                            resampler.resample_chunk.side_effect = ValueError("resampler refused")
+                        else:
+                            resampler.resample_chunk.return_value = np.zeros((1, 1, 1), dtype=np.float32)
+                        with mock.patch.object(tc, "OpusEncoder", side_effect=[old, bad, fresh]), \
+                             mock.patch.object(tc, "_resampler", return_value=resampler), \
+                             tc.WireCodec("opus") as transport:
+                            self.assertEqual(transport.encode(packet(tone(100, channels=channels),
+                                channels=channels, rendered=True, direction=direction, source_frames=100)), [])
+                            active = transport._directions[direction]
+                            segment = active.segment
+                            pending = bytes(segment.pending)
+                            snapshot = vars(active).copy()
+                            counters = (segment.input_frames, segment.output_frames, segment.emitted_frames)
+                            with self.assertRaises(ValueError):
+                                transport.encode(packet(tone(100, 24000, channels), rate=24000,
+                                    channels=channels, rendered=True, direction=direction,
+                                    seq=1, start=100, source_frames=200))
+                            self.assertEqual(vars(active), snapshot)
+                            self.assertIs(active.segment, segment)
+                            self.assertEqual(bytes(segment.pending), pending)
+                            self.assertEqual((segment.input_frames, segment.output_frames, segment.emitted_frames), counters)
+                            old.encode.assert_not_called()
+                            old.close.assert_not_called()
+                            bad.close.assert_called_once()
+                            wire = transport.encode(packet(tone(960, channels=channels),
+                                channels=channels, rendered=True, direction=direction,
+                                seq=1, start=100, source_frames=960))
+                            self.assertEqual(len(wire), 2)
+                            decoded = [tc.WireCodec._opus_metadata(w)[0].frame for w in wire]
+                            self.assertEqual([f.sequence for f in decoded], [0, 1])
+                            self.assertEqual([f.source_start_frame for f in decoded], [0, 100])
+                            old.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
