@@ -393,6 +393,46 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(factory.call_count, 2)
                         old.close.assert_called_once()
 
+    def test_new_rendered_transmit_constructor_refusal_preserves_pending_tail(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    old, fresh = mock.Mock(), mock.Mock()
+                    for encoder in (old, fresh):
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                    def source(seq, start, count):
+                        return packet(tone(count, channels=channels), seq=seq, start=start,
+                                      direction=direction, channels=channels,
+                                      rendered=True, source_frames=960)
+                    with mock.patch.object(tc, "OpusEncoder",
+                                           side_effect=[old, ValueError("constructor refused"), fresh]) as factory, tc.WireCodec("opus") as tx:
+                        self.assertEqual(tx.encode(source(0, 0, 100)), [])
+                        state = tx._directions[direction]
+                        active = state.segment
+                        pending = bytes(active.pending)
+                        snapshot = vars(state).copy()
+                        with self.assertRaisesRegex(ValueError, "constructor refused"):
+                            tx.encode(source(1, 960, 960))
+                        self.assertIs(state.segment, active)
+                        self.assertEqual(vars(state), snapshot)
+                        self.assertEqual(bytes(active.pending), pending)
+                        self.assertEqual(active.input_frames, 100)
+                        old.encode.assert_not_called()
+                        old.close.assert_not_called()
+                        # The exact refused input is retryable. Old tail precedes new audio.
+                        wires = tx.encode(source(1, 960, 960))
+                        self.assertEqual(len(wires), 2)
+                        wires += tx.flush(direction, 1)
+                        metadata = [tc.WireCodec._opus_metadata(w) for w in wires]
+                        self.assertEqual([m[0].frame.sequence for m in metadata], [0, 1, 2])
+                        self.assertEqual([m[0].frame.source_start_frame for m in metadata], [0, 960, 960])
+                        self.assertEqual([m[1] for m in metadata], [100, 648, 312])
+                        self.assertEqual([m[2] for m in metadata], [312, 312, 0])
+                        self.assertEqual(factory.call_count, 3)
+                        old.close.assert_called_once()
+                        fresh.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
