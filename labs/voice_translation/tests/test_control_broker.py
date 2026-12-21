@@ -273,6 +273,22 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class BrokerSourceTests(unittest.TestCase):
+    def test_public_projection_returns_independent_route_snapshots(self):
+        ep = endpoint()
+        try:
+            raw = EndpointController(ep).view()
+            raw["routes"]["incoming"]["permitted_speakers"] = ["participant-a"]
+            first = public_view(raw)
+            second = public_view(raw)
+            first["routes"]["incoming"]["permitted_speakers"].append("participant-b")
+            first["routes"]["outgoing"]["mode"] = "Muted"
+            self.assertEqual(second, raw)
+            self.assertEqual(raw["routes"]["incoming"]["permitted_speakers"], ["participant-a"])
+            self.assertEqual(raw["routes"]["outgoing"]["mode"], "Original")
+        finally:
+            ep.stop()
+            ep.join()
+
     def test_strict_public_projection_rejects_private_or_unbounded_state(self):
         ep = endpoint()
         try:
