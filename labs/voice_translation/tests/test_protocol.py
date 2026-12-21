@@ -1,6 +1,6 @@
 import unittest
 
-from labs.voice_translation.audio import PCMFrame
+from labs.voice_translation.audio import PCMFrame, SAMPLE_RATES
 from labs.voice_translation.protocol import AudioPacket, HEADER, MAX_JSON, MAX_CONTROL_DEPTH, decode_control, decode_packet, encode_packet, validate_config
 
 
@@ -20,6 +20,27 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(flag=flag):
                 packet = AudioPacket("incoming", 0, self.frame(), flag)
                 self.assertEqual(decode_packet(encode_packet(packet)), packet)
+
+    def test_wire_duration_boundary_all_native_formats(self):
+        for rate in sorted(SAMPLE_RATES):
+            for channels in (1, 2):
+                for rendered in (False, True):
+                    with self.subTest(rate=rate, channels=channels, rendered=rendered):
+                        frames = rate * 120 // 1000
+                        sample = b"\x01\x80" * channels
+                        start = 2**63 - 2 - frames
+                        pcm = PCMFrame(sample * frames, rate, channels, 2**32-1,
+                                       12.5, start, 12.5)
+                        packet = AudioPacket("incoming", 2**32-1, pcm, rendered, frames)
+                        raw = encode_packet(packet)
+                        self.assertEqual(decode_packet(raw), packet)
+                        longer = PCMFrame(sample * (frames + 1), rate, channels,
+                                          2**32-1, 12.5, start, 12.5)
+                        with self.assertRaisesRegex(ValueError, "120 ms"):
+                            encode_packet(AudioPacket("incoming", 2**32-1, longer,
+                                                      rendered, frames))
+                        with self.assertRaisesRegex(ValueError, "frame duration"):
+                            decode_packet(raw + sample)
 
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
