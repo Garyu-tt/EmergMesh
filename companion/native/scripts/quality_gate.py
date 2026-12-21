@@ -203,16 +203,24 @@ def checkpoint(value, label: str, evidence: dict, required_kind: str | None = No
     return status
 
 
-def require_application(application: Path) -> None:
-    need(application.is_file() and not application.is_symlink() and application.stat().st_size > 0,
+def application_identity(application: Path) -> tuple[str, int]:
+    need(application.is_file() and not application.is_symlink(),
          "Application must be a nonempty regular non-symlink file")
+    size = application.stat().st_size
+    need(size > 0, "Application must be a nonempty regular non-symlink file")
+    try:
+        checksum = sha(application, size)
+    except GateError as error:
+        raise GateError("Application changed during hashing") from error
+    need(application.stat().st_size == size, "Application changed during hashing")
+    return checksum, size
 
 
 def unreviewed(application: Path, exoui_lock: Path, mode: str = "candidate") -> dict:
     need(mode == "candidate", "Stable packaging requires --quality-gate and --evidence-root")
-    require_application(application)
+    checksum, _ = application_identity(application)
     return {"schema": 1, "release_mode": "candidate", "status": "NOT_RUN", "stable_eligible": False,
-            "application_sha256": sha(application), "exoui": lock_identity(exoui_lock),
+            "application_sha256": checksum, "exoui": lock_identity(exoui_lock),
             "categories": {name: "NOT_RUN" for name in CHECKS}, "known_issues": None,
             "review": "NOT_RUN", "owner_ux_acceptance": "NOT_RUN", "evidence_verified": False,
             "source_binding": {"status": "NOT_RUN", "reason": "No build inventory was supplied"},
@@ -232,8 +240,8 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
     exact(candidate, ("application_revision", "application_sha256", "exoui"), "Candidate")
     digest(candidate["application_revision"], 40, "Application revision")
     digest(candidate["application_sha256"], 64, "Application binary")
-    require_application(application)
-    need(candidate["application_sha256"] == sha(application), "Gate application SHA differs from the exact packaged EXE")
+    application_sha, application_size = application_identity(application)
+    need(candidate["application_sha256"] == application_sha, "Gate application SHA differs from the exact packaged EXE")
     exact(candidate["exoui"], ("commit", "source_tree_sha256", "lock_sha256"), "Candidate ExoUI")
     need(candidate["exoui"] == lock_identity(exoui_lock), "Gate ExoUI pin/lock differs from the packaged dependency")
     authors = document["authors"]
@@ -292,7 +300,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
          source.get("exoui_source_tree_sha256") == candidate["exoui"]["source_tree_sha256"], "Build receipt revision/dependency binding differs")
     binary = binaries.get("EmergMeshCompanion.exe")
     need(type(binary) is dict and binary.get("sha256") == candidate["application_sha256"] and
-         type(binary.get("bytes")) is int and binary["bytes"] == application.stat().st_size, "Build receipt EXE hash/size differs")
+         type(binary.get("bytes")) is int and binary["bytes"] == application_size, "Build receipt EXE hash/size differs")
     inventory = verified_json("source_evidence", "source_inventory")
     need(type(inventory) is dict and type(inventory.get("schema")) is int and inventory["schema"] == 2,
          "Source inventory must use build-stage schema 2")

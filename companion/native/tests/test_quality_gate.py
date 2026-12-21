@@ -77,6 +77,26 @@ class QualityGateTests(unittest.TestCase):
         return gate.evaluate(self.manifest, self.manifest.parent, self.application, self.lock, version="0.6.0", mode=mode,
                              packaged_sources=SYNTHETIC_SOURCES)
 
+    def test_application_growth_during_hash_is_refused_in_all_modes(self):
+        original = self.application.read_bytes()
+        original_open = Path.open
+        for mode in ("unreviewed", "candidate", "stable"):
+            with self.subTest(mode=mode):
+                self.application.write_bytes(original)
+                def grow_then_open(target, *args, **kwargs):
+                    if target == self.application and args == ("rb",):
+                        with original_open(target, "ab") as stream:
+                            stream.write(b"x" * 4096)
+                    return original_open(target, *args, **kwargs)
+                with patch.object(Path, "open", grow_then_open):
+                    with self.assertRaisesRegex(gate.GateError, "Application changed"):
+                        if mode == "unreviewed":
+                            gate.unreviewed(self.application, self.lock)
+                        else:
+                            self.evaluate(mode=mode)
+        self.application.write_bytes(original)
+        self.assertTrue(self.evaluate(mode="stable")["stable_eligible"])
+
     def test_empty_application_cannot_be_a_release_candidate(self):
         self.application.write_bytes(b"")
         self.manifest, self.document = manifest_fixture(
