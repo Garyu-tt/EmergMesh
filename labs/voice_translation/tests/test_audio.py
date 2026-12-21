@@ -1085,6 +1085,97 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(trial.feed(last) + trial.flush(), expected)
                             self.assertEqual(trial.flush(), [])
 
+    def test_terminal_sequence_without_source_exhaustion(self):
+        limit = 2**63 - 1
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    count = rate * 120 // 1000
+                    shape = (count,) if channels == 1 else (count, channels)
+                    pcm = np.full(shape, -0.25, dtype=np.float32)
+                    final = frame(pcm, rate=rate, seq=limit, start=17, capture=10.0)
+                    # Keep the source position legal and contiguous: sequence
+                    # exhaustion alone must require an explicit reset.
+                    restart = frame(-pcm, rate=rate, seq=0, start=17 + count,
+                                    capture=10.0 + count / rate)
+                    segmenter = StreamingSegmenter(target_ms=400, max_ms=400)
+                    reference = StreamingSegmenter(target_ms=400, max_ms=400)
+                    self.assertEqual(reference.feed(final), [])
+                    self.assertEqual(segmenter.feed(final), [])
+                    with self.assertRaisesRegex(ValueError, "sequence discontinuity"):
+                        segmenter.feed(restart)
+                    expected = reference.flush()
+                    self.assertEqual(len(expected), 1)
+                    self.assertEqual(segmenter.flush(), expected)
+                    with self.assertRaisesRegex(ValueError, "sequence discontinuity"):
+                        segmenter.feed(restart)
+                    self.assertEqual(segmenter.flush(), [])
+                    segmenter.reset()
+                    self.assertEqual(segmenter.feed(restart), [])
+                    self.assertEqual(segmenter.flush(), [
+                        dataclasses.replace(restart,
+                                            speech_onset_monotonic=restart.capture_monotonic)])
+                    self.assertEqual(segmenter.flush(), [])
+
+    def test_terminal_source_without_sequence_exhaustion(self):
+        limit = 2**63 - 1
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    count = rate * 120 // 1000
+                    shape = (count,) if channels == 1 else (count, channels)
+                    pcm = np.full(shape, -0.25, dtype=np.float32)
+                    final = frame(pcm, rate=rate, seq=41,
+                                  start=limit - count, capture=10.0)
+                    # Sequence 42 is valid; only the source discontinuity
+                    # makes restarting at zero illegal without a reset.
+                    restart = frame(-pcm, rate=rate, seq=42, start=0,
+                                    capture=20.0)
+                    control = StreamingSegmenter(target_ms=400, max_ms=400)
+                    trial = StreamingSegmenter(target_ms=400, max_ms=400)
+                    self.assertEqual(control.feed(final), [])
+                    self.assertEqual(trial.feed(final), [])
+                    with self.assertRaisesRegex(ValueError, "source sample discontinuity"):
+                        trial.feed(restart)
+                    expected = control.flush()
+                    self.assertEqual(expected, [dataclasses.replace(
+                        final, sequence=0, speech_onset_monotonic=10.0)])
+                    self.assertEqual(trial.flush(), expected)
+                    with self.assertRaisesRegex(ValueError, "source sample discontinuity"):
+                        trial.feed(restart)
+                    self.assertEqual(trial.flush(), [])
+                    trial.reset()
+                    self.assertEqual(trial.feed(restart), [])
+                    self.assertEqual(trial.flush(), [dataclasses.replace(
+                        restart, sequence=0, speech_onset_monotonic=20.0)])
+                    self.assertEqual(trial.flush(), [])
+
+    def test_source_gap_before_last_legal_sample_is_recoverable(self):
+        limit = 2**63 - 1
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    count = rate * 120 // 1000
+                    shape = (count,) if channels == 1 else (count, channels)
+                    pcm = np.full(shape, -0.25, dtype=np.float32)
+                    first = frame(pcm[:-1], rate=rate, seq=41,
+                                  start=limit - count, capture=10.0)
+                    final = frame(pcm[-1:], rate=rate, seq=42,
+                                  start=limit - 1, capture=10.0 + (count - 1) / rate)
+                    poison = frame(-pcm[-1:], rate=rate, seq=42,
+                                   start=limit - 2, capture=99.0)
+                    trial = StreamingSegmenter(target_ms=400, max_ms=400)
+                    self.assertEqual(trial.feed(first), [])
+                    with self.assertRaisesRegex(ValueError, "source sample discontinuity"):
+                        trial.feed(poison)
+                    self.assertEqual(trial.feed(final), [])
+                    out = trial.flush()
+                    expected = frame(pcm, rate=rate, seq=0,
+                                     start=limit - count, capture=10.0)
+                    self.assertEqual(out, [dataclasses.replace(
+                        expected, speech_onset_monotonic=10.0)])
+                    self.assertEqual(trial.flush(), [])
+
     def test_reset_after_last_representable_source_span(self):
         # The wire contract has signed-63-bit positions and sequences.
         limit = 2**63 - 1
