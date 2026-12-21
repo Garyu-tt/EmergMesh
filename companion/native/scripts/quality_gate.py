@@ -252,11 +252,27 @@ def application_identity(application: Path, *, expected_metadata=None) -> tuple[
     return checksum, size
 
 
+def verify_candidate_inputs(inputs) -> None:
+    for path, initial in inputs:
+        try:
+            final = path.lstat()
+        except OSError as error:
+            raise GateError(f"Candidate input changed: {path}") from error
+        need(file_signature(final) == file_signature(initial), f"Candidate input changed: {path}")
+
+
 def unreviewed(application: Path, exoui_lock: Path, mode: str = "candidate") -> dict:
     need(mode == "candidate", "Stable packaging requires --quality-gate and --evidence-root")
-    checksum, _ = application_identity(application)
+    try:
+        application_metadata = application.lstat()
+        lock_metadata = exoui_lock.lstat()
+    except OSError as error:
+        raise GateError("Candidate input unavailable") from error
+    checksum, _ = application_identity(application, expected_metadata=application_metadata)
+    dependency = lock_identity(exoui_lock, expected_metadata=lock_metadata)
+    verify_candidate_inputs(((application, application_metadata), (exoui_lock, lock_metadata)))
     return {"schema": 1, "release_mode": "candidate", "status": "NOT_RUN", "stable_eligible": False,
-            "application_sha256": checksum, "exoui": lock_identity(exoui_lock),
+            "application_sha256": checksum, "exoui": dependency,
             "categories": {name: "NOT_RUN" for name in CHECKS}, "known_issues": None,
             "review": "NOT_RUN", "owner_ux_acceptance": "NOT_RUN", "evidence_verified": False,
             "source_binding": {"status": "NOT_RUN", "reason": "No build inventory was supplied"},
@@ -444,12 +460,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
              f"{identity} changed after evidence verification")
     # The EXE and lock were read before the evidence checks. Detect late
     # replacement of either input before issuing a candidate decision.
-    for path, initial in ((application, application_metadata), (exoui_lock, lock_metadata)):
-        try:
-            final = path.lstat()
-        except OSError as error:
-            raise GateError(f"Candidate input changed: {path}") from error
-        need(file_signature(final) == file_signature(initial), f"Candidate input changed: {path}")
+    verify_candidate_inputs(((application, application_metadata), (exoui_lock, lock_metadata)))
     status = combined([*categories.values(), *issue_states, review_status, acceptance_status, source_binding["status"]])
     result = {"schema": 1, "release_mode": mode, "candidate_id": document["candidate_id"],
               "status": status, "stable_eligible": status == "PASS", "categories": categories,

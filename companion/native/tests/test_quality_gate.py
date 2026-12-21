@@ -536,6 +536,21 @@ class QualityGateTests(unittest.TestCase):
 
 
 
+    def test_unreviewed_candidate_inputs_remain_bound_until_decision(self):
+        original = gate.lock_identity
+        for target in (self.application, self.lock):
+            with self.subTest(target=target.name):
+                def replace_late(path, **kwargs):
+                    identity = original(path, **kwargs)
+                    replacement = target.with_suffix(".new")
+                    replacement.write_bytes(target.read_bytes())
+                    replacement.replace(target)
+                    return identity
+                with patch.object(gate, "lock_identity", side_effect=replace_late):
+                    with self.assertRaisesRegex(gate.GateError, "Candidate input changed"):
+                        gate.unreviewed(self.application, self.lock)
+        self.assertEqual(gate.unreviewed(self.application, self.lock)["status"], "NOT_RUN")
+
     def test_candidate_inputs_replaced_during_evidence_check_are_refused(self):
         original = gate.sha
         trigger = self.manifest.parent / "test_report.json"
