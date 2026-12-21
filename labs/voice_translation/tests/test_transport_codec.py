@@ -633,6 +633,60 @@ class OptionalTransportTests(unittest.TestCase):
                             tx.reset(direction, 2)
                             encoder.close.assert_called_once()
 
+    def test_rendered_resampling_cannot_emit_terminal_source_overflow(self):
+        # At a noncanonical rate the input fits at the signed source
+        # boundary, but the useful 48 kHz output can exceed that space.
+        limit = 2**63 - 1
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                for final in (False, True):
+                    with self.subTest(direction=direction, channels=channels, final=final):
+                        def zeros(n):
+                            return np.zeros((n,) if channels == 1 else (n, channels),
+                                            dtype=np.float32)
+                        encoder, resampler = mock.Mock(), mock.Mock()
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                        resampler.resample_chunk.side_effect = (
+                            [zeros(480), zeros(480)] if final else [zeros(960)])
+                        def source(start):
+                            return packet(tone(480, 24000, channels), rate=24000,
+                                          channels=channels, start=start, direction=direction,
+                                          rendered=True, source_frames=480)
+                        with mock.patch.object(tc, "OpusEncoder", return_value=encoder), \
+                                mock.patch.object(tc, "_resampler", return_value=resampler), \
+                                tc.WireCodec("opus") as tx:
+                            if final:
+                                self.assertEqual(tx.encode(source(limit-480)), [])
+                                state = tx._directions[direction]
+                                seg = state.segment
+                                before = (bytes(seg.pending), seg.output_frames,
+                                          state.next_wire_sequence)
+                                with self.assertRaisesRegex(ValueError, "wire source sample span"):
+                                    tx.flush(direction, 1)
+                                self.assertEqual(before, (bytes(seg.pending), seg.output_frames,
+                                                          state.next_wire_sequence))
+                                tx.reset(direction, 2)
+                            else:
+                                with self.assertRaisesRegex(ValueError, "wire source sample span"):
+                                    tx.encode(source(limit-480))
+                                self.assertNotIn(direction, tx._directions)
+                            encoder.encode.assert_not_called()
+                            encoder.close.assert_called_once()
+                        # Exact neighbouring valid position remains usable.
+                        encoder, resampler = mock.Mock(), mock.Mock()
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                        resampler.resample_chunk.side_effect = [zeros(960), zeros(0)]
+                        with mock.patch.object(tc, "OpusEncoder", return_value=encoder), \
+                                mock.patch.object(tc, "_resampler", return_value=resampler), \
+                                tc.WireCodec("opus") as tx:
+                            wires = tx.encode(source(limit-648)) + tx.flush(direction, 1)
+                            meta = [tc.WireCodec._opus_metadata(w) for w in wires]
+                            self.assertEqual([m[1] for m in meta], [648, 312])
+                            self.assertEqual([m[0].frame.source_start_frame for m in meta],
+                                             [limit-648, limit-648])
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")

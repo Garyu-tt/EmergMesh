@@ -277,10 +277,20 @@ class WireCodec:
     def _check_output_budget(segment, converted):
         # The input limit alone cannot guarantee the receiver's 48 kHz
         # output limit, particularly when an optional resampler misbehaves.
-        if (segment.first.rendered
-                and segment.output_frames + len(converted) // (2 * segment.channels)
-                > SAMPLE_RATE * MAX_SEGMENT_SECONDS):
+        if not segment.first.rendered:
+            return
+        total = segment.output_frames + len(converted) // (2 * segment.channels)
+        if total > SAMPLE_RATE * MAX_SEGMENT_SECONDS:
             raise ValueError("rendered output exceeds segment duration limit")
+        # Rendered wire packets share the same original source start, but
+        # their useful PCM count must also fit the decoder's signed span.
+        # Predict the largest useful packet (initial delay, then full frames)
+        # before touching the wire sequence, pending bytes or encoder.
+        first_capacity = FRAME_SAMPLES - segment.encoder.lookahead_samples
+        largest = max(min(total, first_capacity),
+                      min(FRAME_SAMPLES, max(0, total - first_capacity)))
+        if segment.first.frame.source_start_frame + largest >= 2**63:
+            raise ValueError("invalid wire source sample span")
 
     @staticmethod
     def _resampled_bytes(samples, channels):
