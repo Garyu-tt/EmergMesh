@@ -9,7 +9,9 @@ python -m labs.voice_translation.check_transport
 ```
 
 The gate selects audio, EMV2 protocol, control broker, session, segment control
-and relay regression suites. It uses synthetic samples and local loopback
+relay, Original endpoint continuity and dependency-free codec negotiation
+regression suites. Native Opus and soxr qualification is separate; the gate
+selects only OptionalTransportTests from the codec suite. It uses synthetic samples and local loopback
 HTTP/WebSockets only. Import errors, failed assertions, skipped tests,
 expected failures and empty discovery fail the gate. GitHub Actions uses the
 same entry point. It does not qualify models, real devices or physical audio

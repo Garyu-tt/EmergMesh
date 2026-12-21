@@ -5,6 +5,8 @@ import unittest
 SUITES = (
     "test_audio", "test_protocol", "test_control_broker",
     "test_session", "test_segment_control", "test_relay",
+    "test_original_continuity",
+    "test_transport_codec.OptionalTransportTests",
     "test_check_transport",
 )
 
