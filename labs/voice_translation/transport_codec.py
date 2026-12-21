@@ -87,6 +87,7 @@ class _Direction:
     rx_channels: int | None = None
     rx_start: int | None = None
     rx_end: int | None = None
+    rx_rendered_metadata: tuple[int, float, float | None] | None = None
 
     def close(self):
         if self.segment is not None:
@@ -415,6 +416,13 @@ class WireCodec:
             elif state.rx_end is not None and f.source_start_frame != state.rx_end:
                 raise ValueError("wire capture source discontinuity")
             changed_segment = metadata.rendered and state.rx_start != f.source_start_frame
+            rendered_metadata = (metadata.source_frames, f.capture_monotonic,
+                                 f.speech_onset_monotonic) if metadata.rendered else None
+            # The sender fixes these source attributes for a rendered segment.
+            # Check before either reusing or replacing the native decoder.
+            if (metadata.rendered and not changed_segment
+                    and rendered_metadata != state.rx_rendered_metadata):
+                raise ValueError("rendered source metadata changed within segment")
             fresh = state.decoder is None or pre_skip > 0 or changed_segment
             if (state.decoder is None or changed_segment) and pre_skip == 0:
                 raise ValueError("fresh Opus stream requires an explicit positive pre-skip")
@@ -439,6 +447,7 @@ class WireCodec:
             state.last_wire_sequence = f.sequence
             state.rx_rendered, state.rx_channels = metadata.rendered, f.channels
             state.rx_start, state.rx_end = f.source_start_frame, f.source_start_frame + valid
+            state.rx_rendered_metadata = rendered_metadata
             if advancing:
                 if previous is not None:
                     previous.close()
