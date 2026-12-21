@@ -263,10 +263,12 @@ class OperatorVoicePermissions:
                         def identity(info):
                             return (info.st_dev, info.st_ino, info.st_mode,
                                     info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                        # Lock validation can itself wait on filesystem I/O.
+                        # Read the expected bytes after that validation.
+                        validate_lock()
                         stream.seek(0)
                         if stream.read(len(expected) + 1) != expected:
                             raise ValueError('temporary revocation record changed')
-                        validate_lock()
                         if (identity(os.fstat(stream.fileno())) != identity(sealed)
                                 or identity(os.lstat(temporary)) != identity(sealed)):
                             raise ValueError('temporary revocation record changed')

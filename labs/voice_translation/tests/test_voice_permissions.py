@@ -435,6 +435,42 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(ledger.read_bytes(), saved)
         self.assertEqual(self.policy.check(grant), 'revoked')
 
+    def test_withdrawal_refuses_temporary_rewrite_during_lock_validation(self):
+        grant = self.grant()
+        self.policy.revoke('other', 'incoming')
+        ledger = self.root / 'revocations.json'
+        saved = ledger.read_bytes()
+        lstat, fstat, path_lstat = os.lstat, os.fstat, Path.lstat
+        sealed = []
+        lock = self.root / 'revocations.json.lock'
+
+        def same_tick(info):
+            if sealed and (info.st_dev, info.st_ino) == (sealed[0].st_dev, sealed[0].st_ino):
+                return sealed[0]
+            return info
+
+        def mutate(path, *args, **kwargs):
+            info = path_lstat(path, *args, **kwargs)
+            if Path(path) == lock and not sealed:
+                temporary = next(self.root.glob('.voice-revoke-*'), None)
+                if temporary is not None:
+                    data = temporary.read_bytes()
+                    key = self.policy._key('operator', 'outgoing').encode()
+                    changed = data.replace(key, (b'0' if key[:1] != b'0' else b'1') + key[1:], 1)
+                    self.assertNotEqual(data, changed)
+                    sealed.append(lstat(temporary))
+                    temporary.write_bytes(changed)
+            return same_tick(info)
+
+        with mock.patch.object(Path, 'lstat', mutate), \
+                mock.patch.object(os, 'lstat', side_effect=lambda *a, **kw: same_tick(lstat(*a, **kw))), \
+                mock.patch.object(os, 'fstat', side_effect=lambda fd: same_tick(fstat(fd))):
+            with self.assertRaises(ValueError):
+                self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(len(sealed), 1)
+        self.assertEqual(ledger.read_bytes(), saved)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+
     def test_withdrawal_refuses_ledger_rollback_during_directory_sync(self):
         grant = self.grant()
         self.policy.revoke('other', 'incoming')
