@@ -340,6 +340,31 @@ class PermissionTests(unittest.TestCase):
         self.policy.revoke('operator', 'outgoing')
         self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
 
+    def test_withdrawal_refuses_changed_temporary_record(self):
+        grant = self.grant()
+        self.policy.revoke('other', 'incoming')
+        ledger = self.root / 'revocations.json'
+        saved = ledger.read_bytes()
+        fsync = os.fsync
+        for change in ('replace', 'rewrite'):
+            with self.subTest(change=change):
+                def mutate(fd):
+                    fsync(fd)
+                    temporary = next(self.root.glob('.voice-revoke-*'), None)
+                    if temporary is None:
+                        return
+                    if change == 'replace':
+                        temporary.unlink()
+                    temporary.write_bytes(saved)
+                    temporary.chmod(0o600)
+                with mock.patch.object(os, 'fsync', side_effect=mutate):
+                    with self.assertRaises(ValueError):
+                        self.policy.revoke('operator', 'outgoing')
+                self.assertEqual(ledger.read_bytes(), saved)
+                self.assertEqual(self.policy.check(grant), 'revoked')
+        self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()

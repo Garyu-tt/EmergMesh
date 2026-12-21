@@ -247,11 +247,18 @@ class OperatorVoicePermissions:
                     with os.fdopen(fd, 'w') as stream:
                         json.dump({'schema': 'emergmesh.voice_revocations.v1', 'revoked': sorted(values)}, stream)
                         stream.flush()
+                        sealed = os.fstat(stream.fileno())
                         os.fsync(stream.fileno())
-                    # Do not publish with a lock or directory that changed
-                    # while preparing the durable record.
-                    validate_lock()
-                    os.replace(temporary, self.revocations_path)
+                        # Keep the descriptor open until publication, and
+                        # reject a replaced or modified temporary record.
+                        def identity(info):
+                            return (info.st_dev, info.st_ino, info.st_mode,
+                                    info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                        validate_lock()
+                        if (identity(os.fstat(stream.fileno())) != identity(sealed)
+                                or identity(os.lstat(temporary)) != identity(sealed)):
+                            raise ValueError('temporary revocation record changed')
+                        os.replace(temporary, self.revocations_path)
                     directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
                     try:
                         os.fsync(directory_fd)
