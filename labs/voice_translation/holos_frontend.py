@@ -243,6 +243,10 @@ class UkrainianTextEngine:
                 raise FrontendError('phonemization_failed', error_type=type(exc).__name__) from None
             if not isinstance(phonemes, str) or not 1 <= len(phonemes) <= MAX_PHONEMES:
                 raise FrontendError('phoneme_budget', max_phonemes=MAX_PHONEMES)
+            try:
+                phoneme_digest = sha256(phonemes)
+            except UnicodeError as exc:
+                raise FrontendError('invalid_phoneme_unicode', offset=exc.start) from None
             if self.vocabulary is not None:
                 missing = sorted(set(phonemes) - self.vocabulary)
                 if missing:
@@ -250,7 +254,7 @@ class UkrainianTextEngine:
                         'U+' + format(ord(c), '04X') for c in missing[:16]], unsupported_count=len(missing))
             diagnostics.update(phonemization_ms=(time.monotonic_ns()-ipa_started)/1e6,
                                total_frontend_ms=(time.monotonic_ns()-started)/1e6,
-                               stressed_sha256=sha256(stressed), phonemes_sha256=sha256(phonemes),
+                               stressed_sha256=sha256(stressed), phonemes_sha256=phoneme_digest,
                                phoneme_characters=len(phonemes))
             return FrontendResult(normalized, stressed, phonemes, diagnostics)
 
