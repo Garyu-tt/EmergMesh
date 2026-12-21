@@ -329,15 +329,22 @@ class RemoteVoiceBridgeTests(unittest.IsolatedAsyncioTestCase):
             await baseline.close()
 
     async def test_snapshot_bounds_and_unsupported_language_fail_before_native(self):
-        for field, value in (('ttl_seconds', float('nan')), ('channels', True),
+        for field, value in (('ttl_seconds', 10**1000), ('ttl_seconds', -(10**1000)),
+                             ('ttl_seconds', float('nan')), ('ttl_seconds', float('inf')),
+                             ('ttl_seconds', True), ('ttl_seconds', '5'), ('channels', True),
                              ('source_start_frame', -1), ('voiced_frames', 0)):
             with self.subTest(field=field):
                 body = self.snapshot()
                 body['voice_profile'][field] = value
-                async with self.client.post(self.server.make_url('/v2/voice/synthesize'),
-                        json=body, headers=AUTH) as response:
-                    self.assertIn(response.status, (400, 403))
-                self.leases[-1].close()
+                try:
+                    async with self.client.post(self.server.make_url('/v2/voice/synthesize'),
+                            json=body, headers=AUTH) as response:
+                        if field == 'ttl_seconds':
+                            self.assertEqual(response.status, 400)
+                        else:
+                            self.assertIn(response.status, (400, 403))
+                finally:
+                    self.leases[-1].close()
         remote = await self.remote()
         with self.store.acquire(self.bindings['a']) as lease:
             with self.assertRaises(ValueError):

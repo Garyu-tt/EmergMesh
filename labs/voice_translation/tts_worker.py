@@ -12,7 +12,6 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import hmac
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -196,7 +195,7 @@ class TTSService:
             rate, channels, ttl = snapshot['sample_rate'], snapshot['channels'], snapshot['ttl_seconds']
             if (type(rate) is not int or rate not in SAMPLE_RATES
                     or type(channels) is not int or channels not in (1, 2)
-                    or type(ttl) not in (int, float) or not math.isfinite(ttl) or not 1 <= ttl <= 30):
+                    or type(ttl) not in (int, float) or not 1 <= ttl <= 30):
                 raise ValueError('invalid snapshot format or lifetime')
             grant = policy.make_grant(binding, snapshot['grant_id'],
                 snapshot['not_before_source_frame'], rate, channels, lifetime_seconds=ttl)
