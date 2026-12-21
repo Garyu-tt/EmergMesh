@@ -278,6 +278,10 @@ class DirectionSession:
                 self._stats["stale_outputs"] += 1
                 return False
             now = self.clock()
+            if not finite_number(now):
+                # A bad clock sample cannot establish a deadline or consume
+                # the sequence of a valid packet that can be retried.
+                return False
             age = now - request.frame.onset_monotonic
             previous = self._last_output_sequence[request.request_id]
             duplicate = previous >= 0 and frame.sequence <= previous

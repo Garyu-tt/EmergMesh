@@ -1120,6 +1120,29 @@ class SessionTests(unittest.TestCase):
                     self.assertEqual(session.snapshot()["playback_acknowledgements"],
                                      len(receipts))
 
+    def test_invalid_clock_does_not_consume_output_sequence(self):
+        for mode in ("Translated", "Mixed"):
+            for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400):
+                for started in (False, True):
+                    with self.subTest(mode=mode, invalid=invalid, started=started):
+                        self.now[0] = 100.1
+                        session = self.translated()
+                        session.set_mode(mode)
+                        request = session.submit(frame())
+                        if started:
+                            self.assertTrue(session.accept_output(request, frame()))
+                        sequence = int(started)
+                        self.now[0] = invalid
+                        self.assertFalse(session.accept_output(request, frame(sequence), final=True))
+                        self.now[0] = 100.1
+                        self.assertTrue(session.is_current(request))
+                        self.assertTrue(session.accept_output(request, frame(sequence), final=True))
+                        translated = []
+                        while (audio := session.pop_playback()) is not None:
+                            if audio.translated:
+                                translated.append(audio.frame.sequence)
+                        self.assertEqual(translated, list(range(sequence + 1)))
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
