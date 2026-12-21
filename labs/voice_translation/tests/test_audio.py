@@ -239,6 +239,35 @@ class AudioTests(unittest.TestCase):
                 self.assertEqual(trial.feed(last) + trial.flush(), expected)
                 self.assertEqual(trial.flush(), [])
 
+    def test_same_rate_downmix_refusal_after_flush_preserves_stream(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            with self.subTest(rate=rate):
+                n = rate * 120 // 1000
+                limit = 2**63 - 1
+                first = frame(np.tile([0.125, -0.25], (n, 1)), rate=rate,
+                              seq=limit - 1, start=limit - 2*n, capture=10.0)
+                last = frame(np.tile([-0.375, 0.25], (n, 1)), rate=rate,
+                             seq=limit, start=limit - n, capture=10.0 + n / rate)
+                ref = StreamingSegmenter(target_ms=400, max_ms=400)
+                trial = StreamingSegmenter(target_ms=400, max_ms=400)
+                first_output = ref.feed(first) + ref.flush()
+                self.assertEqual(len(first_output), 1)
+                self.assertEqual(trial.feed(first) + trial.flush(), first_output)
+                poison = dataclasses.replace(last, pcm=encode_pcm(
+                    np.tile([0.75, 0.5], (n, 1))))
+                derived = resample_frame(poison, rate, mono=True)
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError, "sample format changed"):
+                        trial.feed(derived)
+                    self.assertEqual(trial.flush(), [])
+                expected = ref.feed(last) + ref.flush()
+                self.assertEqual(len(expected), 1)
+                self.assertEqual(expected[0].pcm, last.pcm)
+                self.assertEqual(expected[0].source_start_frame, limit - n)
+                self.assertEqual(expected[0].source_frame_count, n)
+                self.assertEqual(trial.feed(last) + trial.flush(), expected)
+                self.assertEqual(trial.flush(), [])
+
     def test_pcm_duration_limit_resampling_at_exact_boundary(self):
         for source_rate in (8000, 22050, 48000):
             for channels in (1, 2):
