@@ -106,8 +106,19 @@ def decode_control(text: str) -> dict:
         if isinstance(node, (dict, list)):
             if depth > MAX_CONTROL_DEPTH:
                 raise ValueError("control nesting exceeds limit")
-            children = node.values() if isinstance(node, dict) else node
+            if isinstance(node, dict):
+                pending.extend((key, depth + 1) for key in node)
+                children = node.values()
+            else:
+                children = node
             pending.extend((child, depth + 1) for child in children)
+        elif isinstance(node, str):
+            # JSON escapes can decode to unpaired surrogates even when the
+            # incoming WebSocket text is valid UTF-8. Refuse such strings.
+            try:
+                node.encode("utf-8")
+            except UnicodeEncodeError as error:
+                raise ValueError("invalid Unicode scalar in control") from error
     return value
 
 
