@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Verify native x64 PE files and the installer's exact embedded release inputs.
+
+CLI: verify_pe.py SETUP APP SOURCE_ROOT
+SOURCE_ROOT is companion/native. Public API: verify_release(setup, app, root)
+returns a JSON-serializable receipt or raises PEVerificationError. Files are read
+only; no Windows API, process execution, third-party module or network is used.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import struct
+import sys
+
+MAX_IMAGE_BYTES = 256 * 1024 * 1024
+MAX_NOTICE_BYTES = 8 * 1024 * 1024
+MAX_SECTIONS = 96
+MAX_DIRECTORY_ENTRIES = 4096
+MAX_LANGUAGES = 32
+
+
+class PEVerificationError(ValueError):
+    """The image or embedded installer payload is invalid or does not match."""
+
+
+def _read(path: Path, limit: int) -> bytes:
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+    except OSError as error:
+        raise PEVerificationError(f"Cannot read {path}: {error}") from error
+    if not data or len(data) > limit:
+        raise PEVerificationError(f"{path}: expected a nonempty file of at most {limit} bytes")
+    return data
+
+
+def _sha(data: bytes | memoryview) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class _PE:
+    """Only PE32+ headers, section mapping and the three-level resource tree."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.data = _read(path, MAX_IMAGE_BYTES)
+        data = self.data
+        self._bounds(data, 0, 64, "DOS header")
+        if data[:2] != b"MZ":
+            self._fail("missing DOS MZ signature")
+        pe = self._u32(data, 0x3C, "PE header offset")
+        self._bounds(data, pe, 24, "PE/COFF header")
+        if data[pe:pe + 4] != b"PE\0\0":
+            self._fail("missing PE signature")
+        machine, section_count = struct.unpack_from("<HH", data, pe + 4)
+        optional_size, characteristics = struct.unpack_from("<HH", data, pe + 20)
+        if machine != 0x8664:
+            self._fail(f"expected AMD64 machine 0x8664, got 0x{machine:04x}")
+        if not characteristics & 0x0002 or characteristics & 0x2000:
+            self._fail("expected an executable image, not a DLL")
+        if not 1 <= section_count <= MAX_SECTIONS:
+            self._fail("invalid or excessive section count")
+        optional = pe + 24
+        self._bounds(data, optional, optional_size, "optional header")
+        if optional_size < 112 or self._u16(data, optional, "PE magic") != 0x20B:
+            self._fail("expected a PE32+ optional header")
+        directory_count = self._u32(data, optional + 108, "data-directory count")
+        if directory_count > 16 or 112 + directory_count * 8 > optional_size:
+            self._fail("invalid data-directory table")
+        self.headers_size = self._u32(data, optional + 60, "header size")
+        if not self.headers_size or self.headers_size > len(data):
+            self._fail("invalid SizeOfHeaders")
+        self.sections = []
+        section_table = optional + optional_size
+        self._bounds(data, section_table, section_count * 40, "section table")
+        if section_table + section_count * 40 > self.headers_size:
+            self._fail("section table extends beyond SizeOfHeaders")
+        for index in range(section_count):
+            offset = section_table + index * 40
+            virtual_size, address, raw_size, raw_offset = struct.unpack_from("<IIII", data, offset + 8)
+            if address + max(virtual_size, raw_size) > 0x100000000:
+                self._fail("section RVA range overflows")
+            if raw_size:
+                self._bounds(data, raw_offset, raw_size, "section raw data")
+            self.sections.append((address, max(virtual_size, raw_size), raw_offset, raw_size))
+        self.resource_rva = self.resource_size = 0
+        if directory_count >= 3:
+            self.resource_rva, self.resource_size = struct.unpack_from("<II", data, optional + 112 + 2 * 8)
+        self.resource: memoryview | None = None
+
+    def _fail(self, message: str):
+        raise PEVerificationError(f"{self.path}: {message}")
+
+    def _bounds(self, data, offset: int, size: int, what: str):
+        if offset < 0 or size < 0 or offset > len(data) or size > len(data) - offset:
+            self._fail(f"{what} is outside the file/resource bounds")
+
+    def _u16(self, data, offset: int, what: str) -> int:
+        self._bounds(data, offset, 2, what)
+        return struct.unpack_from("<H", data, offset)[0]
+
+    def _u32(self, data, offset: int, what: str) -> int:
+        self._bounds(data, offset, 4, what)
+        return struct.unpack_from("<I", data, offset)[0]
+
+    def _rva(self, address: int, size: int) -> int:
+        if not size or address + size > 0x100000000:
+            self._fail("invalid resource RVA/size")
+        candidates = []
+        if address < self.headers_size and size <= self.headers_size - address:
+            candidates.append(address)
+        for virtual, extent, raw, raw_size in self.sections:
+            delta = address - virtual
+            if 0 <= delta < extent and size <= extent - delta:
+                if delta > raw_size or size > raw_size - delta:
+                    self._fail("resource points into uninitialized section bytes")
+                candidates.append(raw + delta)
+        if len(candidates) != 1:
+            self._fail("resource RVA is unmapped or ambiguously mapped")
+        self._bounds(self.data, candidates[0], size, "resource data")
+        return candidates[0]
+
+    def _directory(self, offset: int) -> list[tuple[int | None, bool, int]]:
+        data = self.resource
+        assert data is not None
+        self._bounds(data, offset, 16, "resource directory")
+        named, numeric = struct.unpack_from("<HH", data, offset + 12)
+        count = named + numeric
+        if count > MAX_DIRECTORY_ENTRIES:
+            self._fail("excessive resource directory entry count")
+        self._bounds(data, offset + 16, count * 8, "resource directory entries")
+        entries = []
+        seen = set()
+        for index in range(count):
+            name, destination = struct.unpack_from("<II", data, offset + 16 + index * 8)
+            is_named = bool(name & 0x80000000)
+            if is_named != (index < named):
+                self._fail("resource name/ID ordering is malformed")
+            if is_named:
+                string_offset = name & 0x7FFFFFFF
+                length = self._u16(data, string_offset, "resource name length")
+                self._bounds(data, string_offset + 2, length * 2, "resource name")
+                ordinal = None
+            else:
+                ordinal = name
+                if ordinal > 0xFFFF or ordinal in seen:
+                    self._fail("invalid or duplicate numeric resource ID")
+                seen.add(ordinal)
+            entries.append((ordinal, bool(destination & 0x80000000), destination & 0x7FFFFFFF))
+        return entries
+
+    def _child(self, offset: int, ordinal: int, label: str) -> int:
+        for identity, directory, destination in self._directory(offset):
+            if identity == ordinal:
+                if not directory:
+                    self._fail(f"{label}: expected a child resource directory")
+                return destination
+        self._fail(f"missing {label}")
+
+    def rcdata(self, ordinal: int) -> list[tuple[int, memoryview]]:
+        if self.resource is None:
+            if not self.resource_rva or not self.resource_size:
+                self._fail("missing resource data directory")
+            offset = self._rva(self.resource_rva, self.resource_size)
+            self.resource = memoryview(self.data)[offset:offset + self.resource_size]
+        types = self._child(0, 10, "RCDATA type 10")
+        languages = self._child(types, ordinal, f"RCDATA {ordinal}")
+        if types == 0 or languages in (0, types):
+            self._fail("cyclic RCDATA directory")
+        entries = self._directory(languages)
+        if not 1 <= len(entries) <= MAX_LANGUAGES:
+            self._fail(f"RCDATA {ordinal}: invalid or excessive language count")
+        results = []
+        for language, directory, offset in entries:
+            if language is None or directory:
+                self._fail(f"RCDATA {ordinal}: expected a numeric language leaf")
+            self._bounds(self.resource, offset, 16, "resource data entry")
+            address, size, _codepage, reserved = struct.unpack_from("<IIII", self.resource, offset)
+            if reserved:
+                self._fail("resource data entry reserved field is nonzero")
+            location = self._rva(address, size)
+            results.append((language, memoryview(self.data)[location:location + size]))
+        return results
+
+
+def verify_native_pe(path: str | Path) -> dict:
+    """Validate PE32+ AMD64 executable headers and return its size/hash."""
+    image = _PE(Path(path))
+    return {"bytes": len(image.data), "sha256": _sha(image.data), "format": "PE32+ AMD64 executable"}
+
+
+def verify_release(setup: str | Path, app: str | Path, source_root: str | Path) -> dict:
+    """Require every installer RCDATA 101..105 language to match release bytes."""
+    installer, application = _PE(Path(setup)), _PE(Path(app))
+    root = Path(source_root)
+    expected = {
+        101: ("application", application.data),
+        102: ("LICENSES/GPL-2.0-only.txt", _read(root / "LICENSES/GPL-2.0-only.txt", MAX_NOTICE_BYTES)),
+        103: ("NOTICE.md", _read(root / "NOTICE.md", MAX_NOTICE_BYTES)),
+        104: ("LICENSES/Exoboot-artwork-LICENSES.md", _read(root / "LICENSES/Exoboot-artwork-LICENSES.md", MAX_NOTICE_BYTES)),
+        105: ("LICENSES/LLVM-MinGW-runtime.txt", _read(root / "LICENSES/LLVM-MinGW-runtime.txt", MAX_NOTICE_BYTES)),
+    }
+    resources = {}
+    for ordinal, (label, wanted) in expected.items():
+        variants = []
+        wanted_sha = _sha(wanted)
+        for language, actual in installer.rcdata(ordinal):
+            actual_sha = _sha(actual)
+            if actual != wanted:
+                raise PEVerificationError(
+                    f"RCDATA {ordinal}, language 0x{language:04x}: embedded {len(actual)} bytes "
+                    f"SHA-256 {actual_sha} differs from {label} ({len(wanted)} bytes, SHA-256 {wanted_sha}). "
+                    "Rebuild installer resources from the final payload and notices.")
+            variants.append({"language": f"0x{language:04x}", "bytes": len(actual), "sha256": actual_sha})
+        resources[str(ordinal)] = {"input": label, "variants": variants}
+    return {"verified": True, "format": "PE32+ AMD64 executable",
+            "setup": {"bytes": len(installer.data), "sha256": _sha(installer.data)},
+            "application": {"bytes": len(application.data), "sha256": _sha(application.data)},
+            "resources": resources}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 3:
+        print("Usage: verify_pe.py SETUP APP SOURCE_ROOT", file=sys.stderr)
+        return 2
+    try:
+        print(json.dumps(verify_release(*args), ensure_ascii=False, indent=2))
+    except PEVerificationError as error:
+        print("PE verification failed: " + str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
