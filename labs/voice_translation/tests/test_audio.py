@@ -899,6 +899,29 @@ class AudioTests(unittest.TestCase):
                         self.assertAlmostEqual(dsp.gain, end)
                         gain = end
 
+    def test_zero_attenuation_is_bit_exact_across_frame_lengths(self):
+        # A disabled attenuator must not change even the asymmetric signed
+        # PCM16 endpoints, including single-frame and long-frame calls.
+        codes = np.arange(-32768, 32768, dtype=np.int32).astype("<i2")
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    dsp = AdaptiveNoiseSuppressor(max_attenuation_db=0)
+                    data = codes if channels == 1 else np.column_stack(
+                        (codes, codes[::-1])).astype("<i2")
+                    pos = 0
+                    seq = 0
+                    for count in (1, rate // 50, rate // 25 + 1,
+                                  65536 - 2 - rate // 50 - rate // 25):
+                        pcm = data[pos:pos + count].tobytes()
+                        original = PCMFrame(pcm, rate, channels, seq,
+                                            100.0 + pos / rate, 91 + pos)
+                        self.assertEqual(dsp.process(original), original)
+                        self.assertEqual(dsp.gain, 1.0)
+                        pos += count
+                        seq += 1
+                    self.assertEqual(pos, 65536)
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
