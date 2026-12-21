@@ -122,6 +122,16 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status, 400)
         self.assertFalse(self.broker.sessions)
 
+    async def test_overflowing_json_number_is_refused_before_dispatch(self):
+        await self.login()
+        headers = {**self.headers, "Content-Type": "application/json"}
+        for number in ('1e400', '-1e400', '1.25'):
+            with self.subTest(number=number):
+                async with self.client.post(self.server.make_url('/r02/api/command'),
+                        headers=headers, data='{"number":' + number + '}') as response:
+                    self.assertEqual(response.status, 503 if number == '1.25' else 400)
+        self.assertIsNone(self.broker.agent)
+
     async def test_ambiguous_native_json_is_refused(self):
         controller = EndpointController(self.endpoint)
         async with self.client.ws_connect(self.server.make_url('/r02/agent'),

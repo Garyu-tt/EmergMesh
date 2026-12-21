@@ -11,6 +11,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import hmac
 import json
+import math
 from pathlib import Path
 import re
 import secrets
@@ -68,9 +69,16 @@ def _reject_constant(_value):
     raise ValueError("nonfinite JSON constant")
 
 
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("nonfinite JSON number")
+    return number
+
+
 def _decode_json(data):
     return json.loads(data, object_pairs_hook=_unique_object,
-                      parse_constant=_reject_constant)
+                      parse_constant=_reject_constant, parse_float=_finite_float)
 
 
 def public_view(value):
