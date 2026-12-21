@@ -1042,6 +1042,49 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(actual[0].source_frame_count, count)
                         self.assertEqual(trial.flush(), [])
 
+    def test_each_rejected_final_sample_is_atomic_after_reset(self):
+        # Isolate each refusal: a later refusal must not repair an earlier one.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                for delta in (-1, 0, 1):
+                    shape = lambda n: (n,) if channels == 1 else (n, channels)
+                    count = rate * 120 // 1000 + delta
+                    first = frame(np.full(shape(count - 1), -0.25, dtype=np.float32),
+                                  rate=rate, seq=0, start=700, capture=50.0)
+                    last = frame(np.full(shape(1), -0.25, dtype=np.float32),
+                                 rate=rate, seq=1, start=700 + count - 1,
+                                 capture=50.0 + (count - 1) / rate)
+                    poison = frame(np.full(shape(1), 0.75, dtype=np.float32),
+                                   rate=rate, seq=1, start=last.source_start_frame,
+                                   capture=last.capture_monotonic)
+                    other_rate = 16000 if rate == 8000 else 8000
+                    rejected = (
+                        dataclasses.replace(poison, sequence=2),
+                        dataclasses.replace(poison, source_start_frame=last.source_start_frame + 1),
+                        dataclasses.replace(poison, source_sample_rate=other_rate),
+                        dataclasses.replace(poison, source_frame_count=2),
+                    )
+                    def fresh():
+                        segmenter = StreamingSegmenter(target_ms=400, max_ms=400,
+                                                       min_voice_ms=120, context_ms=80)
+                        old = frame(np.full(other_rate, 0.125, dtype=np.float32),
+                                    rate=other_rate, seq=17, start=900, capture=10.0)
+                        self.assertEqual(len(segmenter.feed(old)), 2)
+                        segmenter.reset()
+                        self.assertEqual(segmenter.feed(first), [])
+                        return segmenter
+
+                    control = fresh()
+                    expected = control.feed(last) + control.flush()
+                    self.assertEqual(len(expected), int(delta >= 0))
+                    for case, bad in enumerate(rejected):
+                        with self.subTest(rate=rate, channels=channels, delta=delta, case=case):
+                            trial = fresh()
+                            with self.assertRaises(ValueError):
+                                trial.feed(bad)
+                            self.assertEqual(trial.feed(last) + trial.flush(), expected)
+                            self.assertEqual(trial.flush(), [])
+
     def test_rejected_continuation_after_emission_preserves_overlap(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
