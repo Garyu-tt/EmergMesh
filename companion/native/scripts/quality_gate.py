@@ -107,7 +107,7 @@ def unique_object(pairs):
     return result
 
 
-def json_bytes(path: Path) -> bytes:
+def json_bytes(path: Path, *, expected_metadata=None) -> bytes:
     message = f"JSON input must be a regular non-symlink file: {path}"
     changed = f"JSON input changed during snapshot: {path}"
     try:
@@ -115,6 +115,8 @@ def json_bytes(path: Path) -> bytes:
     except OSError as error:
         raise GateError(message) from error
     need(stat.S_ISREG(initial.st_mode), message)
+    if expected_metadata is not None:
+        need(file_signature(initial) == file_signature(expected_metadata), changed)
     need(initial.st_size <= MAX_MANIFEST, f"JSON input exceeds {MAX_MANIFEST} bytes")
     try:
         with path.open("rb") as stream:
@@ -285,7 +287,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
     root = evidence_root.resolve()
     entries = document["evidence"]
     need(type(entries) is list and 0 < len(entries) <= 256, "Expected 1..256 evidence records")
-    evidence, files, seen_paths = {}, {}, set()
+    evidence, files, verified_metadata, seen_paths = {}, {}, {}, set()
     total = 0
     seen_resolved, seen_files = set(), set()
     for entry in entries:
@@ -325,11 +327,18 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         need(final_resolved == resolved and file_signature(final) == file_signature(metadata),
              f"{identity} changed after evidence verification")
         evidence[identity], files[identity] = entry, path
+        verified_metadata[identity] = metadata
     def verified_json(field: str, kind: str):
         identity = document[field]
         need(type(identity) is str and identity in evidence and evidence[identity]["kind"] == kind,
              f"{field} must reference a verified {kind}")
-        content = json_bytes(files[identity])
+        try:
+            path = evidence_path(root, evidence[identity]["path"])
+            content = json_bytes(path, expected_metadata=verified_metadata[identity])
+            need(evidence_path(root, evidence[identity]["path"]) == files[identity],
+                 f"{kind} path changed")
+        except (GateError, OSError) as error:
+            raise GateError(f"{kind} changed after evidence verification") from error
         need(len(content) == evidence[identity]["bytes"] and
              hashlib.sha256(content).hexdigest() == evidence[identity]["sha256"],
              f"{kind} changed after evidence verification")
