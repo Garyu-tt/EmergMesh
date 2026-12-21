@@ -411,6 +411,11 @@ class DirectionSession:
                 raise ValueError("playback precedes capture on the local clock")
             if playback.expires_monotonic is not None and played_monotonic > playback.expires_monotonic:
                 raise ValueError("playback timestamp is beyond the permitted deadline")
+            # Finite clock values may still overflow during conversion to
+            # milliseconds. Reject before consuming the one-shot receipt.
+            latency_ms = elapsed * 1000
+            if not finite_number(latency_ms):
+                raise ValueError("unrepresentable playback latency")
             key = (playback.epoch, playback.translated,
                    playback.request_id if playback.translated else playback.frame.sequence)
             # A detached playback can outlive the bounded recent-key cache.
@@ -423,7 +428,7 @@ class DirectionSession:
             self._stats["playback_acknowledgements"] += 1
             return dict(direction=self.direction, epoch=playback.epoch,
                         request_id=playback.request_id, translated=playback.translated,
-                        onset_to_playback_ms=elapsed * 1000, evidence=evidence,
+                        onset_to_playback_ms=latency_ms, evidence=evidence,
                         measured_at="local_endpoint")
 
     def snapshot(self) -> dict:

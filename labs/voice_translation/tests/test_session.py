@@ -1073,6 +1073,25 @@ class SessionTests(unittest.TestCase):
                                              evidence="synthetic")
         self.assertEqual(session.snapshot()["playback_acknowledgements"], 2)
 
+    def test_nonfinite_latency_does_not_consume_original_receipt(self):
+        for mode in ("Original", "Mixed"):
+            with self.subTest(mode=mode):
+                self.now[0] = 100.125
+                session = self.translated()
+                session.set_mode(mode)
+                session.submit(frame())
+                playback = session.pop_playback()
+                self.assertFalse(playback.translated)
+                self.now[0] = 1e308
+                with self.assertRaises(ValueError):
+                    session.acknowledge_playback(
+                        playback, played_monotonic=1e308, evidence="synthetic")
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+                receipt = session.acknowledge_playback(
+                    playback, played_monotonic=100.125, evidence="synthetic")
+                self.assertAlmostEqual(receipt["onset_to_playback_ms"], 125.0)
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
