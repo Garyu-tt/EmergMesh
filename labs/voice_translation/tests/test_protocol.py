@@ -126,6 +126,34 @@ class ProtocolTests(unittest.TestCase):
                             self.assertEqual(decoded.frame.pcm, frame.pcm)
                             self.assertEqual(decoded.source_frames, count-1)
 
+    def test_wire_declared_source_span_at_terminal_position(self):
+        from dataclasses import replace
+        from labs.voice_translation.transport_codec import WireCodec
+        limit = 2**63 - 1
+        span = 48000 * 30
+        frame = replace(self.frame(), source_start_frame=limit-span)
+        for direction in ("incoming", "outgoing"):
+            for rendered in (False, True):
+                with self.subTest(direction=direction, rendered=rendered):
+                    packet = AudioPacket(direction, 7, frame, rendered, span)
+                    raw = encode_packet(packet)
+                    self.assertEqual(decode_packet(raw), packet)
+                    # The PCM payload still fits; only the declared source
+                    # interval crosses the signed source-position boundary.
+                    invalid = replace(packet, frame=replace(frame, source_start_frame=limit-span+1))
+                    fields = list(HEADER.unpack_from(raw))
+                    fields[7] += 1
+                    with self.assertRaisesRegex(ValueError, "declared source span"):
+                        encode_packet(invalid)
+                    with self.assertRaisesRegex(ValueError, "declared source span"):
+                        decode_packet(HEADER.pack(*fields) + raw[HEADER.size:])
+                    with WireCodec("pcm_s16le") as wire:
+                        with self.assertRaisesRegex(ValueError, "declared source span"):
+                            wire.encode(invalid)
+                        self.assertEqual(wire.decode(wire.encode(packet)[0]), packet)
+                    absent = replace(invalid, source_frames=0)
+                    self.assertEqual(decode_packet(encode_packet(absent)), absent)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):

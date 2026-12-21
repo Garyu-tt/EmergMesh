@@ -57,6 +57,8 @@ def encode_packet(packet: AudioPacket) -> bytes:
     if f.source_start_frame + f.frames >= 2**63:
         raise ValueError("invalid wire source sample span")
     integer(packet.source_frames, "source duration", maximum=48_000*30)
+    if f.source_start_frame + packet.source_frames >= 2**63:
+        raise ValueError("invalid declared source span")
     if not 0 < f.duration_s <= .120001:
         raise ValueError("wire audio must be at most 120 ms")
     onset = f.speech_onset_monotonic
@@ -79,6 +81,8 @@ def decode_packet(data: bytes) -> AudioPacket:
         raise ValueError("invalid capture clock")
     if span > 48_000*30:
         raise ValueError("invalid source span")
+    if start + span >= 2**63:
+        raise ValueError("invalid declared source span")
     f = PCMFrame(data[HEADER.size:], rate, channels, sequence, captured, start,
                  None if onset == -1 else onset)
     if not 0 < f.duration_s <= .120001:
