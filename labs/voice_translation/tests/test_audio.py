@@ -1304,6 +1304,44 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(dsp.gain, 1.0)
                     self.assertEqual(dsp.process(quiet), quiet)
 
+    def test_attenuation_attack_release_preserves_pcm_rails_and_provenance(self):
+        # Exercise the gain envelope on an already-derived inference copy.
+        # The original capture coordinates must survive gain processing.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                for db in (6, 12):
+                    with self.subTest(rate=rate, channels=channels, db=db):
+                        dsp = AdaptiveNoiseSuppressor(max_attenuation_db=db)
+                        low_gain = 10 ** (-db / 20)
+                        prior = 1.0
+                        for seq, (count, codes, quiet) in enumerate((
+                            (rate // 50, (16, -16), True),
+                            (rate // 25, (16, -16), True),
+                            (rate // 50, (-32768, 32767), False),
+                            (rate // 25, (-32768, 32767), False),
+                            (rate // 50, (16, -16), True),
+                        )):
+                            raw = np.tile(np.array(codes[:channels], dtype="<i2"), (count, 1))
+                            pcm = raw.tobytes()
+                            original = PCMFrame(pcm, rate, channels, seq, 10.0 + seq,
+                                                1000 + seq * 5000, 10.005 + seq,
+                                                48000, 48000 // 25)
+                            result = dsp.process(original)
+                            target = low_gain if quiet else 1.0
+                            end = prior + (target - prior) * min(1.0, count / rate / 0.04)
+                            # Independent float64 envelope, allowing one PCM LSB
+                            # for float32 gain multiplication and rounding ties.
+                            envelope = np.linspace(prior, end, count)[:, None]
+                            expected = np.rint(raw.astype(np.float64) * envelope)
+                            actual = np.frombuffer(result.pcm, dtype="<i2").reshape(count, channels)
+                            np.testing.assert_allclose(actual, expected, atol=1, rtol=0)
+                            self.assertTrue(np.all(np.abs(actual.astype(np.int32)) <=
+                                                   np.abs(raw.astype(np.int32))))
+                            self.assertEqual(dataclasses.replace(result, pcm=pcm), original)
+                            self.assertIs(original.pcm, pcm)
+                            self.assertAlmostEqual(dsp.gain, end, places=12)
+                            prior = end
+
     def test_attenuation_preserves_stereo_provenance_and_bounds(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             with self.subTest(rate=rate):
