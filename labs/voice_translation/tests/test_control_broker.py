@@ -115,6 +115,26 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.headers['Cache-Control'], 'no-store')
             self.assertIn("frame-ancestors 'none'", response.headers['Content-Security-Policy'])
 
+    async def test_ambiguous_http_json_is_refused(self):
+        async with self.client.post(self.server.make_url('/r02/api/login'),
+                headers={"Origin": ORIGIN, "Content-Type": "application/json"},
+                data='{"access_code":"invalid","access_code":"' + OPERATOR_TOKEN + '"}') as response:
+            self.assertEqual(response.status, 400)
+        self.assertFalse(self.broker.sessions)
+
+    async def test_ambiguous_native_json_is_refused(self):
+        controller = EndpointController(self.endpoint)
+        async with self.client.ws_connect(self.server.make_url('/r02/agent'),
+                headers={'Authorization': 'Bearer ' + AGENT_TOKEN}) as socket:
+            state = json.dumps(controller.view())
+            ambiguous = state.replace('"version": 1', '"version": 2, "version": 1', 1)
+            self.assertNotEqual(state, ambiguous)
+            await socket.send_str('{"type":"state","state":' + ambiguous + '}')
+            response = await socket.receive(timeout=1)
+            self.assertEqual(response.type.name, 'CLOSE')
+            self.assertEqual(response.data, 1008)
+        self.assertEqual(self.endpoint.routes['incoming'].session.mode, 'Muted')
+
     async def test_real_native_mode_grant_and_withdrawal_preserve_other_route(self):
         await self.login()
         await self.start_agent()

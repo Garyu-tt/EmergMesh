@@ -55,6 +55,24 @@ def _identifier(value):
     return isinstance(value, str) and HEX_ID.fullmatch(value) is not None
 
 
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object member")
+        result[key] = value
+    return result
+
+
+def _reject_constant(_value):
+    raise ValueError("nonfinite JSON constant")
+
+
+def _decode_json(data):
+    return json.loads(data, object_pairs_hook=_unique_object,
+                      parse_constant=_reject_constant)
+
+
 def public_view(value):
     """Strictly project the native controller schema; never forward raw state."""
     keys = {"version", "controller_id", "view_id", "view_valid_for_ms", "routes",
@@ -159,7 +177,7 @@ class ControlBroker:
             if len(data) > MAX_BODY:
                 raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY, actual_size=len(data))
         try:
-            value = json.loads(data, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+            value = _decode_json(data)
             if type(value) is not dict:
                 raise ValueError()
             return value
@@ -272,7 +290,7 @@ class ControlBroker:
                 if message.type != WSMsgType.TEXT:
                     break
                 try:
-                    value = json.loads(message.data)
+                    value = _decode_json(message.data)
                     if type(value) is not dict:
                         raise ValueError()
                     if value.get("type") == "state" and set(value) == {"type", "state"}:
