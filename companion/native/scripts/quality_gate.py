@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path, PurePosixPath
 import re
+from urllib.parse import urlsplit
 
 STATES = ("PASS", "NOT_RUN", "BLOCKED", "FAIL")
 CHECKS = {
@@ -49,6 +50,21 @@ def text(value, label: str, limit: int = 2048) -> str:
     need(type(value) is str and 0 < len(value) <= limit and value.strip() == value and "\0" not in value,
          f"{label}: expected nonempty bounded text")
     return value
+
+
+def require_issue_url(value) -> None:
+    url = text(value, "Issue URL", 512)
+    message = "Issue URL must be an absolute HTTPS URL without credentials"
+    need(url.startswith("https://") and not any(c.isspace() or ord(c) < 32 or ord(c) == 127 or c == "\\" for c in url),
+         message)
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port  # Raises for malformed/out-of-range ports.
+        need(parsed.scheme == "https" and bool(parsed.hostname) and
+             parsed.username is None and parsed.password is None and
+             (port is None or port > 0), message)
+    except ValueError as error:
+        raise GateError(message) from error
 
 
 def digest(value, length: int, label: str) -> str:
@@ -333,7 +349,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         identity = text(issue["id"], "Issue ID", 128)
         need(identity not in issue_ids, "Duplicate known issue ID")
         issue_ids.add(identity)
-        need(text(issue["url"], "Issue URL", 512).startswith("https://"), "Issue URL must be HTTPS")
+        require_issue_url(issue["url"])
         issue_states.append(checkpoint(issue["assessment"], "Issue " + identity, evidence))
     review = document["review"]
     exact(review, ("reviewer", "assessment"), "Independent review")

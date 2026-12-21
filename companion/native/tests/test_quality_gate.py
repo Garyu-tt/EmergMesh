@@ -98,6 +98,20 @@ class QualityGateTests(unittest.TestCase):
         self.assertFalse(candidate["stable_eligible"])
         self.assertIsNone(candidate["known_issues"])
 
+    def test_known_issue_requires_absolute_https_url(self):
+        for url in ("https://", "https:///issue/1", "https://example.test:bad/1",
+                    "https://user@example.test/1", "https://example.test/a b",
+                    "https://example.test/a\n b", "https://[broken/1"):
+            with self.subTest(url=url):
+                document = copy.deepcopy(self.document)
+                document["known_issues"] = [{"id": "bug", "url": url,
+                    "assessment": {"status": "PASS", "reason": "Synthetic control",
+                                   "evidence": ["test_report"]}}]
+                with self.assertRaisesRegex(gate.GateError, "Issue URL"):
+                    self.evaluate(document, mode="stable")
+        document["known_issues"][0]["url"] = "https://example.test:443/issue/1?view=all#note"
+        self.assertTrue(self.evaluate(document, mode="stable")["stable_eligible"])
+
     def test_nonpass_issue_never_becomes_stable_and_status_is_preserved(self):
         for status in ("FAIL", "BLOCKED", "NOT_RUN"):
             with self.subTest(status=status):
