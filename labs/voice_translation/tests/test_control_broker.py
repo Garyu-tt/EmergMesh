@@ -132,6 +132,31 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.status, 503 if number == '1.25' else 400)
         self.assertIsNone(self.broker.agent)
 
+    async def test_chunked_http_body_byte_boundary_and_recovery(self):
+        await self.login()
+        headers = {**self.headers, "Content-Type": "application/json"}
+        # The wire budget is bytes, not Unicode characters. Use an independent
+        # literal limit so an accidental change to MAX_BODY fails this test.
+        prefix = '{"note":"'.encode()
+        suffix = '"}'.encode()
+        unit = 'я'.encode()
+        body = prefix + unit * ((4096 - len(prefix) - len(suffix)) // 2) + suffix
+        body += b' ' * (4096 - len(body))
+        self.assertEqual(len(body), 4096)
+
+        async def chunks(data):
+            for offset in range(0, len(data), 257):
+                yield data[offset:offset + 257]
+
+        for data, expected in ((body, 503), (body + b' ', 413), (body, 503)):
+            with self.subTest(size=len(data), expected=expected):
+                async with self.client.post(self.server.make_url('/r02/api/command'),
+                        headers=headers, data=chunks(data)) as response:
+                    self.assertEqual(response.status, expected)
+        self.assertIsNone(self.broker.agent)
+        self.assertFalse(self.endpoint.started)
+        self.assertEqual(self.endpoint.routes['incoming'].session.mode, 'Muted')
+
     async def test_ambiguous_native_json_is_refused(self):
         controller = EndpointController(self.endpoint)
         async with self.client.ws_connect(self.server.make_url('/r02/agent'),
