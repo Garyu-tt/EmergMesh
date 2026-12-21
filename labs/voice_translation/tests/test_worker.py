@@ -95,6 +95,43 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
                                    headers={'Authorization': 'Bearer '+TOKEN, 'Origin': 'https://example.test'}) as response:
             self.assertEqual(response.status, 403)
 
+    async def test_deep_control_closes_only_offending_session(self):
+        bad = await self.connect()
+        peer = await self.connect()
+        try:
+            await self.configure(bad, 1)
+            await self.configure(peer, 1)
+            # Fits the wire byte limit but exceeds the container depth limit.
+            raw = '{"type":"flush","direction":"incoming","epoch":1,"x":' + '[' * 64 + '0' + ']' * 64 + '}'
+            await bad.send_str(raw)
+            message = await bad.receive(timeout=2)
+            self.assertEqual(message.type, WSMsgType.TEXT)
+            event = message.json()
+            self.assertEqual(event['type'], 'error')
+            self.assertEqual(event['code'], 'invalid_protocol')
+            self.assertIn('nesting', event['detail'])
+            closing = await bad.receive(timeout=2)
+            self.assertEqual(closing.type, WSMsgType.CLOSE)
+            self.assertEqual(closing.data, 1008)
+
+            # The peer retains its own epoch and remains operational.
+            await self.feed(peer, 1)
+            packets, _ = await self.collect_end(peer)
+            self.assertEqual(len(packets), 2)
+            self.assertTrue(all(p.epoch == 1 for p in packets))
+
+            # Session capacity is released and a fresh connection can configure.
+            replacement = await self.connect()
+            try:
+                configured = await self.configure(replacement, 1)
+                self.assertEqual(configured['epoch'], 1)
+                self.assertTrue(configured['enabled'])
+            finally:
+                await replacement.close()
+        finally:
+            await bad.close()
+            await peer.close()
+
     async def test_two_segments_keep_epoch_live_and_preserve_tts_rate(self):
         ws = await self.connect()
         await self.configure(ws, 1)
