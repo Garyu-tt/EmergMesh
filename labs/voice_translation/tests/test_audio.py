@@ -268,6 +268,44 @@ class AudioTests(unittest.TestCase):
                 self.assertEqual(trial.feed(last) + trial.flush(), expected)
                 self.assertEqual(trial.flush(), [])
 
+    def test_stereo_continuation_refusal_after_mono_flush_and_reset(self):
+        # A native stereo packet cannot change an established mono stream,
+        # even after flushing; explicit capture reset permits a new format.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            with self.subTest(rate=rate):
+                n = rate * 120 // 1000
+                limit = 2**63 - 1
+                first = frame(np.full(n, 0.25), rate=rate,
+                              seq=limit - 1, start=limit - 2*n, capture=10.0)
+                last = frame(np.full(n, -0.375), rate=rate,
+                             seq=limit, start=limit - n, capture=10.0 + n / rate)
+                stereo = frame(np.tile([0.5, -0.75], (n, 1)), rate=rate,
+                               seq=limit, start=limit - n, capture=last.capture_monotonic)
+                ref = StreamingSegmenter(target_ms=400, max_ms=400)
+                trial = StreamingSegmenter(target_ms=400, max_ms=400)
+                first_output = ref.feed(first) + ref.flush()
+                self.assertEqual(len(first_output), 1)
+                self.assertEqual(trial.feed(first) + trial.flush(), first_output)
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError, "sample format changed"):
+                        trial.feed(stereo)
+                    self.assertEqual(trial.flush(), [])
+                expected = ref.feed(last) + ref.flush()
+                self.assertEqual(len(expected), 1)
+                self.assertEqual(expected[0].pcm, last.pcm)
+                self.assertEqual(expected[0].channels, 1)
+                self.assertEqual(trial.feed(last) + trial.flush(), expected)
+                self.assertEqual(trial.flush(), [])
+                trial.reset()
+                fresh = frame(stereo.samples(), rate=rate, seq=0, start=0, capture=20.0)
+                clean = StreamingSegmenter(target_ms=400, max_ms=400)
+                expected = clean.feed(fresh) + clean.flush()
+                self.assertEqual(len(expected), 1)
+                self.assertEqual(expected[0].pcm, stereo.pcm)
+                self.assertEqual(expected[0].channels, 2)
+                self.assertEqual(trial.feed(fresh) + trial.flush(), expected)
+                self.assertEqual(trial.flush(), [])
+
     def test_pcm_duration_limit_resampling_at_exact_boundary(self):
         for source_rate in (8000, 22050, 48000):
             for channels in (1, 2):
