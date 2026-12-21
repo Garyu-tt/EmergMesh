@@ -164,16 +164,16 @@ class AudioTests(unittest.TestCase):
                         expected = (count * target_rate + source_rate - 1) // source_rate
                         self.assertEqual((model.frames, model.channels), (expected, 1))
                         self.assertEqual(dataclasses.replace(
-                            model, pcm=pcm, sample_rate=source_rate, channels=channels), original)
+                            model, pcm=pcm, sample_rate=source_rate, channels=channels,
+                            model_copy=False), original)
                         self.assertEqual(model.source_start_frame + model.source_frame_count, limit)
                         self.assertTrue(np.any(model.samples()))
                         self.assertIs(original.pcm, pcm)
-                        if target_rate != source_rate or channels != 1:
-                            # A derived copy must not be substituted for native capture
-                            # when its sample rate or frame count differs.
-                            if model.sample_rate != model.source_sample_rate or model.frames != count:
-                                with self.assertRaises(ValueError):
-                                    StreamingSegmenter().feed(model)
+                        self.assertEqual(model.model_copy,
+                                         target_rate != source_rate or channels != 1)
+                        if model.model_copy:
+                            with self.assertRaises(ValueError):
+                                StreamingSegmenter().feed(model)
 
     def test_terminal_resampled_continuation_refusal_is_atomic(self):
         limit = 2**63 - 1
@@ -234,7 +234,7 @@ class AudioTests(unittest.TestCase):
                 self.assertEqual(derived.source_frame_count, last.frames)
                 trial = StreamingSegmenter(target_ms=400, max_ms=400)
                 self.assertEqual(trial.feed(first), [])
-                with self.assertRaisesRegex(ValueError, "sample format changed"):
+                with self.assertRaisesRegex(ValueError, "original capture"):
                     trial.feed(derived)
                 self.assertEqual(trial.feed(last) + trial.flush(), expected)
                 self.assertEqual(trial.flush(), [])
@@ -257,7 +257,7 @@ class AudioTests(unittest.TestCase):
                     np.tile([0.75, 0.5], (n, 1))))
                 derived = resample_frame(poison, rate, mono=True)
                 for _ in range(2):
-                    with self.assertRaisesRegex(ValueError, "sample format changed"):
+                    with self.assertRaisesRegex(ValueError, "original capture"):
                         trial.feed(derived)
                     self.assertEqual(trial.flush(), [])
                 expected = ref.feed(last) + ref.flush()
@@ -267,6 +267,61 @@ class AudioTests(unittest.TestCase):
                 self.assertEqual(expected[0].source_frame_count, n)
                 self.assertEqual(trial.feed(last) + trial.flush(), expected)
                 self.assertEqual(trial.flush(), [])
+
+    def test_same_rate_downmix_refusals_without_intermediate_flush(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            with self.subTest(rate=rate):
+                n = rate * 120 // 1000
+                limit = 2**63 - 1
+                first = frame(np.tile([0.125, -0.25], (n, 1)), rate=rate,
+                              seq=limit - 1, start=limit - 2*n, capture=10.0)
+                last = frame(np.tile([-0.375, 0.25], (n, 1)), rate=rate,
+                             seq=limit, start=limit - n, capture=10.0 + n / rate)
+                ref = StreamingSegmenter(target_ms=400, max_ms=400)
+                trial = StreamingSegmenter(target_ms=400, max_ms=400)
+                first_output = ref.feed(first) + ref.flush()
+                self.assertEqual(len(first_output), 1)
+                self.assertEqual(trial.feed(first) + trial.flush(), first_output)
+                poison = dataclasses.replace(last, pcm=encode_pcm(
+                    np.tile([0.75, 0.5], (n, 1))))
+                derived = resample_frame(poison, rate, mono=True)
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError, "original capture"):
+                        trial.feed(derived)
+                expected = ref.feed(last) + ref.flush()
+                self.assertEqual(len(expected), 1)
+                self.assertEqual(expected[0].pcm, last.pcm)
+                self.assertEqual(expected[0].source_start_frame, limit - n)
+                self.assertEqual(expected[0].source_frame_count, n)
+                self.assertEqual(trial.feed(last) + trial.flush(), expected)
+                self.assertEqual(trial.flush(), [])
+
+    def test_derived_pcm_cannot_reenter_original_capture(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            count = rate * 120 // 1000
+            signal = np.linspace(0.125, 0.5, count, dtype=np.float32)
+            original = frame(np.column_stack((signal, -signal / 2)), rate=rate)
+            other = 48000 if rate != 48000 else 16000
+            copies = (
+                resample_frame(original, rate, mono=True),
+                resample_frame(resample_frame(original, other), rate),
+                AdaptiveNoiseSuppressor().process(original),
+            )
+            reference = StreamingSegmenter()
+            expected = reference.feed(original) + reference.flush()
+            self.assertEqual(len(expected), 1)
+            self.assertEqual(expected[0].pcm, original.pcm)
+            for kind, derived in enumerate(copies):
+                with self.subTest(rate=rate, kind=kind):
+                    self.assertTrue(derived.model_copy)
+                    self.assertIs(resample_frame(derived, rate), derived)
+                    self.assertEqual(derived.frames, original.frames)
+                    self.assertEqual(derived.sample_rate, original.sample_rate)
+                    trial = StreamingSegmenter()
+                    with self.assertRaisesRegex(ValueError, "original capture"):
+                        trial.feed(derived)
+                    self.assertEqual(trial.feed(original) + trial.flush(), expected)
+                    self.assertEqual(trial.flush(), [])
 
     def test_pcm_duration_limit_resampling_at_exact_boundary(self):
         for source_rate in (8000, 22050, 48000):
@@ -1353,15 +1408,15 @@ class AudioTests(unittest.TestCase):
                     dsp = AdaptiveNoiseSuppressor(max_attenuation_db=0)
                     quiet = PCMFrame(bytes((rate // 50) * channels * 2),
                                      rate, channels, 1, 5.0, 0)
-                    self.assertEqual(dsp.process(quiet), quiet)
+                    self.assertIs(dsp.process(quiet), quiet)
                     pcm = (codes if channels == 1 else
                            np.column_stack((codes, codes[::-1]))).astype("<i2").tobytes()
                     original = PCMFrame(pcm, rate, channels, 2, 5.02,
                                         rate // 50, 5.025)
-                    self.assertEqual(dsp.process(original), original)
+                    self.assertIs(dsp.process(original), original)
                     self.assertEqual(original.pcm, pcm)
                     self.assertEqual(dsp.gain, 1.0)
-                    self.assertEqual(dsp.process(quiet), quiet)
+                    self.assertIs(dsp.process(quiet), quiet)
 
     def test_attenuation_preserves_stereo_provenance_and_bounds(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
@@ -1374,7 +1429,9 @@ class AudioTests(unittest.TestCase):
                                         20.0 + seq * 0.02, seq * count,
                                         20.0 + seq * 0.02)
                     result = dsp.process(original)
-                    self.assertEqual(dataclasses.replace(result, pcm=original.pcm), original)
+                    self.assertTrue(result.model_copy)
+                    self.assertEqual(dataclasses.replace(result, pcm=original.pcm,
+                                                        model_copy=False), original)
                     observed = np.frombuffer(result.pcm, dtype="<i2").reshape(-1, 2)
                     np.testing.assert_array_equal(observed[:, 0], -observed[:, 1])
                     self.assertTrue(np.all(observed[:, 0] <= code))
