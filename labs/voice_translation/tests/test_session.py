@@ -1092,6 +1092,34 @@ class SessionTests(unittest.TestCase):
                 self.assertAlmostEqual(receipt["onset_to_playback_ms"], 125.0)
                 self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
 
+    def test_invalid_local_clock_does_not_consume_playback_receipt(self):
+        for mode in ("Original", "Translated", "Mixed"):
+            for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400):
+                with self.subTest(mode=mode, invalid=invalid):
+                    self.now[0] = 100.125
+                    session = self.translated()
+                    session.set_mode(mode)
+                    request = session.submit(frame())
+                    if request is not None:
+                        self.assertTrue(session.accept_output(request, frame(), final=True))
+                    receipts = []
+                    while (playback := session.pop_playback()) is not None:
+                        receipts.append(playback)
+                    self.assertEqual(len(receipts), 2 if mode == "Mixed" else 1)
+                    self.now[0] = invalid
+                    for playback in receipts:
+                        with self.assertRaises(ValueError):
+                            session.acknowledge_playback(
+                                playback, played_monotonic=100.125, evidence="synthetic")
+                    self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+                    self.now[0] = 100.125
+                    for playback in receipts:
+                        result = session.acknowledge_playback(
+                            playback, played_monotonic=100.125, evidence="synthetic")
+                        self.assertAlmostEqual(result["onset_to_playback_ms"], 125.0)
+                    self.assertEqual(session.snapshot()["playback_acknowledgements"],
+                                     len(receipts))
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())

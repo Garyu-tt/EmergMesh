@@ -407,7 +407,10 @@ class DirectionSession:
                 raise ValueError("only the first output chunk measures onset latency")
             onset = playback.source_onset_monotonic if playback.translated else playback.frame.onset_monotonic
             elapsed = played_monotonic - onset
-            if elapsed < 0 or played_monotonic > self.clock():
+            now = self.clock()
+            if not finite_number(now):
+                raise ValueError("invalid local playback clock")
+            if elapsed < 0 or played_monotonic > now:
                 raise ValueError("playback precedes capture on the local clock")
             if playback.expires_monotonic is not None and played_monotonic > playback.expires_monotonic:
                 raise ValueError("playback timestamp is beyond the permitted deadline")
