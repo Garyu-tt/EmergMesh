@@ -165,6 +165,39 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(factory.call_count, 3)
                         old_decoder.close.assert_called_once()
 
+    def test_new_epoch_transmit_failure_preserves_active_epoch(self):
+        for direction in ("incoming", "outgoing"):
+            for fail in ("construct", "encode"):
+                with self.subTest(direction=direction, fail=fail):
+                    old, bad, fresh = (mock.Mock() for _ in range(3))
+                    for encoder in (old, bad, fresh):
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                    bad.encode.side_effect = ValueError("encode refused")
+                    error = ValueError("constructor refused")
+                    effects = [old, error if fail == "construct" else bad, fresh]
+                    with mock.patch.object(tc, "OpusEncoder", side_effect=effects), tc.WireCodec("opus") as transport:
+                        self.assertEqual(transport.encode(packet(tone(100), direction=direction)), [])
+                        active = transport._directions[direction]
+                        pending = bytes(active.segment.pending)
+                        snapshot = vars(active).copy()
+                        with self.assertRaisesRegex(ValueError, "refused"):
+                            transport.encode(packet(tone(960), epoch=2, direction=direction))
+                        self.assertIs(transport._directions[direction], active)
+                        self.assertEqual(vars(active), snapshot)
+                        self.assertEqual(bytes(active.segment.pending), pending)
+                        old.close.assert_not_called()
+                        if fail == "encode":
+                            bad.close.assert_called_once()
+                        tail = transport.flush(direction, 1)
+                        self.assertEqual(len(tail), 1)
+                        self.assertEqual(transport.duration(tail[0]), 100 / 48000)
+                        wire = transport.encode(packet(tone(960), epoch=2, direction=direction))
+                        self.assertEqual(len(wire), 1)
+                        self.assertEqual(transport.identity(wire[0]), (direction, 2, False))
+                        self.assertEqual(transport._directions[direction].epoch, 2)
+                        old.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
