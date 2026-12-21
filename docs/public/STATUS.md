@@ -15,6 +15,20 @@ Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidate
 
 Open review branches continue moving. These pins identify the material inspected, not a promise that a branch has stopped receiving changes.
 
+## Integration gate snapshot — 21 December 2026 (UTC)
+
+The current default branch `fa2a9beb9f31db342fbba3d0215296619a323f91` still contains documentation/design, not the Companion or voice implementation. The following is a point-in-time PR inspection, separate from the 18 December evidence audit above. It is not a release receipt or independent approval.
+
+| Workstream | Observed state | Required next action |
+| --- | --- | --- |
+| [#1573](https://github.com/Garyu-tt/EmergMesh/pull/1573), `c5191fabb9ac7c5959fbd38d16b6f1777541ff59` | Open, non-draft, targets `main`, merge conflict; technical comment only | Prepare a conflict-resolved candidate preserving the trilingual public identity and the accepted native baseline; repeat native build/test and obtain independent review on the resulting revision. |
+| [#1576](https://github.com/Garyu-tt/EmergMesh/pull/1576), `4be6f012ab45310113a9019e81b32fd0b968196f` | Open draft targeting the #1573 branch | Reconcile with the integrated parent; preserve the accepted 0.5.0 visuals and qualify exact resulting binaries. |
+| [#1577](https://github.com/Garyu-tt/EmergMesh/pull/1577), `097875c2edcb35780bac149f30cbde65bb0cce01` | Open draft targeting the #1576 branch | Reconcile after parent integration; require fresh evidence for changed behavior, including live topology and idle CPU. |
+| [#1571](https://github.com/Garyu-tt/EmergMesh/pull/1571), `7a4e7d453405aac5da38e4a5237607cfe461530d` | Open draft targeting `main`; no production qualification claimed | Qualify this root voice candidate before integrating its dependent experiments; preserve consent boundaries. |
+| [#1680](https://github.com/Garyu-tt/EmergMesh/pull/1680), `c637c037a4d4b80e9cc8ab8e5f56920ed9505ed1` | Open draft on a dependent voice branch; local replay ran 146 tests (144 pass, two optional native skips) | Integrate the relevant ancestors in order; native Opus/resampler and independent approval remain separate gates. |
+
+Before advancing any candidate, record the exact base/head, unresolved review threads, required checks and current independent approval. Do not treat an authored technical comment as independent approval, a draft as an integrated feature, or a skipped native test as a pass. Re-evaluate the gates after conflict resolution or head changes. No protected-branch exception is implied. For the closed pilot, use [#1584](https://github.com/Garyu-tt/EmergMesh/issues/1584) for the quality gates, and keep production readiness separate from a successful isolated run.
+
 ## Laboratory boundaries
 
 The [R03 architecture](https://github.com/Garyu-tt/EmergMesh/blob/2e2bbc8b0c1253c52c75f2c3449fa9ee581d569d/docs/architecture-r03.md) describes the wider system and synthetic models. Injected fencing or membership evidence is test input, not a production security mechanism.
