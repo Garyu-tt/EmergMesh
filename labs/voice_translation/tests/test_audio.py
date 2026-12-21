@@ -382,6 +382,31 @@ class AudioTests(unittest.TestCase):
                     if src == dst:
                         self.assertIs(result, original)
 
+    def test_repeated_model_conversion_retains_original_capture_coordinates(self):
+        # Model-to-model conversion must never re-anchor the original stream.
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        codes = np.arange(113, dtype=np.int32) * 113 - 6000
+        stereo = np.column_stack((codes, -codes)).astype("<i2").tobytes()
+        original = PCMFrame(stereo, 44100, 2, 27, 93.0, 2**63 - 114, None)
+        for intermediate in rates:
+            first = resample_frame(original, intermediate)
+            saved = first.pcm
+            for target in rates:
+                with self.subTest(intermediate=intermediate, target=target):
+                    final = resample_frame(first, target, mono=True)
+                    n = (first.frames * target + intermediate - 1) // intermediate
+                    self.assertEqual(final.pcm, bytes(n * 2))
+                    self.assertEqual((final.frames, final.channels, final.sample_rate),
+                                     (n, 1, target))
+                    self.assertEqual((final.source_start_frame, final.source_frame_count,
+                                      final.source_sample_rate, final.sequence,
+                                      final.capture_monotonic, final.speech_onset_monotonic,
+                                      final.onset_monotonic),
+                                     (2**63 - 114, 113, 44100, 27, 93.0, None, 93.0))
+                    self.assertEqual(first.pcm, saved)
+                    self.assertEqual(original.pcm, stereo)
+                    self.assertIs(resample_frame(final, target, mono=True), final)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
