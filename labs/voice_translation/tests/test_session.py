@@ -1120,6 +1120,21 @@ class SessionTests(unittest.TestCase):
                     self.assertEqual(session.snapshot()["playback_acknowledgements"],
                                      len(receipts))
 
+    def test_invalid_clock_does_not_consume_input_sequence(self):
+        for mode in ("Translated", "Mixed"):
+            for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400):
+                with self.subTest(mode=mode, invalid=invalid):
+                    self.now[0] = 100.1
+                    session = self.translated()
+                    session.set_mode(mode)
+                    before = session.snapshot()
+                    self.now[0] = invalid
+                    self.assertIsNone(session.submit(frame()))
+                    self.assertEqual(session.snapshot(), before)
+                    self.now[0] = 100.1
+                    self.assertIsNotNone(session.submit(frame()))
+                    self.assertEqual(session.snapshot()["submitted"], before["submitted"] + 1)
+
     def test_invalid_clock_does_not_consume_output_sequence(self):
         for mode in ("Translated", "Mixed"):
             for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400):

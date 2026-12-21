@@ -198,12 +198,16 @@ class DirectionSession:
             if frame.sequence <= self._last_sequence:
                 self._stats["duplicate_inputs"] += 1
                 return None
+            # Original audio is local and does not need the inference clock.
+            if self.mode != "Original":
+                now = self.clock()
+                if not finite_number(now):
+                    return None
             self._last_sequence = frame.sequence
             self._stats["submitted"] += 1
             if self.mode == "Original":
                 self._enqueue(Playback(self.epoch, self.direction, frame, False, gain=1.0))
                 return None
-            now = self.clock()
             # A stalled worker may never send a first chunk or segment_end.
             # Unstarted tickets use the onset deadline; started streams retain
             # their existing output budget, but cannot reserve capacity forever.
