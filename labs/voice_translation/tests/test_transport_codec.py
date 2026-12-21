@@ -259,6 +259,14 @@ class OptionalTransportTests(unittest.TestCase):
                             self.assertEqual(old.decode.call_count, 1)
                             self.assertEqual(factory.call_count, 1)
                             old.close.assert_not_called()
+                        # A rendered segment has exactly one encoder lifetime.
+                        # An additional pre-skip must not replace its decoder.
+                        with self.assertRaisesRegex(ValueError, "pre-skip"):
+                            receiver.decode(wire(1, skip=312))
+                        self.assertEqual(vars(state), snapshot)
+                        self.assertEqual(old.decode.call_count, 1)
+                        self.assertEqual(factory.call_count, 1)
+                        old.close.assert_not_called()
                         self.assertEqual(receiver.decode(wire(1)).frame.sequence, 1)
                         next_segment = receiver.decode(wire(2, start=1200, span=900,
                                                             captured=101., onset=101.01, skip=312))
