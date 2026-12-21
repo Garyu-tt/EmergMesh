@@ -138,6 +138,36 @@ class ProtocolTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "oversized"):
                     decode_control(too_large)
 
+    def test_config_epoch_and_exact_schema_matrix(self):
+        from itertools import product
+        for direction, source, target, enabled, epoch in product(
+                ("incoming", "outgoing"), ("ru", "uk", "en", "auto"),
+                ("ru", "uk", "en"), (False, True), (0, 2**32-1)):
+            config = dict(type="configure", direction=direction, epoch=epoch,
+                          source_lang=source, target_lang=target, enabled=enabled)
+            with self.subTest(config=config):
+                accepted = validate_config(config)
+                self.assertEqual(accepted, config)
+                self.assertIsNot(accepted, config)
+        valid = dict(type="configure", direction="incoming", epoch=0,
+                     source_lang="auto", target_lang="uk", enabled=True)
+        invalid = {"type": ("Configure", None), "direction": ("Incoming", None),
+                   "epoch": (-1, 2**32, True, False, 0.0, "0", None),
+                   "source_lang": ("xx", None), "target_lang": ("auto", "xx", None),
+                   "enabled": (0, 1, "true", None)}
+        for key, values in invalid.items():
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    validate_config(dict(valid, **{key: value}))
+        for key in valid:
+            missing = dict(valid)
+            del missing[key]
+            with self.subTest(missing=key), self.assertRaisesRegex(ValueError, "fields"):
+                validate_config(missing)
+        with self.assertRaisesRegex(ValueError, "fields"):
+            validate_config(dict(valid, unknown=True))
+        self.assertEqual(validate_config(valid), valid)
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
