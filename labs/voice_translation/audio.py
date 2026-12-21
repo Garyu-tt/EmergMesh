@@ -73,9 +73,13 @@ class PCMFrame:
     speech_onset_monotonic: float | None = None
     source_sample_rate: int | None = None
     source_frame_count: int | None = None
+    # Local provenance: transformations cannot turn back into original capture.
+    model_copy: bool = False
 
     def __post_init__(self) -> None:
         _format(self.sample_rate, self.channels)
+        if type(self.model_copy) is not bool:
+            raise ValueError("model_copy must be boolean")
         if type(self.pcm) is not bytes or not self.pcm or len(self.pcm) % (2 * self.channels):
             raise ValueError("invalid PCM16 payload")
         if len(self.pcm) > min(MAX_PCM_BYTES, self.sample_rate * self.channels * 2 * MAX_FRAME_SECONDS):
@@ -135,7 +139,8 @@ def resample_frame(frame: PCMFrame, target_rate: int, *, mono: bool = False) -> 
         divisor = math.gcd(frame.sample_rate, target_rate)
         samples = resample_poly(samples, target_rate // divisor,
                                 frame.sample_rate // divisor, axis=0)
-    return replace(frame, pcm=encode_pcm(samples), sample_rate=target_rate, channels=channels)
+    return replace(frame, pcm=encode_pcm(samples), sample_rate=target_rate, channels=channels,
+                   model_copy=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,7 +254,8 @@ class StreamingSegmenter:
         return None
 
     def feed(self, frame: PCMFrame) -> list[PCMFrame]:
-        if frame.source_sample_rate != frame.sample_rate or frame.source_frame_count != frame.frames:
+        if (frame.model_copy or frame.source_sample_rate != frame.sample_rate
+                or frame.source_frame_count != frame.frames):
             raise ValueError("segment original capture PCM before making a model-specific copy")
         if self._format is None:
             self._format = (frame.sample_rate, frame.channels)
@@ -325,6 +331,8 @@ class AdaptiveNoiseSuppressor:
         end_gain = self.gain + (target - self.gain) * min(1.0, frame.duration_s / 0.04)
         gains = np.linspace(self.gain, end_gain, frame.frames, dtype=np.float32)
         self.gain = end_gain
+        if self.minimum_gain == 1.0:
+            return frame  # Explicitly disabled attenuation is an identity.
         if frame.channels == 2:
             gains = gains[:, None]
-        return replace(frame, pcm=encode_pcm(x * gains))
+        return replace(frame, pcm=encode_pcm(x * gains), model_copy=True)
