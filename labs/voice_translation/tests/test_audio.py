@@ -921,6 +921,38 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(actual[0].sequence, 0)
                     self.assertEqual(actual[0].source_start_frame, 500)
 
+    def test_reset_minimum_voice_boundary_is_sample_exact(self):
+        # The previous capture must not grant eligibility to a new one.
+        # Exercise the partial final analysis block at the exact minimum.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                for delta in (-1, 0, 1):
+                    with self.subTest(rate=rate, channels=channels, delta=delta):
+                        def signal(n, seq, start, capture, level):
+                            shape = (n,) if channels == 1 else (n, channels)
+                            return frame(np.full(shape, level, dtype=np.float32),
+                                         rate=rate, seq=seq, start=start, capture=capture)
+                        trial = StreamingSegmenter(target_ms=400, max_ms=400,
+                                                   context_ms=80)
+                        self.assertEqual(len(trial.feed(signal(
+                            rate * 2 // 5 + 1, 7, 900, 10.0, 0.125))), 1)
+                        trial.reset()
+                        count = rate * 120 // 1000 + delta
+                        first = signal(1, 0, 500, 60.0, -0.25)
+                        rest = signal(count - 1, 1, 501, 60.0 + 1 / rate, -0.25)
+                        self.assertEqual(trial.feed(first), [])
+                        self.assertEqual(trial.feed(rest), [])
+                        actual = trial.flush()
+                        if delta < 0:
+                            self.assertEqual(actual, [])
+                        else:
+                            self.assertEqual(len(actual), 1)
+                            self.assertEqual(actual[0].pcm, first.pcm + rest.pcm)
+                            self.assertEqual(actual[0].sequence, 0)
+                            self.assertEqual(actual[0].source_start_frame, 500)
+                            self.assertEqual(actual[0].capture_monotonic, 60.0)
+                        self.assertEqual(trial.flush(), [])
+
     def test_rejected_continuation_after_emission_preserves_overlap(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
