@@ -474,6 +474,29 @@ class OptionalTransportTests(unittest.TestCase):
                         fresh.close.assert_called_once()
                         refused.close.assert_called_once()
 
+    def test_valid_lookahead_extremes_preserve_useful_duration(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                for lookahead in (1, tc.FRAME_SAMPLES - 1):
+                    with self.subTest(direction=direction, channels=channels, lookahead=lookahead):
+                        encoder = mock.Mock()
+                        encoder.lookahead_samples = lookahead
+                        encoder.encode.return_value = b"\x01"
+                        with mock.patch.object(tc, "OpusEncoder", return_value=encoder), tc.WireCodec("opus") as tx:
+                            source = packet(tone(960, channels=channels), channels=channels,
+                                            direction=direction, rendered=True, source_frames=960)
+                            wires = tx.encode(source) + tx.flush(direction, 1)
+                            metadata = [tc.WireCodec._opus_metadata(w) for w in wires]
+                            self.assertEqual([m[0].frame.sequence for m in metadata], [0, 1])
+                            self.assertEqual([m[1] for m in metadata], [960 - lookahead, lookahead])
+                            self.assertEqual([m[2] for m in metadata], [lookahead, 0])
+                            self.assertEqual(sum(m[1] for m in metadata), 960)
+                            self.assertEqual(encoder.encode.call_count, 2)
+                            self.assertEqual(encoder.encode.call_args_list[0].args[0], source.frame.pcm)
+                            self.assertEqual(encoder.encode.call_args_list[1].args[0], bytes(960 * channels * 2))
+                            self.assertEqual(tx.flush(direction, 1), [])
+                            encoder.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
