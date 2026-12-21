@@ -126,6 +126,30 @@ class ProtocolTests(unittest.TestCase):
                             self.assertEqual(decoded.frame.pcm, frame.pcm)
                             self.assertEqual(decoded.source_frames, count-1)
 
+    def test_rendered_pcm_decoder_refuses_terminal_span_before_exposing_identity(self):
+        from labs.voice_translation.audio import SAMPLE_RATES
+        from labs.voice_translation.transport_codec import WireCodec
+        limit = 2**63 - 1
+        with WireCodec("pcm_s16le") as wire:
+            for rate in sorted(SAMPLE_RATES):
+                for channels in (1, 2):
+                    count = rate // 50
+                    pcm = bytes(range(2 * channels)) * count
+                    frame = PCMFrame(pcm, rate, channels, 7, 12.5, limit-count)
+                    for direction in ("incoming", "outgoing"):
+                        with self.subTest(rate=rate, channels=channels, direction=direction):
+                            packet = AudioPacket(direction, 7, frame, True, count-1)
+                            raw = encode_packet(packet)
+                            fields = list(HEADER.unpack_from(raw))
+                            fields[7] += 1
+                            invalid = HEADER.pack(*fields) + pcm
+                            for read in (decode_packet, wire.identity, wire.duration, wire.decode):
+                                with self.assertRaisesRegex(ValueError, "source sample span"):
+                                    read(invalid)
+                            self.assertEqual(wire.identity(raw), (direction, 7, True))
+                            self.assertEqual(wire.duration(raw), count / rate)
+                            self.assertEqual(wire.decode(raw), packet)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):
