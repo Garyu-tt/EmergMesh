@@ -52,6 +52,10 @@ def encode_packet(packet: AudioPacket) -> bytes:
     integer(packet.epoch, "epoch")
     integer(f.sequence, "sequence")
     integer(f.source_start_frame, "source frame", maximum=2**63-1)
+    # The decoder reconstructs PCMFrame's source count from the wire
+    # payload, including rendered frames with separate source metadata.
+    if f.source_start_frame + f.frames >= 2**63:
+        raise ValueError("invalid wire source sample span")
     integer(packet.source_frames, "source duration", maximum=48_000*30)
     if not 0 < f.duration_s <= .120001:
         raise ValueError("wire audio must be at most 120 ms")
