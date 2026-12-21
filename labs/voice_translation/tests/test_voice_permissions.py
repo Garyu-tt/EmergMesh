@@ -24,6 +24,29 @@ class PermissionTests(unittest.TestCase):
         return (policy or self.policy).make_grant(VoiceBinding(session, speaker, direction, epoch),
                                                  'nonce', 0, 48000, 2)
 
+    def test_private_read_rechecks_opened_file_metadata(self):
+        from labs.voice_translation.voice_permissions import _private_file
+        path = self.root / 'bounded-read.json'
+        path.write_bytes(b'{}')
+        path.chmod(0o600)
+        original_stat = Path.stat
+        stale = path.stat()
+        # Model pathname metadata sampled just before an external update.
+        def sampled_stat(candidate, *args, **kwargs):
+            if candidate == path and kwargs.get('follow_symlinks', True):
+                return stale
+            return original_stat(candidate, *args, **kwargs)
+        for data, mode in ((b'x' * 17, 0o600), (b'{}', 0o644)):
+            with self.subTest(mode=mode, size=len(data)):
+                path.write_bytes(data)
+                path.chmod(mode)
+                with mock.patch.object(Path, 'stat', sampled_stat):
+                    with self.assertRaises(ValueError):
+                        _private_file(path, 16)
+        path.write_bytes(b'{}')
+        path.chmod(0o600)
+        self.assertEqual(_private_file(path, 16), b'{}')
+
     def test_requested_grant_lifetime_validated_before_clamping(self):
         binding = VoiceBinding('session-a', 'operator', 'outgoing', 1)
         def make(value):

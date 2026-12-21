@@ -37,7 +37,19 @@ def _private_file(path, limit=131072):
     if (not path.is_absolute() or path.is_symlink() or path.resolve() != path or not path.is_file()
             or stat.S_IMODE(path.stat().st_mode) & 0o077 or path.stat().st_size > limit):
         raise ValueError('permission data must be a bounded private absolute regular file')
-    return path.read_bytes()
+    # Check the actual opened object, not only the earlier pathname sample.
+    # Nonblocking open avoids waiting on a FIFO substituted before open.
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+                 | getattr(os, 'O_NONBLOCK', 0))
+    with os.fdopen(fd, 'rb') as stream:
+        opened = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(opened.st_mode) or stat.S_IMODE(opened.st_mode) & 0o077
+                or opened.st_size > limit):
+            raise ValueError('permission data must be a bounded private absolute regular file')
+        raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError('permission data exceeds private file budget')
+        return raw
 
 
 def _strict_json(raw):
