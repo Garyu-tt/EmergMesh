@@ -344,6 +344,55 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(receiver.decode(wire(0, 648, 312, epoch=2)).frame.frames, 648)
                         fresh.close.assert_called_once()
 
+    def test_opus_stream_role_is_fenced_across_flush_and_receive(self):
+        for direction in ("incoming", "outgoing"):
+            for rendered in (False, True):
+                with self.subTest(direction=direction, rendered=rendered):
+                    def source(seq, start, epoch=1, role=rendered):
+                        return packet(tone(960), seq=seq, start=start, epoch=epoch,
+                                      direction=direction, rendered=role,
+                                      source_frames=960 if role else 0)
+
+                    def wire(seq, start, epoch=1, role=rendered, skip=312):
+                        header = encode_packet(source(seq, start, epoch, role))[:HEADER.size]
+                        return tc.MAGIC + header + tc.TRIM.pack(648, skip) + b"\x01"
+
+                    first, second = mock.Mock(), mock.Mock()
+                    for encoder in (first, second):
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                    with mock.patch.object(tc, "OpusEncoder", side_effect=[first, second]) as factory, tc.WireCodec("opus") as tx:
+                        self.assertEqual(len(tx.encode(source(0, 0))), 1)
+                        self.assertEqual(len(tx.flush(direction, 1)), 1)
+                        state = tx._directions[direction]
+                        snapshot = vars(state).copy()
+                        with self.assertRaisesRegex(ValueError, "stream role changed"):
+                            tx.encode(source(1, 960, role=not rendered))
+                        self.assertEqual(vars(state), snapshot)
+                        self.assertEqual(factory.call_count, 1)
+                        self.assertEqual(len(tx.encode(source(1, 960))), 1)
+                        self.assertEqual(factory.call_count, 2)
+                        first.close.assert_called_once()
+
+                    old, fresh = mock.Mock(), mock.Mock()
+                    for decoder in (old, fresh):
+                        decoder.decode.return_value = bytes(1920)
+                    with mock.patch.object(tc, "OpusDecoder", side_effect=[old, fresh]) as factory, tc.WireCodec("opus") as rx:
+                        rx.decode(wire(0, 0))
+                        state = rx._directions[direction]
+                        snapshot = vars(state).copy()
+                        start = 0 if rendered else 648
+                        with self.assertRaisesRegex(ValueError, "stream role changed"):
+                            rx.decode(wire(1, start, role=not rendered))
+                        self.assertEqual(vars(state), snapshot)
+                        old.decode.assert_called_once()
+                        old.close.assert_not_called()
+                        self.assertEqual(factory.call_count, 1)
+                        self.assertEqual(rx.decode(wire(1, start, skip=0)).frame.sequence, 1)
+                        self.assertEqual(rx.decode(wire(0, 0, epoch=2, role=not rendered)).epoch, 2)
+                        self.assertEqual(factory.call_count, 2)
+                        old.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
