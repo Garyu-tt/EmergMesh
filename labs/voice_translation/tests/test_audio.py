@@ -355,6 +355,33 @@ class AudioTests(unittest.TestCase):
                         self.assertIs(resample_frame(result, target_rate), result)
                         self.assertIs(original.pcm, payload)
 
+    def test_stereo_resampling_matches_independent_mono_channels(self):
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        # Asymmetric, non-silent channels expose cross-channel contamination.
+        t = np.arange(257, dtype=np.int32)
+        left = ((t * 127 + 19) % 16001 - 8000).astype("<i2")
+        right = ((t * 593 + 113) % 24001 - 12000).astype("<i2")
+        stereo = np.column_stack((left, right)).astype("<i2").tobytes()
+        for src in rates:
+            original = PCMFrame(stereo, src, 2, 11, 100.0,
+                                source_start_frame=19, speech_onset_monotonic=100.01)
+            for dst in rates:
+                with self.subTest(src=src, dst=dst):
+                    result = resample_frame(original, dst)
+                    channels = [resample_frame(PCMFrame(x.tobytes(), src, 1, 11, 100.0), dst)
+                                for x in (left, right)]
+                    expected = np.column_stack([np.frombuffer(x.pcm, dtype="<i2")
+                                                for x in channels]).astype("<i2").tobytes()
+                    self.assertEqual(result.pcm, expected)
+                    self.assertEqual(result.frames, (257 * dst + src - 1) // src)
+                    self.assertEqual((result.sequence, result.capture_monotonic,
+                                      result.source_start_frame, result.speech_onset_monotonic,
+                                      result.source_sample_rate, result.source_frame_count),
+                                     (11, 100.0, 19, 100.01, src, 257))
+                    self.assertEqual(original.pcm, stereo)
+                    if src == dst:
+                        self.assertIs(result, original)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
