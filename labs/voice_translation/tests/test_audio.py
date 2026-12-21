@@ -267,6 +267,32 @@ class AudioTests(unittest.TestCase):
             np.testing.assert_array_equal(downmixed.samples(), [0.125, -0.125])
             self.assertEqual(original.channels, 2)
 
+    def test_short_resample_matrix_preserves_capture_provenance(self):
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        for rate in rates:
+            for target in rates:
+                for channels in (1, 2):
+                    for count in (1, 17):
+                        with self.subTest(rate=rate, target=target,
+                                          channels=channels, count=count):
+                            pcm = bytes(count * channels * 2)
+                            original = PCMFrame(pcm, rate, channels, 17, 100.0,
+                                                123, 100.0)
+                            result = resample_frame(original, target)
+                            expected = (count * target + rate - 1) // rate
+                            self.assertEqual(result.frames, expected)
+                            self.assertEqual(result.pcm, bytes(expected * channels * 2))
+                            self.assertEqual(result.sample_rate, target)
+                            self.assertEqual(result.channels, channels)
+                            for field in ("sequence", "capture_monotonic",
+                                          "source_start_frame", "speech_onset_monotonic",
+                                          "source_sample_rate", "source_frame_count"):
+                                self.assertEqual(getattr(result, field),
+                                                 getattr(original, field))
+                            self.assertEqual(original.pcm, pcm)
+                            if target == rate:
+                                self.assertIs(result, original)
+
     def test_stereo_kept_until_model_copy(self):
         t = np.arange(9600) / 48000
         x = np.column_stack((0.2 * np.sin(2 * np.pi * 12000 * t), np.zeros_like(t)))
