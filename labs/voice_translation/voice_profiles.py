@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-import math
 import os
 from pathlib import Path
 import re
@@ -104,7 +103,7 @@ class ConsentGrant:
         if (type(self.sample_rate) is not int or self.sample_rate not in SAMPLE_RATES
                 or type(self.channels) is not int or self.channels not in (1, 2)):
             raise ValueError('invalid consent capture format')
-        if (type(self.lifetime_seconds) not in (float, int) or not math.isfinite(self.lifetime_seconds)
+        if (type(self.lifetime_seconds) not in (float, int)
                 or not 1 <= self.lifetime_seconds <= 3600):
             raise ValueError('consent lifetime must be 1..3600 seconds')
         if self.basis != 'speaker_explicit' or self.identity_transfer_allowed is not True:
@@ -213,7 +212,7 @@ class VoiceProfileStore:
         if not callable(verify_consent):
             raise TypeError('trusted explicit consent verifier required')
         values = (min_voiced_seconds, target_seconds, max_seconds, lease_seconds)
-        if (any(type(x) not in (float, int) or not math.isfinite(x) for x in values)
+        if (any(type(x) not in (float, int) for x in values)
                 or not 1 <= min_voiced_seconds <= target_seconds <= max_seconds <= 15
                 or not 1 <= lease_seconds <= 60):
             raise ValueError('invalid enrollment or lease duration budget')

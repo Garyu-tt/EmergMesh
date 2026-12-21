@@ -57,6 +57,21 @@ class VoiceProfileTests(unittest.TestCase):
                                        speech=True, isolated_speaker=True)
         return result
 
+    def test_oversized_numeric_budgets_are_validation_errors(self):
+        for invalid in (10**1000, -(10**1000), float('nan'), float('inf'), True, '5'):
+            with self.subTest(invalid=type(invalid).__name__):
+                with self.assertRaises(ValueError):
+                    ConsentGrant(self.alice, 'fixture', 'a'*64, 'synthetic', 0,
+                                 lifetime_seconds=invalid)
+            for field in ('min_voiced_seconds', 'target_seconds', 'max_seconds', 'lease_seconds'):
+                with self.subTest(field=field, invalid=type(invalid).__name__):
+                    with self.assertRaises(ValueError):
+                        self.make_store(**{field: invalid})
+        for seconds in (1, 3600, 1.5):
+            grant = ConsentGrant(self.alice, 'fixture', 'a'*64, 'synthetic', 0,
+                                 lifetime_seconds=seconds)
+            self.assertEqual(grant.lifetime_seconds, seconds)
+
     def test_no_pcm_inspection_without_verified_consent(self):
         class PoisonFrame:
             def __getattribute__(self, _):
