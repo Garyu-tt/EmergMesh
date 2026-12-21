@@ -334,12 +334,32 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(vars(state), snapshot)
                         self.assertEqual(old.decode.call_count, seq)
                         self.assertEqual(factory.call_count, 1)
+                        # A native failure at the exact limit must not spend
+                        # the remaining sample budget or consume the sequence.
+                        old.decode.side_effect = RuntimeError("injected decode failure")
+                        with self.assertRaisesRegex(RuntimeError, "injected decode failure"):
+                            receiver.decode(wire(seq, tail))
+                        self.assertEqual(vars(state), snapshot)
+                        old.decode.side_effect = None
                         self.assertEqual(receiver.decode(wire(seq, tail)).frame.frames, tail)
+                        self.assertEqual(state.rx_rendered_samples, limit)
                         with self.assertRaisesRegex(ValueError, "rendered segment exceeds 30 seconds"):
                             receiver.decode(wire(seq + 1, 1))
-                        self.assertEqual(old.decode.call_count, seq + 1)
+                        self.assertEqual(old.decode.call_count, seq + 2)
                         old.close.assert_not_called()
+                        # A rejected first decode of the next segment must
+                        # preserve the exhausted old budget until retry succeeds.
+                        failed = mock.Mock()
+                        failed.decode.side_effect = RuntimeError("injected fresh failure")
+                        factory.side_effect = [failed, fresh, new_epoch]
+                        snapshot = vars(state).copy()
+                        with self.assertRaisesRegex(RuntimeError, "injected fresh failure"):
+                            receiver.decode(wire(seq + 1, 648, 312, start=1200))
+                        failed.close.assert_called_once()
+                        old.close.assert_not_called()
+                        self.assertEqual(vars(state), snapshot)
                         self.assertEqual(receiver.decode(wire(seq + 1, 648, 312, start=1200)).frame.frames, 648)
+                        self.assertEqual(state.rx_rendered_samples, 648)
                         old.close.assert_called_once()
                         self.assertEqual(receiver.decode(wire(0, 648, 312, epoch=2)).frame.frames, 648)
                         fresh.close.assert_called_once()
