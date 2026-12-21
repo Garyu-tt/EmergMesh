@@ -1,3 +1,4 @@
+import dataclasses
 import unittest
 
 from labs.voice_translation.audio import PCMFrame
@@ -11,6 +12,36 @@ class ProtocolTests(unittest.TestCase):
     def test_roundtrip_preserves_origin_clock_and_pcm(self):
         packet = AudioPacket("outgoing", 19, self.frame(), True, 32000)
         self.assertEqual(decode_packet(encode_packet(packet)), packet)
+
+    def test_wire_sequence_epoch_and_source_span_limits_are_independent(self):
+        # EMV2 has 32-bit epoch/sequence, but a signed-63-bit source span.
+        wire_limit = 2**32 - 1
+        source_limit = 2**63 - 1
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    pcm = b"\x01\x80" * (3 * channels)
+                    frame = PCMFrame(pcm, rate, channels, wire_limit, 12.5,
+                                     source_limit - 3, 12.5)
+                    packet = AudioPacket("outgoing", wire_limit, frame, True, 48_000 * 30)
+                    raw = encode_packet(packet)
+                    self.assertEqual(decode_packet(raw), packet)
+                    for invalid in (
+                        dataclasses.replace(packet, epoch=wire_limit + 1),
+                        dataclasses.replace(packet, frame=dataclasses.replace(
+                            frame, sequence=wire_limit + 1)),
+                        dataclasses.replace(packet, source_frames=48_000 * 30 + 1),
+                    ):
+                        with self.assertRaises(ValueError):
+                            encode_packet(invalid)
+                    # Forge only the relevant header field; retain valid PCM.
+                    for field, value in ((7, source_limit - 2),
+                                         (8, 48_000 * 30 + 1)):
+                        header = list(HEADER.unpack_from(raw))
+                        header[field] = value
+                        with self.assertRaises(ValueError):
+                            decode_packet(HEADER.pack(*header) + pcm)
+                    self.assertEqual(decode_packet(raw), packet)
 
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
