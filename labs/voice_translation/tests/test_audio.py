@@ -686,6 +686,39 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(packet.pcm, wire[start * width:end * width])
                     self.assertEqual(seg.flush(), [])
 
+    def test_packetization_invariant_across_pause_and_forced_window(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    block = rate // 50
+                    width = 2 * channels
+                    voice = bytes((0x34, 0x12)) * channels
+                    wire = (bytes(8 * block * width) + voice * (75 * block)
+                            + bytes(15 * block * width)
+                            + voice * (9 * block + 3))
+                    count = len(wire) // width
+
+                    def collect(sizes):
+                        seg = StreamingSegmenter(context_ms=100)
+                        out, pos, seq = [], 0, 0
+                        while pos < count:
+                            n = min(sizes[seq % len(sizes)], count - pos)
+                            out += seg.feed(PCMFrame(
+                                wire[pos * width:(pos + n) * width],
+                                rate, channels, seq, 100.0 + pos / rate, 91 + pos))
+                            pos += n
+                            seq += 1
+                        out += seg.flush()
+                        self.assertEqual(seg.flush(), [])
+                        return out
+
+                    reference = collect((count,))
+                    self.assertGreaterEqual(len(reference), 3)
+                    for sizes in ((block,), (1, block - 1, block + 3, 7),
+                                  (2 * block + 1, 11, 5 * block - 3)):
+                        actual = collect(sizes)
+                        self.assertEqual(actual, reference)
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
