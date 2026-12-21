@@ -101,6 +101,31 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(decoded.frame.pcm, rendered.frame.pcm)
         self.assertEqual(decoded.source_frames, source.frames)
 
+    def test_rendered_wire_rejects_unrepresentable_terminal_payload_span(self):
+        from dataclasses import replace
+        from labs.voice_translation.audio import SAMPLE_RATES
+        from labs.voice_translation.transport_codec import WireCodec
+        limit = 2**63 - 1
+        for rate in sorted(SAMPLE_RATES):
+            for channels in (1, 2):
+                count = rate // 50
+                frame = PCMFrame(bytes(2 * channels * count), rate, channels,
+                                 7, 12.5, limit - count + 1,
+                                 source_frame_count=count - 1)
+                for direction in ("incoming", "outgoing"):
+                    with self.subTest(rate=rate, channels=channels, direction=direction):
+                        packet = AudioPacket(direction, 7, frame, True, count - 1)
+                        with self.assertRaisesRegex(ValueError, "wire source sample span"):
+                            encode_packet(packet)
+                        with WireCodec("pcm_s16le") as wire:
+                            with self.assertRaisesRegex(ValueError, "wire source sample span"):
+                                wire.encode(packet)
+                            valid = replace(packet, frame=replace(frame, source_start_frame=limit-count))
+                            decoded = wire.decode(wire.encode(valid)[0])
+                            self.assertEqual(decoded.frame.source_start_frame, limit-count)
+                            self.assertEqual(decoded.frame.pcm, frame.pcm)
+                            self.assertEqual(decoded.source_frames, count-1)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):
