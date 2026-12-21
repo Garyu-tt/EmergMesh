@@ -633,6 +633,53 @@ class OptionalTransportTests(unittest.TestCase):
                             tx.reset(direction, 2)
                             encoder.close.assert_called_once()
 
+    def test_rendered_exact_output_budget_including_final_drain(self):
+        # The receiver counts useful samples, not codec padding. Reaching
+        # the exact limit via drain must succeed and allow the next segment.
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                for split in (1, 312, 959):
+                    with self.subTest(direction=direction, channels=channels, split=split):
+                        def samples(n):
+                            shape = (n,) if channels == 1 else (n, channels)
+                            return np.zeros(shape, dtype=np.float32)
+                        def make_encoder():
+                            encoder = mock.Mock()
+                            encoder.lookahead_samples = 312
+                            encoder.encode.return_value = b"\x01"
+                            return encoder
+                        first, second = make_encoder(), make_encoder()
+                        a, b = mock.Mock(), mock.Mock()
+                        a.resample_chunk.side_effect = [samples(48000-split), samples(split)]
+                        b.resample_chunk.side_effect = [samples(960), samples(0)]
+                        def source(seq, start):
+                            return packet(tone(480, 24000, channels), rate=24000,
+                                          channels=channels, seq=seq, start=start,
+                                          direction=direction, rendered=True, source_frames=960)
+                        def make_decoder():
+                            decoder = mock.Mock()
+                            decoder.decode.return_value = bytes(960 * channels * 2)
+                            return decoder
+                        with mock.patch.object(tc, "MAX_SEGMENT_SECONDS", 1), \
+                                mock.patch.object(tc, "OpusEncoder", side_effect=[first, second]), \
+                                mock.patch.object(tc, "_resampler", side_effect=[a, b]), \
+                                mock.patch.object(tc, "OpusDecoder", side_effect=lambda _: make_decoder()), \
+                                tc.WireCodec("opus") as tx, tc.WireCodec("opus") as rx:
+                            wires = tx.encode(source(0, 0)) + tx.flush(direction, 1)
+                            self.assertEqual(sum(tc.WireCodec._opus_metadata(w)[1] for w in wires), 48000)
+                            packets, pcm = decoded_stream(rx, wires)
+                            self.assertEqual(len(pcm), 48000 * channels * 2)
+                            self.assertEqual([p.frame.sequence for p in packets], list(range(len(wires))))
+                            self.assertEqual(rx._directions[direction].rx_rendered_samples, 48000)
+                            first.close.assert_called_once()
+                            self.assertEqual(tx.flush(direction, 1), [])
+                            following = tx.encode(source(1, 960)) + tx.flush(direction, 1)
+                            packets, pcm = decoded_stream(rx, following)
+                            self.assertEqual(len(pcm), 960 * channels * 2)
+                            self.assertEqual(packets[0].frame.sequence, len(wires))
+                            self.assertEqual(rx._directions[direction].rx_rendered_samples, 960)
+                            second.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
