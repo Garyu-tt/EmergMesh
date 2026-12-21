@@ -1153,6 +1153,29 @@ class AudioTests(unittest.TestCase):
                         seq += 1
                     self.assertEqual(pos, 65536)
 
+    def test_attenuation_preserves_resampled_model_copy_provenance(self):
+        # Attenuation must not replace original capture coordinates with
+        # those of the model-rate PCM, even after a non-integral resample.
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        for target in rates:
+            for mono in (False, True):
+                with self.subTest(target=target, mono=mono):
+                    codes = np.tile(np.array([16, 8], dtype="<i2"), (1921, 1))
+                    original = PCMFrame(codes.tobytes(), 48000, 2, 19,
+                                        100.0, 9001, 100.001)
+                    model = resample_frame(original, target, mono=mono)
+                    dsp = AdaptiveNoiseSuppressor(max_attenuation_db=12)
+                    result = dsp.process(model)
+                    self.assertEqual(dataclasses.replace(result, pcm=model.pcm), model)
+                    self.assertEqual(result.source_sample_rate, 48000)
+                    self.assertEqual(result.source_frame_count, 1921)
+                    self.assertEqual(result.source_start_frame, 9001)
+                    before = np.frombuffer(model.pcm, dtype="<i2").astype(np.int32)
+                    after = np.frombuffer(result.pcm, dtype="<i2").astype(np.int32)
+                    self.assertTrue(np.all(np.abs(after) <= np.abs(before)))
+                    self.assertLess(dsp.gain, 1.0)
+                    self.assertEqual(original.pcm, codes.tobytes())
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
