@@ -127,6 +127,44 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(transport.identity(valid), (direction, 1, rendered))
                         decoder.assert_not_called()
 
+    def test_invalid_new_epoch_does_not_discard_active_receiver(self):
+        for direction in ("incoming", "outgoing"):
+            for rendered in (False, True):
+                with self.subTest(direction=direction, rendered=rendered):
+                    def wire(epoch, seq, start, skip):
+                        source = packet(tone(960), epoch=epoch, seq=seq, start=start,
+                                        direction=direction, rendered=rendered)
+                        header = encode_packet(source)[:HEADER.size]
+                        return tc.MAGIC + header + tc.TRIM.pack(648, skip) + b"\0"
+
+                    old_decoder, failed_decoder, new_decoder = (mock.Mock() for _ in range(3))
+                    old_decoder.decode.return_value = bytes(1920)
+                    failed_decoder.decode.side_effect = ValueError("invalid native packet")
+                    new_decoder.decode.return_value = bytes(1920)
+                    with mock.patch.object(tc, "OpusDecoder",
+                                           side_effect=[old_decoder, failed_decoder, new_decoder]) as factory, tc.WireCodec("opus") as transport:
+                        transport.decode(wire(1, 0, 0, 312))
+                        old = transport._directions[direction]
+                        snapshot = vars(old).copy()
+                        for invalid, error in (
+                            (wire(2, 1, 0, 312), "wire sequence"),
+                            (wire(2, 0, 0, 0), "positive pre-skip"),
+                            (wire(2, 0, 0, 312), "invalid native packet"),
+                        ):
+                            with self.assertRaisesRegex(ValueError, error):
+                                transport.decode(invalid)
+                            self.assertIs(transport._directions[direction], old)
+                            self.assertEqual(vars(old), snapshot)
+                            old_decoder.close.assert_not_called()
+                        failed_decoder.close.assert_called_once()
+                        self.assertEqual(factory.call_count, 2)
+                        continuation = transport.decode(wire(1, 1, 0 if rendered else 648, 0))
+                        self.assertEqual(continuation.frame.sequence, 1)
+                        fresh = transport.decode(wire(2, 0, 0, 312))
+                        self.assertEqual(fresh.epoch, 2)
+                        self.assertEqual(factory.call_count, 3)
+                        old_decoder.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
