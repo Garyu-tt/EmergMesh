@@ -11,6 +11,7 @@ SUITES = (
     "test_endpoint_source_span",
     "test_endpoint_expired_ticket",
     "test_transport_codec.OptionalTransportTests",
+    "test_voice_permissions",
     "test_check_transport",
 )
 

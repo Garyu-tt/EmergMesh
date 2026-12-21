@@ -10,6 +10,7 @@ python -m labs.voice_translation.check_transport
 
 The gate selects audio, EMV2 protocol, control broker, endpoint control, snapshot ordering, session,
 segment control, relay, Original endpoint continuity, expired source history and request tickets,
+synthetic voice permission integrity and durable withdrawal,
 and dependency-free codec negotiation
 regression suites. Native Opus and soxr qualification is separate; the gate
 selects only OptionalTransportTests from the codec suite. It uses synthetic samples and local loopback
