@@ -26,6 +26,22 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(decode_control('{"x":[1.25,-1e308,1e308,0]}'),
                          {"x": [1.25, -1e308, 1e308, 0]})
 
+    def test_control_rejects_excessive_json_nesting_as_value_error(self):
+        for opening, closing in (('[', ']'), ('{"x":', '}')):
+            depth = 1200
+            raw = '{"x":' + opening * depth + '0' + closing * depth + '}'
+            self.assertLess(len(raw.encode("utf-8")), 8192)
+            with self.subTest(opening=opening), self.assertRaises(ValueError):
+                decode_control(raw)
+        self.assertEqual(decode_control('{"x":[{"y":0}]}'), {"x": [{"y": 0}]})
+        for opening, closing in (('[', ']'), ('{"x":', '}')):
+            accepted = '{"x":' + opening * 63 + '0' + closing * 63 + '}'
+            decode_control(accepted)
+            refused = '{"x":' + opening * 64 + '0' + closing * 64 + '}'
+            with self.assertRaisesRegex(ValueError, "nesting"):
+                decode_control(refused)
+        self.assertEqual(decode_control('{"x":"[[[{{{"}'), {"x": "[[[{{{"})
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
