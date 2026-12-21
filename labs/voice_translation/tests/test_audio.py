@@ -1058,7 +1058,18 @@ class AudioTests(unittest.TestCase):
                                    rate=rate, seq=1, start=last.source_start_frame,
                                    capture=last.capture_monotonic)
                     other_rate = 16000 if rate == 8000 else 8000
+                    other_shape = (1, 2) if channels == 1 else (1,)
+                    # These are valid original capture frames, not model-copy
+                    # metadata mismatches. Each has a distinct PCM format.
+                    def wrong_format(samples, sample_rate):
+                        return frame(np.full(samples, 0.75, dtype=np.float32),
+                                     rate=sample_rate, seq=1,
+                                     start=last.source_start_frame,
+                                     capture=last.capture_monotonic)
                     rejected = (
+                        wrong_format(shape(1), other_rate),
+                        wrong_format(other_shape, rate),
+                        wrong_format(other_shape, other_rate),
                         dataclasses.replace(poison, sequence=2),
                         dataclasses.replace(poison, source_start_frame=last.source_start_frame + 1),
                         dataclasses.replace(poison, source_sample_rate=other_rate),
