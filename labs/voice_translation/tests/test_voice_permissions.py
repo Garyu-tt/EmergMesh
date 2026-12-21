@@ -38,6 +38,39 @@ class PermissionTests(unittest.TestCase):
         self.assertNotIn(str(self.root), repr(self.policy))
         self.assertEqual(set(self.policy.public_speakers()[0]), {'id', 'directions'})
 
+    def test_malformed_policy_field_types_are_validation_errors(self):
+        import copy
+        for field, invalid in (('reference_root', []), ('revocations_path', {}),
+                               ('reference_root', None)):
+            with self.subTest(field=field, invalid=invalid):
+                value = copy.deepcopy(self.value)
+                value[field] = invalid
+                self.path.write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    OperatorVoicePermissions(self.path)
+        for field, invalid in (('directions', [[]]), ('directions', [{}]),
+                               ('evidence_path', None)):
+            with self.subTest(field=field, invalid=invalid):
+                value = copy.deepcopy(self.value)
+                value['speakers']['operator'][field] = invalid
+                self.path.write_text(json.dumps(value))
+                with self.assertRaises(ValueError):
+                    OperatorVoicePermissions(self.path)
+
+    def test_malformed_evidence_basis_is_consent_refusal(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        value = json.loads(evidence.read_bytes())
+        for invalid in ([], {}, None):
+            with self.subTest(invalid=invalid):
+                value['basis'] = invalid
+                evidence.write_text(json.dumps(value))
+                for speaker in self.value['speakers'].values():
+                    speaker['evidence_sha256'] = hashlib.sha256(evidence.read_bytes()).hexdigest()
+                self.path.write_text(json.dumps(self.value))
+                with self.assertRaises(ConsentRequired):
+                    OperatorVoicePermissions(self.path)
+
     def test_modified_evidence_or_public_permissions_file_is_rejected(self):
         evidence = Path(self.value['speakers']['operator']['evidence_path'])
         evidence.write_bytes(evidence.read_bytes() + b' ')

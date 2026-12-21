@@ -91,6 +91,8 @@ class OperatorVoicePermissions:
             raise ValueError('invalid private voice permission store')
         _identifier(document['test_id'], 'active test identifier')
         self.identity_required = True
+        if any(not isinstance(document[key], str) for key in ('reference_root', 'revocations_path')):
+            raise ValueError('voice authority directories require path strings')
         self.reference_root = Path(document['reference_root'])
         self.revocations_path = Path(document['revocations_path'])
         for directory in (self.reference_root, self.revocations_path.parent):
@@ -121,8 +123,10 @@ class OperatorVoicePermissions:
                                                             'evidence_path', 'evidence_sha256', 'permission_ref'}
                     or value['single_speaker_route'] is not True or value['scope'] != 'current_test_only'
                     or not isinstance(value['directions'], list) or not value['directions']
+                    or any(not isinstance(direction, str) for direction in value['directions'])
                     or len(value['directions']) != len(set(value['directions']))
                     or set(value['directions']) - {'incoming', 'outgoing'}
+                    or not isinstance(value['evidence_path'], str)
                     or not isinstance(value['evidence_sha256'], str)
                     or not re.fullmatch(r'[a-f0-9]{64}', value['evidence_sha256'])):
                 raise ValueError('invalid preauthorized single-speaker route')
@@ -130,7 +134,8 @@ class OperatorVoicePermissions:
             if hashlib.sha256(raw).hexdigest() != value['evidence_sha256']:
                 raise ValueError('permission evidence integrity failed')
             evidence = _private_json(raw)
-            if (evidence.get('voice_identity_allowed') is not True or evidence.get('basis') not in ALLOWED_BASES
+            if (evidence.get('voice_identity_allowed') is not True
+                    or not isinstance(evidence.get('basis'), str) or evidence.get('basis') not in ALLOWED_BASES
                     or evidence.get('permission_for_unrelated_voices_or_future_tasks_inferred') is True):
                 raise ConsentRequired('operator record does not permit this identity-transfer test')
             # Validate the private reference without creating a real grant.
