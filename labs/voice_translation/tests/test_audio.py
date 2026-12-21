@@ -1100,7 +1100,17 @@ class AudioTests(unittest.TestCase):
                                  start=limit - 1, capture=10.0 + (count - 1) / rate)
                     segmenter = StreamingSegmenter(target_ms=400, max_ms=400)
                     self.assertEqual(segmenter.feed(first), [])
+                    # Refuse a valid but out-of-order frame just before the limit.
+                    stale = frame(-pcm[-1:], rate=rate, seq=limit - 2,
+                                  start=limit - 1, capture=last.capture_monotonic)
+                    with self.assertRaisesRegex(ValueError, "sequence discontinuity"):
+                        segmenter.feed(stale)
                     self.assertEqual(segmenter.feed(last), [])
+                    # Neither sequence nor source position may silently wrap.
+                    wrapped = frame(-pcm[-1:], rate=rate, seq=0,
+                                    start=0, capture=last.capture_monotonic + 1 / rate)
+                    with self.assertRaisesRegex(ValueError, "sequence discontinuity"):
+                        segmenter.feed(wrapped)
                     emitted = segmenter.flush()
                     self.assertEqual(len(emitted), 1)
                     self.assertEqual(emitted[0].pcm, encode_pcm(pcm))
