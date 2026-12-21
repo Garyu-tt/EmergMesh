@@ -104,9 +104,18 @@ def decode_control(text: str) -> dict:
         container, depth = pending.pop()
         if depth > MAX_CONTROL_DEPTH:
             raise ValueError("control JSON nesting exceeds protocol limit")
+        # JSON escapes can decode to lone UTF-16 surrogates even though
+        # the original wire text is valid UTF-8. Reject strings that cannot
+        # be encoded as UTF-8, including object member names.
         children = container.values() if isinstance(container, dict) else container
-        pending.extend((child, depth + 1) for child in children
-                       if isinstance(child, (dict, list)))
+        if isinstance(container, dict):
+            for key in container:
+                key.encode("utf-8")
+        for child in children:
+            if isinstance(child, str):
+                child.encode("utf-8")
+            elif isinstance(child, (dict, list)):
+                pending.append((child, depth + 1))
     return value
 
 
