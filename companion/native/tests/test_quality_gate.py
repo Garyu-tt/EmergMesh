@@ -77,6 +77,17 @@ class QualityGateTests(unittest.TestCase):
         return gate.evaluate(self.manifest, self.manifest.parent, self.application, self.lock, version="0.6.0", mode=mode,
                              packaged_sources=SYNTHETIC_SOURCES)
 
+    def test_empty_application_cannot_be_a_release_candidate(self):
+        self.application.write_bytes(b"")
+        self.manifest, self.document = manifest_fixture(
+            self.root / "evidence", self.application, self.lock)
+        for mode in ("candidate", "stable"):
+            with self.subTest(mode=mode):
+                with self.assertRaisesRegex(gate.GateError, "nonempty"):
+                    self.evaluate(mode=mode)
+        with self.assertRaisesRegex(gate.GateError, "nonempty"):
+            gate.unreviewed(self.application, self.lock)
+
     def test_complete_positive_control_and_default_candidate(self):
         result = self.evaluate(mode="stable")
         self.assertTrue(result["stable_eligible"])
