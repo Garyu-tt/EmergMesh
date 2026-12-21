@@ -259,19 +259,21 @@ class OperatorVoicePermissions:
                                 or identity(os.lstat(temporary)) != identity(sealed)):
                             raise ValueError('temporary revocation record changed')
                         os.replace(temporary, self.revocations_path)
-                    directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
-                    try:
-                        os.fsync(directory_fd)
-                    finally:
-                        os.close(directory_fd)
-                    # Do not report a durable withdrawal if the published
-                    # ledger no longer contains exactly what we committed.
-                    validate_lock()
-                    if self._read_ledger() != values:
-                        raise ValueError('published revocation ledger changed')
                 finally:
                     if os.path.exists(temporary):
                         os.unlink(temporary)
+            if add is not None:
+                # A previous replace may have succeeded while directory fsync
+                # failed. Retry the durability barrier even for an existing key.
+                validate_lock()
+                directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+                validate_lock()
+                if self._read_ledger() != values:
+                    raise ValueError('published revocation ledger changed')
             self._observed_revocations.update(values)
             return values
 

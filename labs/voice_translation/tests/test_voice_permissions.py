@@ -385,6 +385,25 @@ class PermissionTests(unittest.TestCase):
         self.policy.revoke('operator', 'outgoing')
         self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
 
+    def test_idempotent_withdrawal_retries_failed_directory_sync(self):
+        grant = self.grant()
+        fsync = os.fsync
+        calls = []
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                calls.append(True)
+                raise OSError('synthetic directory sync failure')
+            fsync(fd)
+
+        with mock.patch.object(os, 'fsync', side_effect=fail_directory):
+            for _ in range(2):
+                with self.assertRaisesRegex(OSError, 'directory sync failure'):
+                    self.policy.revoke('operator', 'outgoing')
+                self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(calls, [True, True])
+        self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+
     def test_pending_withdrawal_during_ledger_read_fences_current_check(self):
         grant = self.grant()
         other = self.grant(speaker='other', direction='incoming')
