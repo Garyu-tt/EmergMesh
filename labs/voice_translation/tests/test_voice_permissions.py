@@ -172,6 +172,42 @@ class PermissionTests(unittest.TestCase):
             self.path.write_bytes(store)
         self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
 
+    def test_malformed_permission_records_have_controlled_refusal(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original = evidence.read_bytes()
+        store = self.path.read_bytes()
+        try:
+            for invalid in (None, True, 1, "record", [], [{}]):
+                with self.subTest(store_root=invalid):
+                    self.path.write_text(json.dumps(invalid))
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions(self.path)
+            for invalid in (None, True, 1, "record", [], [{}],
+                            dict(json.loads(original), basis=[]),
+                            dict(json.loads(original), basis={})):
+                with self.subTest(evidence=invalid):
+                    raw = json.dumps(invalid).encode()
+                    evidence.write_bytes(raw)
+                    document = json.loads(store)
+                    for speaker in document['speakers'].values():
+                        speaker['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+                    self.path.write_text(json.dumps(document))
+                    with self.assertRaises((ValueError, ConsentRequired)):
+                        OperatorVoicePermissions(self.path)
+            evidence.write_bytes(original)
+            for directions in ([[]], [{}], [None], [1], ["incoming", []]):
+                with self.subTest(directions=directions):
+                    document = json.loads(store)
+                    document['speakers']['operator']['directions'] = directions
+                    self.path.write_text(json.dumps(document))
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions(self.path)
+        finally:
+            evidence.write_bytes(original)
+            self.path.write_bytes(store)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
     def test_ambiguous_operator_records_are_rejected(self):
         import hashlib
         original = self.path.read_bytes()
