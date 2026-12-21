@@ -784,6 +784,33 @@ class AudioTests(unittest.TestCase):
                             self.assertEqual(actual[0].speech_onset_monotonic, 200.0)
                         self.assertEqual(seg.flush(), [])
 
+    def test_initial_refused_model_copy_does_not_bind_capture(self):
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    source_rate = 16000 if rate == 8000 else 8000
+                    raw = PCMFrame(bytes((0, 16)) * (source_rate // 5),
+                                   source_rate, 1, 91, 900.0, 555)
+                    model = resample_frame(raw, rate)
+                    seg = StreamingSegmenter(context_ms=100)
+                    with self.assertRaises(ValueError):
+                        seg.feed(model)
+                    self.assertEqual(seg.flush(), [])
+                    count = rate * 13 // 10 + 1
+                    fresh = PCMFrame(bytes((0, 16)) * channels * count,
+                                     rate, channels, 7, 100.0, 23)
+                    ref = StreamingSegmenter(context_ms=100)
+                    expected = ref.feed(fresh) + ref.flush()
+                    actual = seg.feed(fresh) + seg.flush()
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(len(actual), 2)
+                    self.assertEqual(actual[0].source_start_frame, 23)
+                    self.assertEqual(actual[0].capture_monotonic, 100.0)
+                    self.assertEqual(actual[0].sequence, 0)
+                    self.assertEqual(actual[-1].source_start_frame +
+                                     actual[-1].frames, 23 + count)
+                    self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
