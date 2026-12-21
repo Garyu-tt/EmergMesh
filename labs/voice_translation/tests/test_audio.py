@@ -49,6 +49,23 @@ class AudioTests(unittest.TestCase):
         decoded[0, 0] = 0
         self.assertEqual(pcm, wire.tobytes())
 
+    def test_mono_column_views_match_flat_wire_codes(self):
+        # A one-column numeric array is an allowed mono shape, including
+        # read-only and strided views. It must serialize like a flat vector.
+        codes = np.arange(-32768, 32768, dtype=np.int32).astype("<i2")
+        for dtype in (np.float32, np.float64, np.dtype(">f4")):
+            storage = np.zeros((len(codes), 3), dtype=dtype)
+            storage[:, 1] = codes.astype(np.float64) / 32768
+            before = storage.tobytes()
+            storage.setflags(write=False)
+            for view, expected in ((storage[:, 1:2], codes),
+                                   (storage[::-1, 1:2], codes[::-1]),
+                                   (storage[::3, 1:2], codes[::3])):
+                with self.subTest(dtype=dtype, strides=view.strides):
+                    self.assertEqual(encode_pcm(view), expected.tobytes())
+                    self.assertEqual(encode_pcm(view[:, 0]), expected.tobytes())
+                    self.assertEqual(storage.tobytes(), before)
+
     def test_pcm16_midpoints_and_adjacent_floats(self):
         # Integer arithmetic gives the independent ties-to-even oracle.
         lower = np.arange(-32768, 32767, dtype=np.int32)
