@@ -300,6 +300,50 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertIs(state.decoder, fresh)
                         old.close.assert_called_once()
 
+    def test_rendered_receive_duration_is_bounded_before_decode(self):
+        limit = tc.SAMPLE_RATE * tc.MAX_SEGMENT_SECONDS
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    source = packet(tone(960, channels=channels), channels=channels,
+                                    direction=direction, rendered=True, source_frames=1200)
+                    fields = list(HEADER.unpack_from(encode_packet(source)))
+
+                    def wire(seq, valid, skip=0, start=0, epoch=1):
+                        header = fields.copy()
+                        header[5:8] = [epoch, seq, start]
+                        return tc.MAGIC + HEADER.pack(*header) + tc.TRIM.pack(valid, skip) + b"\x01"
+
+                    old, fresh, new_epoch = (mock.Mock() for _ in range(3))
+                    for decoder in (old, fresh, new_epoch):
+                        decoder.decode.return_value = bytes(1920 * channels)
+                    with mock.patch.object(tc, "OpusDecoder", side_effect=[old, fresh, new_epoch]) as factory, tc.WireCodec("opus") as receiver:
+                        receiver.decode(wire(0, 648, 312))
+                        total = 648
+                        seq = 1
+                        while total + 960 <= limit:
+                            receiver.decode(wire(seq, 960))
+                            total += 960
+                            seq += 1
+                        tail = limit - total
+                        self.assertGreater(tail, 0)
+                        state = receiver._directions[direction]
+                        snapshot = vars(state).copy()
+                        with self.assertRaisesRegex(ValueError, "rendered segment exceeds 30 seconds"):
+                            receiver.decode(wire(seq, tail + 1))
+                        self.assertEqual(vars(state), snapshot)
+                        self.assertEqual(old.decode.call_count, seq)
+                        self.assertEqual(factory.call_count, 1)
+                        self.assertEqual(receiver.decode(wire(seq, tail)).frame.frames, tail)
+                        with self.assertRaisesRegex(ValueError, "rendered segment exceeds 30 seconds"):
+                            receiver.decode(wire(seq + 1, 1))
+                        self.assertEqual(old.decode.call_count, seq + 1)
+                        old.close.assert_not_called()
+                        self.assertEqual(receiver.decode(wire(seq + 1, 648, 312, start=1200)).frame.frames, 648)
+                        old.close.assert_called_once()
+                        self.assertEqual(receiver.decode(wire(0, 648, 312, epoch=2)).frame.frames, 648)
+                        fresh.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
