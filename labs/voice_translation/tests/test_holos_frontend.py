@@ -66,6 +66,20 @@ class FrontendTests(unittest.TestCase):
         self.assertFalse(result.diagnostics['language_identification'])
         self.assertFalse(result.diagnostics['model_vocabulary_checked'])
 
+    def test_explicit_stress_preserved_without_dictionary_or_fallback(self):
+        def unexpected(*args, **kwargs):
+            self.fail('explicit stress must not invoke stress inference')
+        observed = []
+        value = engine(lookup=unexpected,
+                       accentor=SimpleNamespace(process=unexpected),
+                       phonemizer=lambda text, **kw: observed.append(text) or 'pa!')
+        result = value.convert('Віта́ю, дру́же!')
+        self.assertEqual(result.stressed_text, 'Віта́ю, дру́же!')
+        self.assertEqual(observed, ['Віта́ю, дру́же!'])
+        self.assertEqual(result.diagnostics['explicit_stress_words'], 2)
+        self.assertEqual(result.diagnostics['dictionary_words'], 0)
+        self.assertEqual(result.diagnostics['fallback_words'], 0)
+
     def test_bad_fallback_cannot_change_wording_or_silently_leave_stress(self):
         cases = [('інше́', 'stress_stage_changed_wording'),
                  ('Київ', 'unresolved_stress'), ('Ќиїв', 'stress_not_on_vowel')]
