@@ -175,6 +175,41 @@ class AudioTests(unittest.TestCase):
                 self.assertEqual(encode_pcm(np.array([0, 1], dtype=dtype)),
                                  bytes((0, 0, 255, 127)))
 
+    def test_integer_pcm_extrema_saturate_without_wrap_or_input_mutation(self):
+        # Integer arrays represent normalized amplitude, not raw PCM codes.
+        # In particular uint64 must never wrap via a signed intermediate.
+        for dtype in (np.int8, np.int16, np.int32, np.int64,
+                      np.uint8, np.uint16, np.uint32, np.uint64):
+            limits = np.iinfo(dtype)
+            if limits.min < 0:
+                values = [limits.min, -2, -1, 0, 1, 2, limits.max]
+                expected = [-32768, -32768, -32768, 0, 32767, 32767, 32767]
+            else:
+                values = [0, 1, 2, limits.max]
+                expected = [0, 32767, 32767, 32767]
+            data = np.array(values, dtype=dtype)
+            codes = np.array(expected, dtype="<i2")
+            stereo = np.column_stack((data, data[::-1]))
+            wire = np.column_stack((codes, codes[::-1])).astype("<i2")
+            for samples, result in ((data, codes), (data[::-1], codes[::-1]),
+                                    (stereo, wire), (stereo[::-1, ::-1], wire[::-1, ::-1])):
+                with self.subTest(dtype=dtype, shape=samples.shape, strides=samples.strides):
+                    original = samples.copy()
+                    self.assertEqual(encode_pcm(samples), result.tobytes())
+                    np.testing.assert_array_equal(samples, original)
+
+    def test_nonfinite_pcm_is_refused_in_every_float_width_and_channel(self):
+        for dtype in (np.float16, np.float32, np.float64, np.longdouble):
+            for bad in (np.nan, np.inf, -np.inf):
+                for channel in (0, 1):
+                    with self.subTest(dtype=dtype, bad=bad, channel=channel):
+                        samples = np.zeros((3, 2), dtype=dtype)
+                        samples[1, channel] = bad
+                        original = samples.tobytes()
+                        with self.assertRaises(ValueError):
+                            encode_pcm(samples)
+                        self.assertEqual(samples.tobytes(), original)
+
     def test_high_quality_whole_segment_resampling_preserves_source(self):
         t = np.arange(48000) / 48000
         source = frame(0.2 * np.sin(2 * np.pi * 1000 * t) + 0.2 * np.sin(2 * np.pi * 12000 * t))
