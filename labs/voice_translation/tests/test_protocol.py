@@ -106,6 +106,45 @@ class ProtocolTests(unittest.TestCase):
                             self.assertEqual(decode_packet(wire), packet)
                             self.assertEqual(encode_packet(packet), wire)
 
+    def test_literal_clock_bit_patterns_and_onset_order(self):
+        # Wire doubles are big-endian. Valid values are ordered here by
+        # magnitude, independently of the production timestamp validator.
+        import struct
+        prefix = bytes.fromhex(
+            "454d5632 00 00 0001 00001f40 00000001 00000002 "
+            "0000000000000000 0000000000000000"
+        )
+        valid = ("0000000000000000", "8000000000000000",
+                 "0000000000000001", "0010000000000000",
+                 "3ff0000000000000", "3ff0000000000001",
+                 "7fefffffffffffff")
+        invalid = ("8000000000000001", "bfe0000000000000",
+                   "7ff0000000000000", "fff0000000000000",
+                   "7ff8000000000000", "7ff0000000000001")
+        missing = "bff0000000000000"
+        for captured in valid + invalid + (missing,):
+            for onset in valid + invalid + (missing,):
+                cap = struct.unpack("!d", bytes.fromhex(captured))[0]
+                start = struct.unpack("!d", bytes.fromhex(onset))[0]
+                wire = prefix + bytes.fromhex(captured + onset + "0180")
+                # +0 and -0 are numerically equal; all remaining positive
+                # bit patterns above are strictly ordered.
+                accepted = (captured in valid and
+                            (onset == missing or
+                             (onset in valid and start >= cap)))
+                with self.subTest(captured=captured, onset=onset):
+                    if not accepted:
+                        with self.assertRaises(ValueError):
+                            decode_packet(wire)
+                    else:
+                        packet = AudioPacket("incoming", 1, PCMFrame(
+                            bytes.fromhex("0180"), 8000, 1, 2, cap, 0,
+                            None if onset == missing else start))
+                        self.assertEqual(decode_packet(wire), packet)
+                        # Also preserves the sign bit of an accepted zero.
+                        self.assertEqual(encode_packet(packet), wire)
+                        self.assertEqual(encode_packet(decode_packet(wire)), wire)
+
     def test_encoder_rejects_invalid_packet_and_frame_objects(self):
         for packet in (None, {}, object(), AudioPacket("incoming", 1, None),
                        AudioPacket("incoming", 1, {})):
