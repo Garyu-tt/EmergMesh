@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -333,6 +334,11 @@ class OperatorVoicePermissions:
 
     def make_grant(self, binding, grant_id, boundary, rate, channels, *, lifetime_seconds=None):
         record = self._record(binding.speaker_id, binding.direction)
+        if lifetime_seconds is not None and (
+                type(lifetime_seconds) not in (int, float)
+                or (type(lifetime_seconds) is float and not math.isfinite(lifetime_seconds))
+                or lifetime_seconds < 1):
+            raise ValueError('requested grant lifetime must be a finite number of at least one second')
         lifetime = self.grant_seconds if lifetime_seconds is None else min(self.grant_seconds, lifetime_seconds)
         grant = ConsentGrant(binding, grant_id, record['evidence_sha256'], record['permission_ref'],
                              boundary, rate, channels, lifetime)
