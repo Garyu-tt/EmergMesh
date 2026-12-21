@@ -18,6 +18,7 @@ MAGIC = b"EMV2"
 HEADER = struct.Struct("!4sBBHIIIQQdd")
 MAX_PACKET = 65536
 MAX_JSON = 8192
+MAX_CONTROL_DEPTH = 64  # Count the root object as depth one.
 DIRECTIONS = ("incoming", "outgoing")
 LANGUAGES = ("ru", "uk", "en")
 
@@ -91,10 +92,21 @@ def decode_control(text: str) -> dict:
         if not math.isfinite(number):
             raise ValueError("nonfinite JSON")
         return number
-    value = json.loads(text, object_pairs_hook=unique, parse_float=finite_float,
-                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
+    try:
+        value = json.loads(text, object_pairs_hook=unique, parse_float=finite_float,
+                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
+    except RecursionError as error:
+        raise ValueError("control JSON nesting exceeds parser limit") from error
     if not isinstance(value, dict):
         raise ValueError("control must be an object")
+    pending = [(value, 1)]
+    while pending:
+        container, depth = pending.pop()
+        if depth > MAX_CONTROL_DEPTH:
+            raise ValueError("control JSON nesting exceeds protocol limit")
+        children = container.values() if isinstance(container, dict) else container
+        pending.extend((child, depth + 1) for child in children
+                       if isinstance(child, (dict, list)))
     return value
 
 

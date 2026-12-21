@@ -1,7 +1,7 @@
 import unittest
 
 from labs.voice_translation.audio import PCMFrame
-from labs.voice_translation.protocol import AudioPacket, HEADER, decode_control, decode_packet, encode_packet, validate_config
+from labs.voice_translation.protocol import AudioPacket, HEADER, MAX_CONTROL_DEPTH, decode_control, decode_packet, encode_packet, validate_config
 
 
 class ProtocolTests(unittest.TestCase):
@@ -34,6 +34,23 @@ class ProtocolTests(unittest.TestCase):
                 decode_control(raw)
         self.assertEqual(decode_control('{"x":[1e308,-1e308,1e-999,0.5]}'),
                          {"x": [1e308, -1e308, 0.0, 0.5]})
+
+    def test_control_rejects_excessive_json_nesting_as_protocol_error(self):
+        for opening, closing in (('[', ']'), ('{"a":', '}')):
+            depth = 3000 if opening == '[' else 1100
+            raw = '{"x":' + opening * depth + '0' + closing * depth + '}'
+            with self.subTest(opening=opening), self.assertRaises(ValueError):
+                decode_control(raw)
+        for opening, closing in (('[', ']'), ('{"a":', '}')):
+            for depth in (MAX_CONTROL_DEPTH - 1, MAX_CONTROL_DEPTH):
+                raw = '{"x":' + opening * depth + '0' + closing * depth + '}'
+                with self.subTest(opening=opening, depth=depth):
+                    if depth == MAX_CONTROL_DEPTH:
+                        with self.assertRaises(ValueError):
+                            decode_control(raw)
+                    else:
+                        self.assertIn("x", decode_control(raw))
+        self.assertEqual(decode_control('{"x":[{"a":[0]}]}'), {"x": [{"a": [0]}]})
 
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
