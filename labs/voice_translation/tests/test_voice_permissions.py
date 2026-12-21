@@ -404,6 +404,22 @@ class PermissionTests(unittest.TestCase):
         self.policy.revoke('operator', 'outgoing')
         self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
 
+    def test_withdrawal_refuses_wrong_directory_sync_descriptor(self):
+        grant = self.grant()
+        unrelated = self.root / 'unrelated'
+        unrelated.mkdir(mode=0o700)
+        actual_open = os.open
+        def redirect_open(path, flags, *args, **kwargs):
+            if Path(path) == self.root and flags & os.O_DIRECTORY:
+                return actual_open(unrelated, flags, *args, **kwargs)
+            return actual_open(path, flags, *args, **kwargs)
+        with mock.patch.object(os, 'open', side_effect=redirect_open):
+            with self.assertRaisesRegex(ValueError, 'directory'):
+                self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+
     def test_pending_withdrawal_during_ledger_read_fences_current_check(self):
         grant = self.grant()
         other = self.grant(speaker='other', direction='incoming')

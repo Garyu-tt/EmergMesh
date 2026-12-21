@@ -268,6 +268,10 @@ class OperatorVoicePermissions:
                 validate_lock()
                 directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
                 try:
+                    info = os.fstat(directory_fd)
+                    if ((info.st_dev, info.st_ino) != self._revocation_directory_identity
+                            or not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) & 0o077):
+                        raise ValueError('revocation directory sync descriptor changed')
                     os.fsync(directory_fd)
                 finally:
                     os.close(directory_fd)
