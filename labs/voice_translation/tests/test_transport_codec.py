@@ -95,6 +95,38 @@ class OptionalTransportTests(unittest.TestCase):
                 transport.duration(tc.MAGIC + header + tc.TRIM.pack(960, 312) + b"\0")
         decoder.assert_not_called()
 
+    def test_terminal_source_intervals_are_rejected_before_opus_state_changes(self):
+        limit = 2**63 - 1
+        span = 48000 * 30
+        for direction in ("incoming", "outgoing"):
+            for rendered in (False, True):
+                with self.subTest(direction=direction, rendered=rendered):
+                    source = packet(tone(960), start=limit-span, direction=direction,
+                                    rendered=rendered, source_frames=span)
+                    fields = list(HEADER.unpack_from(encode_packet(source)))
+                    def envelope(start, declared):
+                        header = fields.copy()
+                        header[7], header[8] = start, declared
+                        return tc.MAGIC + HEADER.pack(*header) + tc.TRIM.pack(648, 312) + b"\0"
+                    with mock.patch.object(tc, "OpusDecoder") as decoder, tc.WireCodec("opus") as transport:
+                        transport.reset(direction, 1)
+                        before = transport._directions[direction]
+                        valid = envelope(limit-span, span)
+                        self.assertEqual(transport.identity(valid), (direction, 1, rendered))
+                        self.assertEqual(transport.duration(valid), 648 / 48000)
+                        for bad, message in (
+                            (envelope(limit-span+1, span), "declared source span"),
+                            (envelope(limit-647, 0), "source sample span"),
+                        ):
+                            for inspect in (transport.identity, transport.duration, transport.decode):
+                                with self.assertRaisesRegex(ValueError, message):
+                                    inspect(bad)
+                        self.assertIs(transport._directions[direction], before)
+                        self.assertIsNone(before.decoder)
+                        self.assertIsNone(before.last_wire_sequence)
+                        self.assertEqual(transport.identity(valid), (direction, 1, rendered))
+                        decoder.assert_not_called()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
