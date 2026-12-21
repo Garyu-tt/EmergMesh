@@ -18,6 +18,14 @@ class ProtocolTests(unittest.TestCase):
             with self.subTest(size=len(bad)), self.assertRaises(ValueError):
                 decode_packet(bad)
 
+    def test_control_rejects_float_overflow_even_in_nested_values(self):
+        for raw in ('{"x":1e999}', '{"x":-1e999}',
+                    '{"x":[1,{"y":1e309}]}', '{"x":{"y":-1e309}}'):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "nonfinite JSON"):
+                decode_control(raw)
+        self.assertEqual(decode_control('{"x":[1.25,-1e308,1e308,0]}'),
+                         {"x": [1.25, -1e308, 1e308, 0]})
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
