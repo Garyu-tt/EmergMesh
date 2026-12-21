@@ -209,6 +209,36 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(trial.feed(last) + trial.flush(), expected)
                         self.assertEqual(trial.flush(), [])
 
+    def test_terminal_same_rate_downmix_refusal_preserves_stereo(self):
+        limit = 2**63 - 1
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            with self.subTest(rate=rate):
+                count = rate * 120 // 1000
+                n = rate // 50 + 3
+                first = frame(np.tile([0.125, -0.25], (n, 1)), rate=rate,
+                              seq=limit - 1, start=limit - count, capture=10.0)
+                last = frame(np.tile([-0.375, 0.25], (count - n, 1)), rate=rate,
+                             seq=limit, start=limit - count + n,
+                             capture=10.0 + n / rate)
+                ref = StreamingSegmenter(target_ms=400, max_ms=400)
+                self.assertEqual(ref.feed(first), [])
+                expected = ref.feed(last) + ref.flush()
+                self.assertEqual(len(expected), 1)
+                self.assertEqual(expected[0].pcm, first.pcm + last.pcm)
+                self.assertEqual(expected[0].channels, 2)
+                self.assertEqual(expected[0].source_start_frame +
+                                 expected[0].source_frame_count, limit)
+                derived = resample_frame(last, rate, mono=True)
+                self.assertEqual((derived.sample_rate, derived.frames,
+                                  derived.channels), (rate, last.frames, 1))
+                self.assertEqual(derived.source_frame_count, last.frames)
+                trial = StreamingSegmenter(target_ms=400, max_ms=400)
+                self.assertEqual(trial.feed(first), [])
+                with self.assertRaisesRegex(ValueError, "sample format changed"):
+                    trial.feed(derived)
+                self.assertEqual(trial.feed(last) + trial.flush(), expected)
+                self.assertEqual(trial.flush(), [])
+
     def test_pcm_duration_limit_resampling_at_exact_boundary(self):
         for source_rate in (8000, 22050, 48000):
             for channels in (1, 2):
