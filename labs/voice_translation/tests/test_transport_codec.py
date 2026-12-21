@@ -300,6 +300,40 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertIs(state.decoder, fresh)
                         old.close.assert_called_once()
 
+    def test_capture_flush_restarts_codec_without_restarting_wire_sequence(self):
+        # Capture can explicitly flush and continue the same epoch. Unlike
+        # rendered segments, a new pre-skip is legal at the next source frame.
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    next_channels = 3 - channels
+                    encoders = [mock.Mock(), mock.Mock()]
+                    decoders = [mock.Mock(), mock.Mock()]
+                    for enc in encoders:
+                        enc.lookahead_samples = 312
+                        enc.encode.return_value = b"\x01"
+                    for dec, count in zip(decoders, (channels, next_channels)):
+                        dec.decode.return_value = bytes(1920 * count)
+                    with mock.patch.object(tc, "OpusEncoder", side_effect=encoders) as ef, mock.patch.object(tc, "OpusDecoder", side_effect=decoders) as df, tc.WireCodec("opus") as tx, tc.WireCodec("opus") as rx:
+                        self.assertEqual(tx.encode(packet(tone(100, channels=channels), channels=channels, direction=direction)), [])
+                        first = tx.flush(direction, 1)
+                        self.assertEqual(len(first), 1)
+                        self.assertEqual(tc.TRIM.unpack_from(first[0], len(tc.MAGIC) + HEADER.size), (100, 312))
+                        frame = rx.decode(first[0]).frame
+                        self.assertEqual((frame.sequence, frame.source_start_frame, frame.frames), (0, 0, 100))
+                        self.assertEqual(tx.flush(direction, 1), [])
+                        self.assertEqual(tx.encode(packet(tone(200, channels=next_channels), channels=next_channels, direction=direction, seq=1, start=100)), [])
+                        second = tx.flush(direction, 1)
+                        self.assertEqual(len(second), 1)
+                        self.assertEqual(tc.TRIM.unpack_from(second[0], len(tc.MAGIC) + HEADER.size), (200, 312))
+                        frame = rx.decode(second[0]).frame
+                        self.assertEqual((frame.sequence, frame.source_start_frame, frame.frames, frame.channels), (1, 100, 200, next_channels))
+                        self.assertEqual(ef.call_count, 2)
+                        self.assertEqual(df.call_count, 2)
+                        encoders[0].close.assert_called_once()
+                        decoders[0].close.assert_called_once()
+                        self.assertEqual(tx.flush(direction, 1), [])
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
