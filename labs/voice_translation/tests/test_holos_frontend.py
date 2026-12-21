@@ -120,6 +120,25 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(found.exception.code, 'invalid_phoneme_unicode')
         self.assertEqual(found.exception.diagnostics['offset'], 2)
 
+    def test_lazy_tokenizer_failure_is_structured_and_releases_engine(self):
+        observed = []
+        def broken():
+            yield Token('Вітаю', 0, 5)
+            raise RuntimeError('private fixture text')
+        parsed = iter((None, SimpleNamespace(iter_tokens=broken), tokenize('Вітаю')))
+        value = engine(nlp=lambda text: next(parsed),
+                       phonemizer=lambda text, **kw: observed.append(text) or 'pa!')
+        for error_type in ('AttributeError', 'RuntimeError'):
+            with self.subTest(error_type=error_type):
+                with self.assertRaises(front.FrontendError) as found:
+                    value.convert('Вітаю')
+                self.assertEqual(found.exception.code, 'tokenization_or_pos_failed')
+                self.assertEqual(found.exception.diagnostics['error_type'], error_type)
+                self.assertNotIn('private fixture text', str(found.exception))
+                self.assertEqual(observed, [])
+        self.assertEqual(value.convert('Вітаю').stressed_text, 'Віта́ю')
+        self.assertEqual(observed, ['Віта́ю'])
+
     def test_missing_local_resource_fails_before_network_or_neural_import(self):
         real_import = __import__
         def guarded_import(name, *args, **kwargs):
