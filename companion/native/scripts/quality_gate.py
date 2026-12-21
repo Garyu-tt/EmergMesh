@@ -204,6 +204,7 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
     need(type(entries) is list and 0 < len(entries) <= 256, "Expected 1..256 evidence records")
     evidence, files, seen_paths = {}, {}, set()
     total = 0
+    seen_resolved, seen_files = set(), set()
     for entry in entries:
         exact(entry, ("id", "path", "sha256", "bytes", "kind"), "Evidence")
         identity = text(entry["id"], "Evidence ID", 128)
@@ -217,7 +218,18 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         total += entry["bytes"]
         need(total <= MAX_TOTAL, "Evidence exceeds 512 MiB total")
         path = evidence_path(root, entry["path"])
-        need(path.stat().st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
+        metadata = path.stat()
+        resolved = path.resolve()
+        file_id = (metadata.st_dev, metadata.st_ino)
+        # A zero inode may mean the filesystem does not expose a file ID.
+        # Resolved path equality still catches aliases on that platform.
+        need(resolved not in seen_resolved and
+             (not metadata.st_ino or file_id not in seen_files),
+             f"Duplicate evidence file: {identity}")
+        seen_resolved.add(resolved)
+        if metadata.st_ino:
+            seen_files.add(file_id)
+        need(metadata.st_size == entry["bytes"] and sha(path) == entry["sha256"], f"Evidence hash/size mismatch: {identity}")
         evidence[identity], files[identity] = entry, path
     def verified_json(field: str, kind: str):
         identity = document[field]

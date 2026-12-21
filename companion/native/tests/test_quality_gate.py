@@ -202,6 +202,26 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaisesRegex(gate.GateError, "symlink"):
             self.evaluate(self.document)
 
+    def test_distinct_evidence_paths_cannot_alias_the_same_file(self):
+        source = self.manifest.parent / "test_report.json"
+        alias = self.manifest.parent / "review.json"
+        alias.unlink()
+        try:
+            alias.hardlink_to(source)
+        except OSError as error:
+            self.skipTest(f"Hard links not available: {error}")
+        # The fixture claims differ, but the two names are one physical file.
+        for entry in self.document["evidence"]:
+            if entry["id"] == "review":
+                entry.update(bytes=alias.stat().st_size, sha256=gate.sha(alias))
+        with self.assertRaisesRegex(gate.GateError, "Duplicate evidence file"):
+            self.evaluate(self.document, mode="stable")
+        content = alias.read_bytes()
+        alias.unlink()
+        alias.write_bytes(content)
+        # Separate files with identical bytes are not filesystem aliases.
+        self.assertTrue(self.evaluate(self.document, mode="stable")["stable_eligible"])
+
     def test_duplicate_json_keys_and_unknown_fields_refused(self):
         self.manifest.write_text('{"schema":1,"schema":1}', encoding="utf-8")
         with self.assertRaisesRegex(gate.GateError, "Duplicate JSON"):
