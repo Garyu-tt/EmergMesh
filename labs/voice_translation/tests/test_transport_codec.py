@@ -474,6 +474,48 @@ class OptionalTransportTests(unittest.TestCase):
                         fresh.close.assert_called_once()
                         refused.close.assert_called_once()
 
+    def test_next_native_rate_resampler_refusal_preserves_pending_tail(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    old, refused, fresh = (mock.Mock() for _ in range(3))
+                    for encoder in (old, refused, fresh):
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                    bad, good = mock.Mock(), mock.Mock()
+                    bad.resample_chunk.side_effect = ValueError("resampler refused")
+                    shape = (960,) if channels == 1 else (960, channels)
+                    empty = (0,) if channels == 1 else (0, channels)
+                    good.resample_chunk.side_effect = [
+                        np.zeros(shape, dtype=np.float32),
+                        np.zeros(empty, dtype=np.float32)]
+                    first = packet(tone(100, channels=channels), channels=channels,
+                                   direction=direction, rendered=True, source_frames=960)
+                    next_packet = packet(tone(480, 24000, channels), rate=24000,
+                                         channels=channels, direction=direction,
+                                         seq=1, start=960, rendered=True, source_frames=960)
+                    with mock.patch.object(tc, "OpusEncoder", side_effect=[old, refused, fresh]), mock.patch.object(tc, "_resampler", side_effect=[bad, good]), tc.WireCodec("opus") as tx:
+                        self.assertEqual(tx.encode(first), [])
+                        state = tx._directions[direction]
+                        active = state.segment
+                        pending = bytes(active.pending)
+                        snapshot = vars(state).copy()
+                        with self.assertRaisesRegex(ValueError, "resampler refused"):
+                            tx.encode(next_packet)
+                        self.assertIs(state.segment, active)
+                        self.assertEqual(vars(state), snapshot)
+                        self.assertEqual(bytes(active.pending), pending)
+                        old.encode.assert_not_called()
+                        old.close.assert_not_called()
+                        refused.close.assert_called_once()
+                        refused.encode.assert_not_called()
+                        wires = tx.encode(next_packet) + tx.flush(direction, 1)
+                        metadata = [tc.WireCodec._opus_metadata(w) for w in wires]
+                        self.assertEqual([m[0].frame.sequence for m in metadata], [0, 1, 2])
+                        self.assertEqual([m[1] for m in metadata], [100, 648, 312])
+                        old.close.assert_called_once()
+                        fresh.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
