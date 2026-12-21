@@ -471,6 +471,29 @@ class QualityGateTests(unittest.TestCase):
             with self.assertRaisesRegex(gate.GateError, "Packaged source differs"):
                 gate.evaluate(*args, version="0.6.0", mode="stable", packaged_sources=sources)
 
+    def test_late_nonstructured_evidence_replacement_is_refused(self):
+        original = gate.sha
+        target = self.manifest.parent / "screenshot.json"
+        trigger = self.manifest.parent / "test_report.json"
+        for mode in ("candidate", "stable"):
+            for changed_bytes in (False, True):
+                with self.subTest(mode=mode, changed_bytes=changed_bytes):
+                    content = target.read_bytes()
+                    def replace_late(path, expected_bytes=None, **kwargs):
+                        checksum = original(path, expected_bytes, **kwargs)
+                        if path == trigger:
+                            replacement = target.with_suffix(".new")
+                            replacement.write_bytes(b"changed" if changed_bytes else content)
+                            replacement.replace(target)
+                        return checksum
+                    try:
+                        with patch.object(gate, "sha", side_effect=replace_late):
+                            with self.assertRaisesRegex(gate.GateError, "changed after evidence"):
+                                self.evaluate(mode=mode)
+                    finally:
+                        target.write_bytes(content)
+        self.assertTrue(self.evaluate(mode="stable")["stable_eligible"])
+
     def test_structured_evidence_replacement_between_hash_and_parse_is_refused(self):
         original = gate.sha
         for target_name in ("build_receipt.json", "source_inventory.json"):

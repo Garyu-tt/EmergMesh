@@ -425,6 +425,16 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         text(acceptance["actor"], "Owner identity", 128)
     else:
         need(acceptance["actor"] is None or type(acceptance["actor"]) is str, "Invalid owner identity")
+    # Earlier evidence may change while later files or claims are checked.
+    # Refuse detectable changes before returning a decision for either mode.
+    for identity, entry in evidence.items():
+        try:
+            path = evidence_path(root, entry["path"])
+            final = path.lstat()
+        except (GateError, OSError) as error:
+            raise GateError(f"{identity} changed after evidence verification") from error
+        need(path == files[identity] and file_signature(final) == file_signature(verified_metadata[identity]),
+             f"{identity} changed after evidence verification")
     status = combined([*categories.values(), *issue_states, review_status, acceptance_status, source_binding["status"]])
     result = {"schema": 1, "release_mode": mode, "candidate_id": document["candidate_id"],
               "status": status, "stable_eligible": status == "PASS", "categories": categories,
