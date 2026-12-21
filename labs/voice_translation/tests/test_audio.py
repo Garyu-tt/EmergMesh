@@ -53,6 +53,28 @@ class AudioTests(unittest.TestCase):
         self.assertEqual(np.frombuffer(encode_pcm(rails), dtype="<i2").tolist(),
                          [-32768, -32768, 0, 32767, 32767])
 
+    def test_pcm16_independent_quantizer_oracle_and_strided_stereo(self):
+        import struct
+
+        # Every signed 16-bit code and every half-step, independently
+        # quantized using Python's scalar round-to-even and little-endian pack.
+        values = [n / 32768 for n in range(-32768, 32768)]
+        values += [(n + 0.5) / 32768 for n in range(-32768, 32768)]
+        values += [-2.0, 2.0]
+        expected = b"".join(struct.pack("<h", max(-32768, min(32767,
+                            round(value * 32768)))) for value in values)
+        for dtype in (np.float32, np.float64):
+            with self.subTest(dtype=dtype):
+                samples = np.asarray(values, dtype=dtype)
+                self.assertEqual(encode_pcm(samples), expected)
+                # Exercise non-contiguous, channel-reversed stereo input.
+                stereo = samples.reshape(-1, 2)[:, ::-1]
+                stereo_expected = b"".join(expected[i+2:i+4] + expected[i:i+2]
+                                           for i in range(0, len(expected), 4))
+                self.assertEqual(encode_pcm(stereo), stereo_expected)
+                decoded = decode_pcm(stereo_expected, 48000, 2)
+                self.assertEqual(encode_pcm(decoded), stereo_expected)
+
     def test_format_and_resource_refusals(self):
         for pcm, rate, channels in ((b"", 48000, 1), (b"x", 48000, 1),
                                      (b"xxxx", 96000, 1), (b"xxxx", 48000, 3),
