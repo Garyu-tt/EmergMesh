@@ -4,6 +4,8 @@ import unittest
 
 SUITES = (
     "test_audio", "test_protocol", "test_control_broker",
+    "test_endpoint_control",
+    "test_control_snapshot_order",
     "test_session", "test_segment_control", "test_relay",
     "test_original_continuity",
     "test_endpoint_source_span",
