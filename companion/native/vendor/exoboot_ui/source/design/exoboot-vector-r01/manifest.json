@@ -1,0 +1,687 @@
+{
+  "version": "R01",
+  "viewBox": "0 0 24 24",
+  "strokeWidth": 1.85,
+  "defaultColor": "currentColor",
+  "brands": {
+    "exoboot": "#24C6F5",
+    "zephyr": "#8DE1D3",
+    "companion": [
+      "#24C6F5",
+      "#8DE1D3"
+    ]
+  },
+  "nyxRouteOrder": [
+    "about",
+    "boot-manager",
+    "storage",
+    "hardware",
+    "setup",
+    "virtual",
+    "usb",
+    "remote",
+    "maintenance",
+    "diagnostics",
+    "security",
+    "power",
+    "home",
+    "boot",
+    "device",
+    "connections",
+    "settings"
+  ],
+  "zephyrModules": {
+    "virtual-media": "virtual",
+    "connectivity": "connections",
+    "meapi": "meapi",
+    "asmodeus": "asmodeus",
+    "system": "device",
+    "back": "back",
+    "exit": "exit",
+    "companions": "companion-devices"
+  },
+  "icons": [
+    {
+      "id": "home",
+      "category": "01 Navigation",
+      "label": "Home",
+      "file": "svg/ui/home.svg"
+    },
+    {
+      "id": "boot",
+      "category": "01 Navigation",
+      "label": "Boot",
+      "file": "svg/ui/boot.svg"
+    },
+    {
+      "id": "device",
+      "category": "01 Navigation",
+      "label": "Device",
+      "file": "svg/ui/device.svg"
+    },
+    {
+      "id": "connections",
+      "category": "01 Navigation",
+      "label": "Connections",
+      "file": "svg/ui/connections.svg"
+    },
+    {
+      "id": "settings",
+      "category": "01 Navigation",
+      "label": "Settings",
+      "file": "svg/ui/settings.svg"
+    },
+    {
+      "id": "back",
+      "category": "01 Navigation",
+      "label": "Back",
+      "file": "svg/ui/back.svg"
+    },
+    {
+      "id": "exit",
+      "category": "01 Navigation",
+      "label": "Exit",
+      "file": "svg/ui/exit.svg"
+    },
+    {
+      "id": "folder",
+      "category": "01 Navigation",
+      "label": "Folder",
+      "file": "svg/ui/folder.svg"
+    },
+    {
+      "id": "chevron-right",
+      "category": "01 Navigation",
+      "label": "Open",
+      "file": "svg/ui/chevron-right.svg"
+    },
+    {
+      "id": "chevron-down",
+      "category": "01 Navigation",
+      "label": "Expand",
+      "file": "svg/ui/chevron-down.svg"
+    },
+    {
+      "id": "chevron-up",
+      "category": "01 Navigation",
+      "label": "Collapse",
+      "file": "svg/ui/chevron-up.svg"
+    },
+    {
+      "id": "close",
+      "category": "01 Navigation",
+      "label": "Close",
+      "file": "svg/ui/close.svg"
+    },
+    {
+      "id": "about",
+      "category": "02 Exoboot",
+      "label": "About",
+      "file": "svg/ui/about.svg"
+    },
+    {
+      "id": "boot-manager",
+      "category": "02 Exoboot",
+      "label": "Boot manager",
+      "file": "svg/ui/boot-manager.svg"
+    },
+    {
+      "id": "storage",
+      "category": "02 Exoboot",
+      "label": "Storage",
+      "file": "svg/ui/storage.svg"
+    },
+    {
+      "id": "hardware",
+      "category": "02 Exoboot",
+      "label": "Hardware",
+      "file": "svg/ui/hardware.svg"
+    },
+    {
+      "id": "setup",
+      "category": "02 Exoboot",
+      "label": "System setup",
+      "file": "svg/ui/setup.svg"
+    },
+    {
+      "id": "virtual",
+      "category": "02 Exoboot",
+      "label": "Virtual platform",
+      "file": "svg/ui/virtual.svg"
+    },
+    {
+      "id": "usb",
+      "category": "02 Exoboot",
+      "label": "USB",
+      "file": "svg/ui/usb.svg"
+    },
+    {
+      "id": "remote",
+      "category": "02 Exoboot",
+      "label": "Remote management",
+      "file": "svg/ui/remote.svg"
+    },
+    {
+      "id": "maintenance",
+      "category": "02 Exoboot",
+      "label": "Maintenance",
+      "file": "svg/ui/maintenance.svg"
+    },
+    {
+      "id": "diagnostics",
+      "category": "02 Exoboot",
+      "label": "Diagnostics",
+      "file": "svg/ui/diagnostics.svg"
+    },
+    {
+      "id": "security",
+      "category": "02 Exoboot",
+      "label": "Security",
+      "file": "svg/ui/security.svg"
+    },
+    {
+      "id": "power",
+      "category": "02 Exoboot",
+      "label": "Power",
+      "file": "svg/ui/power.svg"
+    },
+    {
+      "id": "payload",
+      "category": "02 Exoboot",
+      "label": "Payload",
+      "file": "svg/ui/payload.svg"
+    },
+    {
+      "id": "iso",
+      "category": "02 Exoboot",
+      "label": "ISO image",
+      "file": "svg/ui/iso.svg"
+    },
+    {
+      "id": "efi",
+      "category": "02 Exoboot",
+      "label": "EFI",
+      "file": "svg/ui/efi.svg"
+    },
+    {
+      "id": "machine",
+      "category": "02 Exoboot",
+      "label": "Machine profile",
+      "file": "svg/ui/machine.svg"
+    },
+    {
+      "id": "slot-a",
+      "category": "02 Exoboot",
+      "label": "Slot A",
+      "file": "svg/ui/slot-a.svg"
+    },
+    {
+      "id": "slot-b",
+      "category": "02 Exoboot",
+      "label": "Slot B",
+      "file": "svg/ui/slot-b.svg"
+    },
+    {
+      "id": "update",
+      "category": "02 Exoboot",
+      "label": "Update",
+      "file": "svg/ui/update.svg"
+    },
+    {
+      "id": "recovery",
+      "category": "02 Exoboot",
+      "label": "Recovery",
+      "file": "svg/ui/recovery.svg"
+    },
+    {
+      "id": "snapshot",
+      "category": "02 Exoboot",
+      "label": "Snapshot",
+      "file": "svg/ui/snapshot.svg"
+    },
+    {
+      "id": "backup",
+      "category": "02 Exoboot",
+      "label": "Backup",
+      "file": "svg/ui/backup.svg"
+    },
+    {
+      "id": "restore",
+      "category": "02 Exoboot",
+      "label": "Restore",
+      "file": "svg/ui/restore.svg"
+    },
+    {
+      "id": "terminal",
+      "category": "02 Exoboot",
+      "label": "Terminal",
+      "file": "svg/ui/terminal.svg"
+    },
+    {
+      "id": "cpu",
+      "category": "03 Hardware & telemetry",
+      "label": "CPU",
+      "file": "svg/ui/cpu.svg"
+    },
+    {
+      "id": "gpu",
+      "category": "03 Hardware & telemetry",
+      "label": "GPU",
+      "file": "svg/ui/gpu.svg"
+    },
+    {
+      "id": "ram",
+      "category": "03 Hardware & telemetry",
+      "label": "RAM",
+      "file": "svg/ui/ram.svg"
+    },
+    {
+      "id": "sd-card",
+      "category": "03 Hardware & telemetry",
+      "label": "SD card",
+      "file": "svg/ui/sd-card.svg"
+    },
+    {
+      "id": "emmc",
+      "category": "03 Hardware & telemetry",
+      "label": "eMMC",
+      "file": "svg/ui/emmc.svg"
+    },
+    {
+      "id": "disk",
+      "category": "03 Hardware & telemetry",
+      "label": "Virtual disk",
+      "file": "svg/ui/disk.svg"
+    },
+    {
+      "id": "battery",
+      "category": "03 Hardware & telemetry",
+      "label": "Battery",
+      "file": "svg/ui/battery.svg"
+    },
+    {
+      "id": "charging",
+      "category": "03 Hardware & telemetry",
+      "label": "Charging",
+      "file": "svg/ui/charging.svg"
+    },
+    {
+      "id": "temperature",
+      "category": "03 Hardware & telemetry",
+      "label": "Temperature",
+      "file": "svg/ui/temperature.svg"
+    },
+    {
+      "id": "fan",
+      "category": "03 Hardware & telemetry",
+      "label": "Cooling",
+      "file": "svg/ui/fan.svg"
+    },
+    {
+      "id": "performance",
+      "category": "03 Hardware & telemetry",
+      "label": "Performance",
+      "file": "svg/ui/performance.svg"
+    },
+    {
+      "id": "clock",
+      "category": "03 Hardware & telemetry",
+      "label": "Clock",
+      "file": "svg/ui/clock.svg"
+    },
+    {
+      "id": "graph",
+      "category": "03 Hardware & telemetry",
+      "label": "Telemetry",
+      "file": "svg/ui/graph.svg"
+    },
+    {
+      "id": "display",
+      "category": "03 Hardware & telemetry",
+      "label": "Display",
+      "file": "svg/ui/display.svg"
+    },
+    {
+      "id": "audio",
+      "category": "03 Hardware & telemetry",
+      "label": "Audio",
+      "file": "svg/ui/audio.svg"
+    },
+    {
+      "id": "volume-mute",
+      "category": "03 Hardware & telemetry",
+      "label": "Mute",
+      "file": "svg/ui/volume-mute.svg"
+    },
+    {
+      "id": "brightness",
+      "category": "03 Hardware & telemetry",
+      "label": "Brightness",
+      "file": "svg/ui/brightness.svg"
+    },
+    {
+      "id": "controller",
+      "category": "03 Hardware & telemetry",
+      "label": "Controller",
+      "file": "svg/ui/controller.svg"
+    },
+    {
+      "id": "wifi",
+      "category": "04 Connectivity & Companion",
+      "label": "Wi-Fi",
+      "file": "svg/ui/wifi.svg"
+    },
+    {
+      "id": "wifi-off",
+      "category": "04 Connectivity & Companion",
+      "label": "Wi-Fi off",
+      "file": "svg/ui/wifi-off.svg"
+    },
+    {
+      "id": "bluetooth",
+      "category": "04 Connectivity & Companion",
+      "label": "Bluetooth",
+      "file": "svg/ui/bluetooth.svg"
+    },
+    {
+      "id": "ethernet",
+      "category": "04 Connectivity & Companion",
+      "label": "Ethernet",
+      "file": "svg/ui/ethernet.svg"
+    },
+    {
+      "id": "type-c",
+      "category": "04 Connectivity & Companion",
+      "label": "USB-C",
+      "file": "svg/ui/type-c.svg"
+    },
+    {
+      "id": "link",
+      "category": "04 Connectivity & Companion",
+      "label": "Pair",
+      "file": "svg/ui/link.svg"
+    },
+    {
+      "id": "unlink",
+      "category": "04 Connectivity & Companion",
+      "label": "Unpair",
+      "file": "svg/ui/unlink.svg"
+    },
+    {
+      "id": "meapi",
+      "category": "04 Connectivity & Companion",
+      "label": "MEAPI",
+      "file": "svg/ui/meapi.svg"
+    },
+    {
+      "id": "ipmi",
+      "category": "04 Connectivity & Companion",
+      "label": "IPMI",
+      "file": "svg/ui/ipmi.svg"
+    },
+    {
+      "id": "companion-devices",
+      "category": "04 Connectivity & Companion",
+      "label": "Companions",
+      "file": "svg/ui/companion-devices.svg"
+    },
+    {
+      "id": "desktop",
+      "category": "04 Connectivity & Companion",
+      "label": "Desktop",
+      "file": "svg/ui/desktop.svg"
+    },
+    {
+      "id": "phone",
+      "category": "04 Connectivity & Companion",
+      "label": "Mobile",
+      "file": "svg/ui/phone.svg"
+    },
+    {
+      "id": "session",
+      "category": "04 Connectivity & Companion",
+      "label": "Session",
+      "file": "svg/ui/session.svg"
+    },
+    {
+      "id": "kvm",
+      "category": "04 Connectivity & Companion",
+      "label": "Remote console",
+      "file": "svg/ui/kvm.svg"
+    },
+    {
+      "id": "files",
+      "category": "04 Connectivity & Companion",
+      "label": "Files",
+      "file": "svg/ui/files.svg"
+    },
+    {
+      "id": "upload",
+      "category": "04 Connectivity & Companion",
+      "label": "Upload",
+      "file": "svg/ui/upload.svg"
+    },
+    {
+      "id": "download",
+      "category": "04 Connectivity & Companion",
+      "label": "Download",
+      "file": "svg/ui/download.svg"
+    },
+    {
+      "id": "sync",
+      "category": "04 Connectivity & Companion",
+      "label": "Sync",
+      "file": "svg/ui/sync.svg"
+    },
+    {
+      "id": "logs",
+      "category": "04 Connectivity & Companion",
+      "label": "Logs",
+      "file": "svg/ui/logs.svg"
+    },
+    {
+      "id": "disconnect",
+      "category": "04 Connectivity & Companion",
+      "label": "Disconnect",
+      "file": "svg/ui/disconnect.svg"
+    },
+    {
+      "id": "asmodeus",
+      "category": "05 System & controls",
+      "label": "ASMODEUS",
+      "file": "svg/ui/asmodeus.svg"
+    },
+    {
+      "id": "iris",
+      "category": "05 System & controls",
+      "label": "IRIS",
+      "file": "svg/ui/iris.svg"
+    },
+    {
+      "id": "skrillex",
+      "category": "05 System & controls",
+      "label": "Skrillex",
+      "file": "svg/ui/skrillex.svg"
+    },
+    {
+      "id": "exodus",
+      "category": "05 System & controls",
+      "label": "Exodus",
+      "file": "svg/ui/exodus.svg"
+    },
+    {
+      "id": "memory-fabric",
+      "category": "05 System & controls",
+      "label": "Memory fabric",
+      "file": "svg/ui/memory-fabric.svg"
+    },
+    {
+      "id": "language",
+      "category": "05 System & controls",
+      "label": "Language",
+      "file": "svg/ui/language.svg"
+    },
+    {
+      "id": "theme",
+      "category": "05 System & controls",
+      "label": "Theme",
+      "file": "svg/ui/theme.svg"
+    },
+    {
+      "id": "lock",
+      "category": "05 System & controls",
+      "label": "Lock",
+      "file": "svg/ui/lock.svg"
+    },
+    {
+      "id": "unlock",
+      "category": "05 System & controls",
+      "label": "Unlock",
+      "file": "svg/ui/unlock.svg"
+    },
+    {
+      "id": "key",
+      "category": "05 System & controls",
+      "label": "Key",
+      "file": "svg/ui/key.svg"
+    },
+    {
+      "id": "search",
+      "category": "05 System & controls",
+      "label": "Search",
+      "file": "svg/ui/search.svg"
+    },
+    {
+      "id": "add",
+      "category": "05 System & controls",
+      "label": "Add",
+      "file": "svg/ui/add.svg"
+    },
+    {
+      "id": "remove",
+      "category": "05 System & controls",
+      "label": "Remove",
+      "file": "svg/ui/remove.svg"
+    },
+    {
+      "id": "edit",
+      "category": "05 System & controls",
+      "label": "Edit",
+      "file": "svg/ui/edit.svg"
+    },
+    {
+      "id": "save",
+      "category": "05 System & controls",
+      "label": "Save",
+      "file": "svg/ui/save.svg"
+    },
+    {
+      "id": "delete",
+      "category": "05 System & controls",
+      "label": "Delete",
+      "file": "svg/ui/delete.svg"
+    },
+    {
+      "id": "play",
+      "category": "05 System & controls",
+      "label": "Launch",
+      "file": "svg/ui/play.svg"
+    },
+    {
+      "id": "pause",
+      "category": "05 System & controls",
+      "label": "Pause",
+      "file": "svg/ui/pause.svg"
+    },
+    {
+      "id": "stop",
+      "category": "05 System & controls",
+      "label": "Stop",
+      "file": "svg/ui/stop.svg"
+    },
+    {
+      "id": "restart",
+      "category": "05 System & controls",
+      "label": "Restart",
+      "file": "svg/ui/restart.svg"
+    },
+    {
+      "id": "check",
+      "category": "05 System & controls",
+      "label": "Success",
+      "file": "svg/ui/check.svg"
+    },
+    {
+      "id": "warning",
+      "category": "05 System & controls",
+      "label": "Warning",
+      "file": "svg/ui/warning.svg"
+    },
+    {
+      "id": "error",
+      "category": "05 System & controls",
+      "label": "Error",
+      "file": "svg/ui/error.svg"
+    },
+    {
+      "id": "info",
+      "category": "05 System & controls",
+      "label": "Information",
+      "file": "svg/ui/info.svg"
+    },
+    {
+      "id": "offline",
+      "category": "05 System & controls",
+      "label": "Offline",
+      "file": "svg/ui/offline.svg"
+    },
+    {
+      "id": "toggle-on",
+      "category": "05 System & controls",
+      "label": "Toggle on",
+      "file": "svg/ui/toggle-on.svg"
+    },
+    {
+      "id": "toggle-off",
+      "category": "05 System & controls",
+      "label": "Toggle off",
+      "file": "svg/ui/toggle-off.svg"
+    },
+    {
+      "id": "slider",
+      "category": "05 System & controls",
+      "label": "Slider",
+      "file": "svg/ui/slider.svg"
+    },
+    {
+      "id": "selector",
+      "category": "05 System & controls",
+      "label": "Selector",
+      "file": "svg/ui/selector.svg"
+    },
+    {
+      "id": "keyboard",
+      "category": "05 System & controls",
+      "label": "Keyboard",
+      "file": "svg/ui/keyboard.svg"
+    },
+    {
+      "id": "mouse",
+      "category": "05 System & controls",
+      "label": "Mouse",
+      "file": "svg/ui/mouse.svg"
+    },
+    {
+      "id": "camera",
+      "category": "05 System & controls",
+      "label": "Screenshot",
+      "file": "svg/ui/camera.svg"
+    },
+    {
+      "id": "refresh",
+      "category": "05 System & controls",
+      "label": "Refresh",
+      "file": "svg/ui/refresh.svg"
+    }
+  ]
+}
