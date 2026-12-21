@@ -40,6 +40,8 @@ class AudioPacket:
 def encode_packet(packet: AudioPacket) -> bytes:
     if packet.direction not in DIRECTIONS:
         raise ValueError("invalid direction")
+    if type(packet.rendered) is not bool:
+        raise ValueError("rendered must be boolean")
     f = packet.frame
     integer(packet.epoch, "epoch")
     integer(f.sequence, "sequence")
