@@ -77,6 +77,30 @@ class ProtocolTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "source sample span"):
                         decode_packet(HEADER.pack(*fields) + pcm)
 
+    def test_wire_epoch_and_sequence_boundaries_are_independent(self):
+        from dataclasses import replace
+        limit = 2**32 - 1
+        for direction in ("incoming", "outgoing"):
+            for epoch in (0, limit):
+                for sequence in (0, limit):
+                    with self.subTest(direction=direction, epoch=epoch, sequence=sequence):
+                        frame = replace(self.frame(), sequence=sequence)
+                        packet = AudioPacket(direction, epoch, frame)
+                        raw = encode_packet(packet)
+                        self.assertEqual(HEADER.unpack_from(raw)[5:7], (epoch, sequence))
+                        self.assertEqual(decode_packet(raw), packet)
+                        for invalid in (-1, limit + 1, True, 1.0, "1", None):
+                            with self.assertRaisesRegex(ValueError, "epoch"):
+                                encode_packet(replace(packet, epoch=invalid))
+                        with self.assertRaisesRegex(ValueError, "sequence"):
+                            encode_packet(replace(packet, frame=replace(frame, sequence=limit+1)))
+                        for field, invalid in ((1, 2), (2, 2), (3, 0), (3, 3), (4, 7999)):
+                            fields = list(HEADER.unpack_from(raw))
+                            fields[field] = invalid
+                            with self.subTest(field=field, invalid=invalid), self.assertRaises(ValueError):
+                                decode_packet(HEADER.pack(*fields) + raw[HEADER.size:])
+                        self.assertEqual(decode_packet(raw), packet)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):
