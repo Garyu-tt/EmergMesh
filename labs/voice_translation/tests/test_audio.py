@@ -1101,6 +1101,12 @@ class AudioTests(unittest.TestCase):
                     segmenter = StreamingSegmenter(target_ms=400, max_ms=400)
                     self.assertEqual(segmenter.feed(first), [])
                     self.assertEqual(segmenter.feed(last), [])
+                    # At the exhausted sequence/span, a structurally valid replay
+                    # or wrapped input must not disturb the pending utterance.
+                    for bad in (last, frame(-pcm[-1:], rate=rate, seq=0, start=0,
+                                            capture=11.0)):
+                        with self.assertRaises(ValueError):
+                            segmenter.feed(bad)
                     emitted = segmenter.flush()
                     self.assertEqual(len(emitted), 1)
                     self.assertEqual(emitted[0].pcm, encode_pcm(pcm))
