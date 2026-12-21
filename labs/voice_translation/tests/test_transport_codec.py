@@ -639,6 +639,36 @@ class OptionalTransportTests(unittest.TestCase):
                             tx.reset(direction, 2)
                             encoder.close.assert_called_once()
 
+    def test_rendered_output_budget_exact_final_drain(self):
+        # An exact-limit final resample is valid, including encoder lookahead.
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    encoder = mock.Mock()
+                    encoder.lookahead_samples = 312
+                    encoder.encode.return_value = b"\x01"
+                    resampler = mock.Mock()
+                    def samples(n):
+                        shape = (n,) if channels == 1 else (n, channels)
+                        return np.zeros(shape, dtype=np.float32)
+                    resampler.resample_chunk.side_effect = [
+                        samples(47040), samples(960)]
+                    source = packet(tone(480, 24000, channels), rate=24000,
+                                    channels=channels, direction=direction,
+                                    rendered=True, source_frames=960)
+                    with mock.patch.object(tc, "MAX_SEGMENT_SECONDS", 1), \
+                            mock.patch.object(tc, "OpusEncoder", return_value=encoder), \
+                            mock.patch.object(tc, "_resampler", return_value=resampler), \
+                            tc.WireCodec("opus") as tx:
+                        wires = tx.encode(source) + tx.flush(direction, 1)
+                        meta = [tc.WireCodec._opus_metadata(w) for w in wires]
+                        self.assertEqual(sum(m[1] for m in meta), 48000)
+                        self.assertEqual([m[0].frame.sequence for m in meta],
+                                         list(range(len(meta))))
+                        self.assertTrue(all(m[0].direction == direction for m in meta))
+                        self.assertEqual(tx.flush(direction, 1), [])
+                        encoder.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
