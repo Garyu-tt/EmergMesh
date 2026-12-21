@@ -33,7 +33,7 @@ CI существующего native workflow явно упаковывает к
 
 ## Формат manifest v1
 
-Полный реальный пример — [companion-0.6.0-r5.json](../release-gates/companion-0.6.0-r5.json). Верхний уровень содержит только `schema`, `candidate_id`, `version`, `candidate`, `authors`, `evidence`, `build_evidence`, `source_evidence`, `categories`, `known_issues`, `review`, `owner_ux_acceptance`. Unknown fields и повторные JSON keys отвергаются, чтобы опечатка не становилась обходом проверки.
+Полный реальный пример — [companion-0.6.0-r5.json](../release-gates/companion-0.6.0-r5.json). Верхний уровень содержит только `schema`, `candidate_id`, `version`, `candidate`, `authors`, `evidence`, `build_evidence`, `source_evidence`, `categories`, `known_issues`, `review`, `owner_ux_acceptance`. Unknown fields и повторные JSON keys отвергаются, чтобы опечатка не становилась обходом проверки. JSON ограничен 64 вложенными контейнерами и 128 десятичными цифрами в целочисленном литерале (без знака); пределы одинаковы для manifest, receipts и lock.
 
 `candidate` связывает полный application commit, SHA-256 фактического EXE и три поля ExoUI: commit, source-tree SHA-256 и `lock_sha256`. Последний вычисляется от компактного UTF-8 JSON полного parsed lock с сортированными ключами (`ensure_ascii=True`). Он устойчив к CRLF/пробелам/порядку ключей файла, но меняется при изменении его содержания. Привязка actual source tree к lock продолжает проверяться существующей `dependency()` упаковщика.
 

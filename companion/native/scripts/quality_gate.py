@@ -20,6 +20,8 @@ CHECKS = {
 }
 KINDS = {"build_receipt", "source_inventory", "test_report", "screenshot", "recording", "performance_report", "security_report", "review", "owner_acceptance"}
 MAX_MANIFEST = 1024 * 1024
+MAX_JSON_DEPTH = 64
+MAX_INTEGER_DIGITS = 128
 MAX_FILE = 64 * 1024 * 1024
 MAX_TOTAL = 512 * 1024 * 1024
 
@@ -82,29 +84,36 @@ def finite_float(value: str) -> float:
     return number
 
 
+def bounded_int(value: str) -> int:
+    need(len(value.lstrip("-")) <= MAX_INTEGER_DIGITS, "Invalid JSON integer: too many digits")
+    return int(value)
+
+
 def require_unicode_scalars(value) -> None:
     # Escaped lone UTF-16 surrogates are accepted by Python's JSON decoder,
     # but cannot be represented as UTF-8 or interoperable evidence paths.
-    pending = [value]
+    pending = [(value, 0)]
     while pending:
-        item = pending.pop()
+        item, depth = pending.pop()
+        if isinstance(item, (dict, list)):
+            need(depth < MAX_JSON_DEPTH, "Invalid JSON: nesting limit exceeded")
         if isinstance(item, str):
             item.encode("utf-8", errors="strict")
         elif isinstance(item, dict):
-            pending.extend(item.keys())
-            pending.extend(item.values())
+            pending.extend((key, depth + 1) for key in item)
+            pending.extend((child, depth + 1) for child in item.values())
         elif isinstance(item, list):
-            pending.extend(item)
+            pending.extend((child, depth + 1) for child in item)
 
 
 def parse_json(content: bytes):
     try:
         result = json.loads(content.decode("utf-8-sig"), object_pairs_hook=unique_object,
-                          parse_float=finite_float,
+                          parse_float=finite_float, parse_int=bounded_int,
                           parse_constant=lambda value: (_ for _ in ()).throw(GateError(f"Invalid JSON number: {value}")))
         require_unicode_scalars(result)
         return result
-    except (UnicodeError, json.JSONDecodeError) as error:
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise GateError(f"Invalid JSON: {error}") from error
 
 

@@ -240,6 +240,16 @@ class QualityGateTests(unittest.TestCase):
         self.assertEqual(gate.parse_json(br'{"x":"\ud83d\ude00","n":1.25}'),
                          {"x": "\U0001f600", "n": 1.25})
 
+    def test_json_integer_and_nesting_limits(self):
+        for raw in (b'{"n":' + b'9' * 129 + b'}',
+                    b'{"n":-' + b'9' * 129 + b'}',
+                    b'[' * 65 + b'0' + b']' * 65,
+                    b'[' * 2000 + b'0' + b']' * 2000):
+            with self.subTest(size=len(raw)), self.assertRaises(gate.GateError):
+                gate.parse_json(raw)
+        self.assertEqual(gate.parse_json(b'9' * 128), int('9' * 128))
+        self.assertIsInstance(gate.parse_json(b'[' * 64 + b'0' + b']' * 64), list)
+
     def test_invalid_scalar_in_manifest_cannot_be_stable(self):
         for reason in ("\ud800", "\udfff"):
             document = copy.deepcopy(self.document)
