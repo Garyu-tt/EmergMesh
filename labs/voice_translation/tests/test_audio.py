@@ -899,6 +899,23 @@ class AudioTests(unittest.TestCase):
                         self.assertAlmostEqual(dsp.gain, end)
                         gain = end
 
+    def test_segmenter_rejects_invalid_adaptive_threshold_configuration(self):
+        invalid = (None, True, False, "0.01", 2+0j, 10**400, -(10**400),
+                   float("nan"), float("inf"), -float("inf"))
+        for name, bounds in (("noise_floor", (0, -0.001, 0.05001)),
+                             ("threshold_ratio", (1, 0, 8.0001))):
+            for value in invalid + bounds:
+                with self.subTest(name=name, value=value):
+                    with self.assertRaises(ValueError):
+                        StreamingSegmenter(**{name: value})
+        for floor, ratio in ((0.0005, 2.5), (0.05, 8), (0.01, 2)):
+            with self.subTest(floor=floor, ratio=ratio):
+                segmenter = StreamingSegmenter(noise_floor=floor, threshold_ratio=ratio)
+                self.assertEqual(segmenter.noise_floor, floor)
+                self.assertEqual(segmenter.threshold_ratio, ratio)
+                segmenter.reset()
+                self.assertEqual(segmenter.noise_floor, floor)
+
     def test_attenuator_rejects_invalid_numeric_configuration(self):
         for value in (None, True, False, "6", 6+0j, 10**400,
                       -(10**400), float("nan"), float("inf"),

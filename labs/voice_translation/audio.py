@@ -165,7 +165,8 @@ class StreamingSegmenter:
                 and 20 <= min_voice_ms <= target_ms and 0 <= preroll_ms < target_ms - min_voice_ms
                 and 0 <= context_ms <= preroll_ms):
             raise ValueError("invalid segmentation bounds")
-        if not (0 < noise_floor <= 0.05 and 1 < threshold_ratio <= 8):
+        if not (finite_number(noise_floor) and finite_number(threshold_ratio)
+                and 0 < noise_floor <= 0.05 and 1 < threshold_ratio <= 8):
             raise ValueError("invalid adaptive threshold")
         self.target_ms, self.max_ms = target_ms, max_ms
         self.pause_ms, self.min_voice_ms = pause_ms, min_voice_ms
