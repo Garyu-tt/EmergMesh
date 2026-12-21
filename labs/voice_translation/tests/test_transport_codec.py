@@ -267,6 +267,37 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertIs(state.decoder, fresh)
                         old.close.assert_called_once()
 
+    def test_rendered_segment_cannot_restart_decoder_at_same_source_start(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    source = packet(tone(960, channels=channels), channels=channels,
+                                    direction=direction, rendered=True, source_frames=1200)
+                    fields = list(HEADER.unpack_from(encode_packet(source)))
+
+                    def wire(seq, start, skip):
+                        header = fields.copy()
+                        header[6:8] = [seq, start]
+                        return tc.MAGIC + HEADER.pack(*header) + tc.TRIM.pack(648, skip) + b"\x01"
+
+                    old, fresh = mock.Mock(), mock.Mock()
+                    old.decode.return_value = fresh.decode.return_value = bytes(1920 * channels)
+                    with mock.patch.object(tc, "OpusDecoder", side_effect=[old, fresh]) as factory, tc.WireCodec("opus") as receiver:
+                        receiver.decode(wire(0, 0, 312))
+                        state = receiver._directions[direction]
+                        before = vars(state).copy()
+                        for skip in (1, 312):
+                            with self.assertRaisesRegex(ValueError, "rendered segment.*pre-skip"):
+                                receiver.decode(wire(1, 0, skip))
+                            self.assertEqual(vars(state), before)
+                            self.assertEqual(factory.call_count, 1)
+                            self.assertEqual(old.decode.call_count, 1)
+                            old.close.assert_not_called()
+                        self.assertEqual(receiver.decode(wire(1, 0, 0)).frame.sequence, 1)
+                        self.assertEqual(receiver.decode(wire(2, 1200, 312)).frame.sequence, 2)
+                        self.assertIs(state.decoder, fresh)
+                        old.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
