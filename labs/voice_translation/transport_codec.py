@@ -185,62 +185,83 @@ class WireCodec:
             if not packet.rendered and (f.sample_rate != SAMPLE_RATE
                     or f.source_sample_rate != SAMPLE_RATE or f.source_frame_count != f.frames):
                 raise ValueError("Opus capture requires original canonical 48 kHz PCM")
-            state = self._state(packet.direction, packet.epoch)
-            if state.tx_rendered is not None and packet.rendered != state.tx_rendered:
-                raise ValueError("stream role changed; advance epoch")
-            if state.last_input_sequence is not None and f.sequence != state.last_input_sequence + 1:
-                raise ValueError("input sequence discontinuity or replay; advance epoch")
-            if not packet.rendered and state.expected_capture_start is not None:
-                if f.source_start_frame != state.expected_capture_start:
-                    raise ValueError("capture sample discontinuity; advance epoch")
-            old = state.segment
-            new_segment = old is None or (packet.rendered and
-                           f.source_start_frame != old.first.frame.source_start_frame)
-            if packet.rendered and new_segment and state.last_rendered_start is not None:
-                if f.source_start_frame <= state.last_rendered_start:
-                    raise ValueError("rendered segment already finished or replayed")
-            if old is not None and packet.rendered != old.first.rendered:
-                raise ValueError("stream role changed; advance epoch")
-            if not new_segment:
-                previous = old.first
-                if (f.sample_rate, f.channels, packet.source_frames) != (
-                        previous.frame.sample_rate, previous.frame.channels, previous.source_frames):
-                    raise ValueError("format/source span changed within a continuous segment")
-                if packet.rendered and (f.capture_monotonic, f.speech_onset_monotonic) != (
-                        previous.frame.capture_monotonic, previous.frame.speech_onset_monotonic):
-                    raise ValueError("rendered source timestamps changed within a segment")
-            if packet.rendered:
-                count = f.frames + (0 if new_segment else old.input_frames)
-                if count > f.sample_rate * MAX_SEGMENT_SECONDS:
-                    raise ValueError("rendered segment exceeds 30 seconds")
-            result = []
-            if new_segment:
-                # Resolve optional dependencies before flushing/mutating old audio.
-                candidate = self._new_segment(packet)
-                try:
-                    result.extend(self._flush_state(state))
-                except Exception:
-                    candidate.encoder.close()
-                    raise
-                state.segment = candidate
-                if packet.rendered:
-                    state.last_rendered_start = f.source_start_frame
-            segment = state.segment
-            segment.input_frames += f.frames
-            if segment.resampler is None:
-                converted = f.pcm
-            else:
-                samples = segment.resampler.resample_chunk(
-                    decode_pcm(f.pcm, f.sample_rate, f.channels), last=False)
-                converted = self._resampled_bytes(samples, f.channels)
-            segment.output_frames += len(converted) // (2 * f.channels)
-            segment.pending.extend(converted)
-            result.extend(self._emit_full(state))
-            state.last_input_sequence = f.sequence
-            state.tx_rendered = packet.rendered
-            if not packet.rendered:
-                state.expected_capture_start = f.source_start_frame + f.frames
+            self._identity(packet.direction, packet.epoch)
+            previous = self._directions.get(packet.direction)
+            if previous is not None and packet.epoch < previous.epoch:
+                raise ValueError("stale codec epoch")
+            advancing = previous is None or packet.epoch > previous.epoch
+            if not advancing:
+                return self._encode_state(previous, packet)
+            # Do not discard queued audio until the new epoch's first input
+            # has been accepted, including optional dependency/native failures.
+            state = _Direction(packet.epoch)
+            try:
+                result = self._encode_state(state, packet)
+            except Exception:
+                state.close()
+                raise
+            if previous is not None:
+                previous.close()
+            self._directions[packet.direction] = state
             return result
+
+    def _encode_state(self, state, packet):
+        f = packet.frame
+        if state.tx_rendered is not None and packet.rendered != state.tx_rendered:
+            raise ValueError("stream role changed; advance epoch")
+        if state.last_input_sequence is not None and f.sequence != state.last_input_sequence + 1:
+            raise ValueError("input sequence discontinuity or replay; advance epoch")
+        if not packet.rendered and state.expected_capture_start is not None:
+            if f.source_start_frame != state.expected_capture_start:
+                raise ValueError("capture sample discontinuity; advance epoch")
+        old = state.segment
+        new_segment = old is None or (packet.rendered and
+                       f.source_start_frame != old.first.frame.source_start_frame)
+        if packet.rendered and new_segment and state.last_rendered_start is not None:
+            if f.source_start_frame <= state.last_rendered_start:
+                raise ValueError("rendered segment already finished or replayed")
+        if old is not None and packet.rendered != old.first.rendered:
+            raise ValueError("stream role changed; advance epoch")
+        if not new_segment:
+            previous = old.first
+            if (f.sample_rate, f.channels, packet.source_frames) != (
+                    previous.frame.sample_rate, previous.frame.channels, previous.source_frames):
+                raise ValueError("format/source span changed within a continuous segment")
+            if packet.rendered and (f.capture_monotonic, f.speech_onset_monotonic) != (
+                    previous.frame.capture_monotonic, previous.frame.speech_onset_monotonic):
+                raise ValueError("rendered source timestamps changed within a segment")
+        if packet.rendered:
+            count = f.frames + (0 if new_segment else old.input_frames)
+            if count > f.sample_rate * MAX_SEGMENT_SECONDS:
+                raise ValueError("rendered segment exceeds 30 seconds")
+        result = []
+        if new_segment:
+            # Resolve optional dependencies before flushing/mutating old audio.
+            candidate = self._new_segment(packet)
+            try:
+                result.extend(self._flush_state(state))
+            except Exception:
+                candidate.encoder.close()
+                raise
+            state.segment = candidate
+            if packet.rendered:
+                state.last_rendered_start = f.source_start_frame
+        segment = state.segment
+        segment.input_frames += f.frames
+        if segment.resampler is None:
+            converted = f.pcm
+        else:
+            samples = segment.resampler.resample_chunk(
+                decode_pcm(f.pcm, f.sample_rate, f.channels), last=False)
+            converted = self._resampled_bytes(samples, f.channels)
+        segment.output_frames += len(converted) // (2 * f.channels)
+        segment.pending.extend(converted)
+        result.extend(self._emit_full(state))
+        state.last_input_sequence = f.sequence
+        state.tx_rendered = packet.rendered
+        if not packet.rendered:
+            state.expected_capture_start = f.source_start_frame + f.frames
+        return result
 
     @staticmethod
     def _resampled_bytes(samples, channels):
