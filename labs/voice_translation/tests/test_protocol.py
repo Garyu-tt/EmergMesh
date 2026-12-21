@@ -12,6 +12,15 @@ class ProtocolTests(unittest.TestCase):
         packet = AudioPacket("outgoing", 19, self.frame(), True, 32000)
         self.assertEqual(decode_packet(encode_packet(packet)), packet)
 
+    def test_encode_packet_requires_boolean_rendered_flag(self):
+        for flag in (0, 1, 2, -1, 0.5, "1", None):
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "rendered"):
+                encode_packet(AudioPacket("incoming", 0, self.frame(), flag))
+        for flag in (False, True):
+            with self.subTest(flag=flag):
+                packet = AudioPacket("incoming", 0, self.frame(), flag)
+                self.assertEqual(decode_packet(encode_packet(packet)), packet)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):
