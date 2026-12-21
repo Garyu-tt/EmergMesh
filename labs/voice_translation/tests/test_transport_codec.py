@@ -393,6 +393,62 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(factory.call_count, 2)
                         old.close.assert_called_once()
 
+    def test_duplex_epoch_reset_cancels_only_selected_direction(self):
+        for target, peer in (("incoming", "outgoing"), ("outgoing", "incoming")):
+            with self.subTest(target=target):
+                encoders = {name: mock.Mock() for name in (target, peer)}
+                decoders = {name: mock.Mock() for name in (target, peer)}
+                fresh_encoder, fresh_decoder = mock.Mock(), mock.Mock()
+                for encoder in (*encoders.values(), fresh_encoder):
+                    encoder.lookahead_samples = 312
+                    encoder.encode.return_value = b"\x01"
+                for decoder in (*decoders.values(), fresh_decoder):
+                    decoder.decode.return_value = bytes(1920)
+
+                def wire(direction, seq, start, epoch=1, skip=312):
+                    src = packet(tone(648), direction=direction, seq=seq,
+                                 start=start, epoch=epoch)
+                    header = encode_packet(src)[:HEADER.size]
+                    return tc.MAGIC + header + tc.TRIM.pack(648, skip) + b"\x01"
+
+                with mock.patch.object(tc, "OpusEncoder",
+                                       side_effect=[encoders[target], encoders[peer], fresh_encoder]) as ef, \
+                     mock.patch.object(tc, "OpusDecoder",
+                                       side_effect=[decoders[target], decoders[peer], fresh_decoder]) as df, \
+                     tc.WireCodec("opus") as codec:
+                    for direction in (target, peer):
+                        self.assertEqual(codec.encode(packet(tone(100), direction=direction)), [])
+                        codec.decode(wire(direction, 0, 0))
+                    peer_state = codec._directions[peer]
+                    peer_pending = bytes(peer_state.segment.pending)
+                    target_state = codec._directions[target]
+                    with self.assertRaisesRegex(ValueError, "advance epoch"):
+                        codec.reset(target, 1)
+                    self.assertIs(codec._directions[target], target_state)
+                    codec.reset(target, 2)
+                    codec.reset(target, 2)  # idempotent while inactive
+                    encoders[target].close.assert_called_once()
+                    decoders[target].close.assert_called_once()
+                    encoders[peer].close.assert_not_called()
+                    decoders[peer].close.assert_not_called()
+                    self.assertIs(codec._directions[peer], peer_state)
+                    self.assertEqual(bytes(peer_state.segment.pending), peer_pending)
+                    self.assertEqual(codec.flush(target, 1), [])
+                    with self.assertRaisesRegex(ValueError, "stale"):
+                        codec.encode(packet(tone(100), direction=target, seq=1, start=100))
+                    with self.assertRaisesRegex(ValueError, "stale"):
+                        codec.decode(wire(target, 1, 648, skip=0))
+                    self.assertEqual((ef.call_count, df.call_count), (2, 2))
+                    self.assertEqual(codec.decode(wire(peer, 1, 648, skip=0)).frame.sequence, 1)
+                    self.assertEqual(len(codec.flush(peer, 1)), 1)
+                    self.assertEqual(codec.encode(packet(tone(100), direction=target, epoch=2)), [])
+                    self.assertEqual(codec.decode(wire(target, 0, 0, epoch=2)).epoch, 2)
+                    self.assertEqual(len(codec.flush(target, 2)), 1)
+                    self.assertEqual((ef.call_count, df.call_count), (3, 3))
+                    encoders[target].encode.assert_not_called()
+                    encoders[target].close.assert_called_once()
+                    decoders[target].decode.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
