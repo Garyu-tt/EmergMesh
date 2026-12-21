@@ -754,6 +754,36 @@ class AudioTests(unittest.TestCase):
                                      100.0 + forced / rate)
                     self.assertEqual(seg.flush(), [])
 
+    def test_reset_restores_adaptive_floor_before_fresh_capture(self):
+        # A previous quiet capture must not bias the next speaker's VAD.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                for old_code, fresh_code, expected_count in ((0, 30, 0), (35, 50, 1)):
+                    with self.subTest(rate=rate, channels=channels, old=old_code):
+                        seg = StreamingSegmenter(context_ms=100)
+                        count = rate * 4
+                        old = int(old_code).to_bytes(2, "little") * channels * count
+                        self.assertEqual(seg.feed(PCMFrame(
+                            old, rate, channels, 9, 100.0, 123)), [])
+                        self.assertNotAlmostEqual(seg.noise_floor, seg.initial_noise)
+                        seg.reset()
+                        self.assertEqual(seg.noise_floor, seg.initial_noise)
+                        self.assertEqual(seg.flush(), [])
+                        count = rate * 120 // 1000
+                        wire = int(fresh_code).to_bytes(2, "little") * channels * count
+                        fresh = PCMFrame(wire, rate, channels, 0, 200.0, 7)
+                        ref = StreamingSegmenter(context_ms=100)
+                        expected = ref.feed(fresh) + ref.flush()
+                        actual = seg.feed(fresh) + seg.flush()
+                        self.assertEqual(actual, expected)
+                        self.assertEqual(len(actual), expected_count)
+                        if actual:
+                            self.assertEqual(actual[0].pcm, wire)
+                            self.assertEqual(actual[0].source_start_frame, 7)
+                            self.assertEqual(actual[0].sequence, 0)
+                            self.assertEqual(actual[0].speech_onset_monotonic, 200.0)
+                        self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
