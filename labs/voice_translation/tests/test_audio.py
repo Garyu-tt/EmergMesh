@@ -147,6 +147,34 @@ class AudioTests(unittest.TestCase):
                         self.assertEqual(origin.pcm, pcm)
                         self.assertEqual(origin.channels, 2)
 
+    def test_model_copy_at_terminal_source_span_preserves_provenance(self):
+        limit = 2**63 - 1
+        rates = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        for source_rate in rates:
+            for channels in (1, 2):
+                count = 19
+                signal = np.linspace(-0.25, 0.125, count, dtype=np.float32)
+                samples = signal if channels == 1 else np.column_stack((signal, signal / 2))
+                pcm = encode_pcm(samples)
+                original = PCMFrame(pcm, source_rate, channels, limit, 10.0,
+                                    limit - count, 10.0001)
+                for target_rate in rates:
+                    with self.subTest(source=source_rate, target=target_rate, channels=channels):
+                        model = resample_frame(original, target_rate, mono=True)
+                        expected = (count * target_rate + source_rate - 1) // source_rate
+                        self.assertEqual((model.frames, model.channels), (expected, 1))
+                        self.assertEqual(dataclasses.replace(
+                            model, pcm=pcm, sample_rate=source_rate, channels=channels), original)
+                        self.assertEqual(model.source_start_frame + model.source_frame_count, limit)
+                        self.assertTrue(np.any(model.samples()))
+                        self.assertIs(original.pcm, pcm)
+                        if target_rate != source_rate or channels != 1:
+                            # A derived copy must not be substituted for native capture
+                            # when its sample rate or frame count differs.
+                            if model.sample_rate != model.source_sample_rate or model.frames != count:
+                                with self.assertRaises(ValueError):
+                                    StreamingSegmenter().feed(model)
+
     def test_pcm_duration_limit_resampling_at_exact_boundary(self):
         for source_rate in (8000, 22050, 48000):
             for channels in (1, 2):
