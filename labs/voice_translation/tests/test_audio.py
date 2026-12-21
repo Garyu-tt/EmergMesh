@@ -1126,6 +1126,40 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(segmenter.flush(), [dataclasses.replace(fresh, speech_onset_monotonic=20.0)])
                     self.assertEqual(segmenter.flush(), [])
 
+    def test_terminal_sequence_and_source_limits_are_independent(self):
+        limit = 2**63 - 1
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                count = rate * 120 // 1000
+                shape = (count,) if channels == 1 else (count, channels)
+                pcm = np.full(shape, -0.25, dtype=np.float32)
+                for exhausted in ("sequence", "source"):
+                    with self.subTest(rate=rate, channels=channels, exhausted=exhausted):
+                        seq = limit if exhausted == "sequence" else 17
+                        start = 31 if exhausted == "sequence" else limit - count
+                        first = frame(pcm, rate=rate, seq=seq, start=start, capture=10.0)
+                        # Keep the other continuity dimension valid to isolate the gate.
+                        bad = frame(-pcm[-1:], rate=rate,
+                                    seq=0 if exhausted == "sequence" else seq + 1,
+                                    start=start + count if exhausted == "sequence" else 0,
+                                    capture=99.0)
+                        reference = StreamingSegmenter(target_ms=400, max_ms=400)
+                        trial = StreamingSegmenter(target_ms=400, max_ms=400)
+                        self.assertEqual(reference.feed(first), [])
+                        self.assertEqual(trial.feed(first), [])
+                        for _ in range(2):
+                            with self.assertRaisesRegex(ValueError, f"{exhausted} {'sample ' if exhausted == 'source' else ''}discontinuity"):
+                                trial.feed(bad)
+                        expected = reference.flush()
+                        self.assertEqual(len(expected), 1)
+                        self.assertEqual(expected[0].pcm, encode_pcm(pcm))
+                        self.assertEqual(trial.flush(), expected)
+                        self.assertEqual(trial.flush(), [])
+                        trial.reset()
+                        fresh = frame(-pcm, rate=rate, seq=0, start=0, capture=20.0)
+                        self.assertEqual(trial.feed(fresh), [])
+                        self.assertEqual(trial.flush(), [dataclasses.replace(fresh, speech_onset_monotonic=20.0)])
+
     def test_rejected_continuation_after_emission_preserves_overlap(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
