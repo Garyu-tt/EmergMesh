@@ -811,6 +811,38 @@ class AudioTests(unittest.TestCase):
                                      actual[-1].frames, 23 + count)
                     self.assertEqual(seg.flush(), [])
 
+    def test_minimal_window_without_preroll_preserves_short_continuation(self):
+        # At the lower legal window bound, a forced split still permits a
+        # sub-minimum voiced tail, even when context and preroll are disabled.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    width = 2 * channels
+                    forced = rate * 400 // 1000
+                    count = forced + 1
+                    wire = bytes((0x34, 0x12)) * channels * count
+                    seg = StreamingSegmenter(target_ms=400, max_ms=400,
+                                             preroll_ms=0, context_ms=0)
+                    first = seg.feed(PCMFrame(wire[:forced * width],
+                                              rate, channels, 7, 100.0, 91))
+                    self.assertEqual(len(first), 1)
+                    self.assertEqual(first[0].pcm, wire[:forced * width])
+                    self.assertEqual(first[0].source_start_frame, 91)
+                    self.assertEqual(first[0].sequence, 0)
+                    self.assertEqual(seg.feed(PCMFrame(
+                        wire[forced * width:], rate, channels, 8,
+                        100.0 + forced / rate, 91 + forced)), [])
+                    tail = seg.flush()
+                    self.assertEqual(len(tail), 1)
+                    self.assertEqual(tail[0].pcm, wire[forced * width:])
+                    self.assertEqual(tail[0].source_start_frame, 91 + forced)
+                    self.assertEqual(tail[0].source_frame_count, 1)
+                    self.assertEqual(tail[0].capture_monotonic, 100.0 + forced / rate)
+                    self.assertEqual(tail[0].speech_onset_monotonic,
+                                     100.0 + forced / rate)
+                    self.assertEqual(tail[0].sequence, 1)
+                    self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
