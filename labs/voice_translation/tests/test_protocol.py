@@ -126,6 +126,33 @@ class ProtocolTests(unittest.TestCase):
                             self.assertEqual(decoded.frame.pcm, frame.pcm)
                             self.assertEqual(decoded.source_frames, count-1)
 
+    def test_pcm_wire_rejects_invalid_header_without_poisoning_following_packet(self):
+        from labs.voice_translation.transport_codec import WireCodec
+        # Mutate one field at a time in an otherwise valid stereo wire packet.
+        frame = PCMFrame(bytes(range(4)) * 960, 48000, 2, 7, 12.5, 9600, 12.505)
+        for direction in ("incoming", "outgoing"):
+            for rendered in (False, True):
+                packet = AudioPacket(direction, 7, frame, rendered, 960)
+                raw = encode_packet(packet)
+                fields = list(HEADER.unpack_from(raw))
+                payload = raw[HEADER.size:]
+                malformed = ((0, b"EMV1"), (1, 2), (1, 255), (2, 2), (2, 255),
+                             (3, 0), (3, 3), (3, 65535), (4, 0), (4, 7999),
+                             (4, 48001), (4, 2**32-1), (7, 2**63),
+                             (7, 2**64-1), (10, -0.5), (10, 12.499))
+                with WireCodec("pcm_s16le") as wire:
+                    for field, value in malformed:
+                        with self.subTest(direction=direction, rendered=rendered,
+                                          field=field, value=value):
+                            invalid = fields.copy()
+                            invalid[field] = value
+                            bad = HEADER.pack(*invalid) + payload
+                            with self.assertRaises(ValueError):
+                                decode_packet(bad)
+                            with self.assertRaises(ValueError):
+                                wire.decode(bad)
+                            self.assertEqual(wire.decode(raw), packet)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):
