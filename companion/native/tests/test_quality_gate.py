@@ -211,6 +211,23 @@ class QualityGateTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             self.evaluate(document)
 
+    def test_nonfinite_exponents_and_unpaired_surrogates_rejected(self):
+        # Python's JSON decoder otherwise accepts overflow and lone UTF-16 surrogates.
+        for raw in (br'{"nested":[1e999]}', br'{"nested":[-1e999]}',
+                    br'{"nested":["\ud800"]}', br'{"\udfff":1}'):
+            with self.subTest(raw=raw), self.assertRaises(gate.GateError):
+                gate.parse_json(raw)
+        self.assertEqual(gate.parse_json(br'{"x":"\ud83d\ude00","n":1.25}'),
+                         {"x": "\U0001f600", "n": 1.25})
+
+    def test_invalid_scalar_in_manifest_cannot_be_stable(self):
+        for reason in ("\ud800", "\udfff"):
+            document = copy.deepcopy(self.document)
+            document["review"]["assessment"]["reason"] = reason
+            with self.subTest(reason=repr(reason)), self.assertRaises(gate.GateError):
+                self.evaluate(document, mode="stable")
+        self.assertTrue(self.evaluate(self.document, mode="stable")["stable_eligible"])
+
     def test_source_comparison_required_for_stable_and_added_removed_changed_files_refused(self):
         args = (self.manifest, self.manifest.parent, self.application, self.lock)
         result = gate.evaluate(*args, version="0.6.0")
