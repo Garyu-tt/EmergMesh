@@ -871,6 +871,34 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(out[0].sequence, 0)
                     self.assertEqual(seg.flush(), [])
 
+    def test_attenuator_preserves_stereo_relationship_and_capture_provenance(self):
+        # Both channels share one gain envelope; no channel-dependent AGC.
+        # Exercise attack/recovery across consecutive model-copy frames.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for db in (0.0, 6.0, 12.0):
+                with self.subTest(rate=rate, db=db):
+                    dsp = AdaptiveNoiseSuppressor(max_attenuation_db=db)
+                    count = rate // 50
+                    start = 9000
+                    gain = 1.0
+                    for seq, amplitude in enumerate((16, 16, 4096, 4096, 16)):
+                        pcm = np.tile(np.array([amplitude, -amplitude], dtype="<i2"),
+                                      (count, 1)).tobytes()
+                        original = PCMFrame(pcm, rate, 2, seq, 50.0 + seq * .02,
+                                            start + seq * count)
+                        target = 10 ** (-db / 20) if amplitude == 16 else 1.0
+                        end = gain + (target - gain) * .5
+                        expected = np.rint(amplitude * np.linspace(
+                            gain, end, count, dtype=np.float32)).astype(np.int16)
+                        result = dsp.process(original)
+                        actual = np.frombuffer(result.pcm, dtype="<i2").reshape(-1, 2)
+                        np.testing.assert_array_equal(actual[:, 0], expected)
+                        np.testing.assert_array_equal(actual[:, 1], -expected)
+                        self.assertEqual(dataclasses.replace(result, pcm=pcm), original)
+                        self.assertEqual(original.pcm, pcm)
+                        self.assertAlmostEqual(dsp.gain, end)
+                        gain = end
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
