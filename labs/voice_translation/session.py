@@ -370,7 +370,8 @@ class DirectionSession:
                 if playback.source_onset_monotonic is None or playback.expires_monotonic is None:
                     return False
                 now = self.clock()
-                valid = (self.connected and self.mode in ("Translated", "Mixed")
+                valid = (finite_number(now) and self.connected
+                         and self.mode in ("Translated", "Mixed")
                          and playback.source_onset_monotonic <= now <= playback.expires_monotonic)
                 if not valid and playback.first_output:
                     # The stream may already have finished or have more PCM

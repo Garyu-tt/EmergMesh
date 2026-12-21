@@ -1158,6 +1158,34 @@ class SessionTests(unittest.TestCase):
                                 translated.append(audio.frame.sequence)
                         self.assertEqual(translated, list(range(sequence + 1)))
 
+    def test_bad_clock_fences_translated_first_chunk_without_raising(self):
+        for mode in ("Translated", "Mixed"):
+            for invalid in (None, "invalid", float("nan"), float("inf"), True, 10**400):
+                with self.subTest(mode=mode, invalid=invalid):
+                    self.now[0] = 100.1
+                    session = self.translated()
+                    session.set_mode(mode)
+                    request = session.submit(frame())
+                    if mode == "Mixed":
+                        original = session.pop_playback()
+                    self.assertTrue(session.accept_output(request, frame()))
+                    self.assertTrue(session.accept_output(request, frame(1)))
+                    first = session.pop_playback()
+                    self.now[0] = invalid
+                    self.assertFalse(session.permit_playback(first))
+                    if mode == "Mixed":
+                        self.assertTrue(session.permit_playback(original))
+                    self.assertFalse(session.is_current(request))
+                    self.assertIsNone(session.pop_playback())
+                    self.now[0] = 100.1
+                    self.assertFalse(session.permit_playback(first))
+                    peer = session.submit(frame(1))
+                    self.assertIsNotNone(peer)
+                    self.assertTrue(session.accept_output(peer, frame(), final=True))
+                    if mode == "Mixed":
+                        self.assertFalse(session.pop_playback().translated)
+                    self.assertEqual(session.pop_playback().request_id, peer.request_id)
+
     def test_latency_requires_explicit_first_playback_evidence(self):
         session = self.translated()
         request = session.submit(frame())
