@@ -145,5 +145,33 @@ class PermissionTests(unittest.TestCase):
         ledger.write_bytes(saved)
         self.assertEqual(self.policy.check(grant), 'revoked')
 
+    def test_ambiguous_operator_records_are_rejected(self):
+        import hashlib
+        original = self.path.read_bytes()
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original_evidence = evidence.read_bytes()
+        try:
+            raw = original.rstrip()[:-1] + b', "identity_required": true}'
+            self.path.write_bytes(raw)
+            with self.subTest(record='store'):
+                with self.assertRaises(ValueError):
+                    OperatorVoicePermissions(self.path)
+            # A matching hash establishes byte integrity, not JSON uniqueness.
+            raw = (b'{"voice_identity_allowed":false,'
+                   + original_evidence.lstrip()[1:])
+            evidence.write_bytes(raw)
+            store = json.loads(original)
+            for record in store['speakers'].values():
+                record['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+            self.path.write_text(json.dumps(store))
+            with self.subTest(record='evidence'):
+                with self.assertRaises(ValueError):
+                    OperatorVoicePermissions(self.path)
+        finally:
+            self.path.write_bytes(original)
+            evidence.write_bytes(original_evidence)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
+
 if __name__ == '__main__':
     unittest.main()

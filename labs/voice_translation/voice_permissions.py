@@ -32,11 +32,25 @@ def _private_file(path, limit=131072):
     return path.read_bytes()
 
 
+def _strict_json(raw):
+    def unique_object(pairs):
+        result = {}
+        for key, item in pairs:
+            if key in result:
+                raise ValueError('duplicate private permission JSON key')
+            result[key] = item
+        return result
+    try:
+        return json.loads(raw, object_pairs_hook=unique_object)
+    except RecursionError as exc:
+        raise ValueError('private permission JSON nesting exceeds parser limit') from exc
+
+
 class OperatorVoicePermissions:
     LOCK_TIMEOUT_SECONDS = .15
 
     def __init__(self, path):
-        document = json.loads(_private_file(path))
+        document = _strict_json(_private_file(path))
         expected = {'schema', 'test_id', 'identity_required', 'reference_root', 'revocations_path',
                     'grant_seconds', 'target_seconds', 'min_voiced_seconds', 'speakers'}
         if (set(document) != expected or document['schema'] != 'emergmesh.voice_permissions.v1'
@@ -78,7 +92,7 @@ class OperatorVoicePermissions:
             raw = _private_file(value['evidence_path'])
             if hashlib.sha256(raw).hexdigest() != value['evidence_sha256']:
                 raise ValueError('permission evidence integrity failed')
-            evidence = json.loads(raw)
+            evidence = _strict_json(raw)
             if (evidence.get('voice_identity_allowed') is not True or evidence.get('basis') not in ALLOWED_BASES
                     or evidence.get('permission_for_unrelated_voices_or_future_tasks_inferred') is True):
                 raise ConsentRequired('operator record does not permit this identity-transfer test')
@@ -143,16 +157,7 @@ class OperatorVoicePermissions:
             self.revocations_path.lstat()
         except FileNotFoundError:
             return set()
-        def unique_object(pairs):
-            result = {}
-            for key, item in pairs:
-                if key in result:
-                    raise ValueError('duplicate durable revocation ledger key')
-                result[key] = item
-            return result
-
-        value = json.loads(_private_file(self.revocations_path, 524288),
-                           object_pairs_hook=unique_object)
+        value = _strict_json(_private_file(self.revocations_path, 524288))
         if (not isinstance(value, dict) or set(value) != {'schema', 'revoked'}
                 or value['schema'] != 'emergmesh.voice_revocations.v1'
                 or not isinstance(value['revoked'], list) or len(value['revoked']) > 4096
