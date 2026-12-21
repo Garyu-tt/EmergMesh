@@ -127,6 +127,45 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(transport.identity(valid), (direction, 1, rendered))
                         decoder.assert_not_called()
 
+    def test_new_epoch_bad_first_packet_preserves_active_decoder(self):
+        for direction in ("incoming", "outgoing"):
+            with self.subTest(direction=direction):
+                def envelope(epoch, seq=0, pre_skip=312, raw=b"ok"):
+                    source = packet(tone(960), epoch=epoch, seq=seq, direction=direction)
+                    header = encode_packet(source)[:HEADER.size]
+                    return tc.MAGIC + header + tc.TRIM.pack(648, pre_skip) + raw
+                old_decoder = mock.Mock()
+                old_decoder.decode.return_value = bytes(960 * 2)
+                failed_decoder = mock.Mock()
+                failed_decoder.decode.side_effect = ValueError("bad bitstream")
+                new_decoder = mock.Mock()
+                new_decoder.decode.return_value = bytes(960 * 2)
+                with mock.patch.object(tc, "OpusDecoder", side_effect=[
+                        old_decoder, failed_decoder, new_decoder]) as factory, tc.WireCodec("opus") as wire:
+                    wire.decode(envelope(1))
+                    old = wire._directions[direction]
+                    for bad, error in ((envelope(2, seq=1), "sequence"),
+                                       (envelope(2, pre_skip=0), "pre-skip"),
+                                       (envelope(2, raw=b"bad"), "bad bitstream")):
+                        with self.subTest(error=error):
+                            with self.assertRaisesRegex(ValueError, error):
+                                wire.decode(bad)
+                            self.assertIs(wire._directions[direction], old)
+                            self.assertEqual(old.last_wire_sequence, 0)
+                            old_decoder.close.assert_not_called()
+                    failed_decoder.close.assert_called_once()
+                    self.assertEqual(factory.call_count, 2)
+                    self.assertEqual(wire.decode(envelope(2)).epoch, 2)
+                    old_decoder.close.assert_called_once()
+                    self.assertIs(wire._directions[direction].decoder, new_decoder)
+                    with self.assertRaisesRegex(ValueError, "stale codec epoch"):
+                        wire.decode(envelope(1))
+                    wire.reset(direction, 3)
+                    new_decoder.close.assert_called_once()
+                    self.assertEqual(wire._directions[direction].epoch, 3)
+                    with self.assertRaisesRegex(ValueError, "stale codec epoch"):
+                        wire.decode(envelope(2))
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")

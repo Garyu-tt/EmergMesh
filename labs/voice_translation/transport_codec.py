@@ -376,7 +376,13 @@ class WireCodec:
             # Validate every existing header field before native allocation/decode.
             metadata, valid, pre_skip = self._opus_metadata(data)
             f = metadata.frame
-            state = self._state(metadata.direction, metadata.epoch)
+            previous = self._directions.get(metadata.direction)
+            if previous is not None and metadata.epoch < previous.epoch:
+                raise ValueError("stale codec epoch")
+            # An unvalidated first packet must not cancel the active epoch.
+            # Explicit reset() still fences immediately, independently of data.
+            advancing = previous is None or metadata.epoch > previous.epoch
+            state = _Direction(metadata.epoch) if advancing else previous
             expected = 0 if state.last_wire_sequence is None else state.last_wire_sequence + 1
             if f.sequence != expected:
                 raise ValueError("wire sequence discontinuity or replay; advance epoch")
@@ -412,4 +418,8 @@ class WireCodec:
             state.last_wire_sequence = f.sequence
             state.rx_rendered, state.rx_channels = metadata.rendered, f.channels
             state.rx_start, state.rx_end = f.source_start_frame, f.source_start_frame + valid
+            if advancing:
+                if previous is not None:
+                    previous.close()
+                self._directions[metadata.direction] = state
             return replace(metadata, frame=frame)
