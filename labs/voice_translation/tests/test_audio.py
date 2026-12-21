@@ -921,6 +921,39 @@ class AudioTests(unittest.TestCase):
                     self.assertEqual(actual[0].sequence, 0)
                     self.assertEqual(actual[0].source_start_frame, 500)
 
+    def test_rejected_first_model_copy_after_reset_preserves_new_capture(self):
+        # A rejected model-rate or model-span copy must not establish the
+        # next capture's format, sequence, source origin or clock.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    shape = (rate,) if channels == 1 else (rate, channels)
+                    fresh = frame(np.full(shape, -0.25, dtype=np.float32),
+                                  rate=rate, seq=9, start=1234, capture=60.0)
+                    other_rate = 16000 if rate == 8000 else 8000
+                    bad_shape = (other_rate, 2) if channels == 1 else (other_rate,)
+                    other = frame(np.full(bad_shape, 0.125, dtype=np.float32),
+                                  rate=other_rate, seq=40, start=400, capture=10.0)
+                    bad_rate = dataclasses.replace(other, source_sample_rate=rate)
+                    bad_span = dataclasses.replace(other, source_frame_count=other.frames + 1)
+                    reference = StreamingSegmenter(context_ms=80)
+                    expected = reference.feed(fresh) + reference.flush()
+                    self.assertEqual(len(expected), 1)
+                    self.assertEqual(expected[0].pcm, fresh.pcm)
+                    self.assertEqual(expected[0].capture_monotonic, 60.0)
+                    self.assertEqual(expected[0].source_start_frame, 1234)
+                    self.assertEqual(expected[0].sequence, 0)
+                    for rejected in ((bad_rate,), (bad_span,), (bad_rate, bad_span, bad_rate)):
+                        trial = StreamingSegmenter(context_ms=80)
+                        trial.feed(other)
+                        trial.reset()
+                        for bad in rejected:
+                            with self.assertRaises(ValueError):
+                                trial.feed(bad)
+                        self.assertEqual(trial.flush(), [])
+                        self.assertEqual(trial.feed(fresh) + trial.flush(), expected)
+                        self.assertEqual(trial.flush(), [])
+
     def test_rejected_continuation_after_emission_preserves_overlap(self):
         for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
             for channels in (1, 2):
