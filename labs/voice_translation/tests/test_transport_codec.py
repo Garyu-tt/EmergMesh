@@ -571,6 +571,74 @@ class OptionalTransportTests(unittest.TestCase):
                             old.close.assert_called_once()
                             fresh.close.assert_called_once()
 
+    def test_next_rendered_first_resample_failure_preserves_duplex_tail(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                for malformed in (False, True):
+                    with self.subTest(direction=direction, channels=channels, malformed=malformed):
+                        old, peer_encoder, refused, fresh = (mock.Mock() for _ in range(4))
+                        for encoder in (old, peer_encoder, refused, fresh):
+                            encoder.lookahead_samples = 312
+                            encoder.encode.return_value = b"\x01"
+                        bad, good = mock.Mock(), mock.Mock()
+                        shape = (960,) if channels == 1 else (960, channels)
+                        empty = (0,) if channels == 1 else (0, channels)
+                        if malformed:
+                            bad.resample_chunk.return_value = np.zeros((1, 1, 1), dtype=np.float32)
+                            error = "invalid or oversized streaming resampler result"
+                        else:
+                            bad.resample_chunk.side_effect = ValueError("first chunk refused")
+                            error = "first chunk refused"
+                        good.resample_chunk.side_effect = [
+                            np.zeros(shape, dtype=np.float32), np.empty(empty, dtype=np.float32)]
+                        first = packet(tone(100, channels=channels), channels=channels,
+                                       direction=direction, rendered=True, source_frames=960)
+                        following = packet(tone(480, 24000, channels), rate=24000,
+                                           channels=channels, direction=direction,
+                                           rendered=True, source_frames=960, seq=1, start=960)
+                        with mock.patch.object(tc, "OpusEncoder", side_effect=[old, peer_encoder, refused, fresh]), \
+                                mock.patch.object(tc, "_resampler", side_effect=[bad, good]), \
+                                tc.WireCodec("opus") as tx:
+                            self.assertEqual(tx.encode(first), [])
+                            peer = "outgoing" if direction == "incoming" else "incoming"
+                            self.assertEqual(tx.encode(packet(tone(200, channels=channels),
+                                channels=channels, direction=peer, rendered=True, source_frames=960)), [])
+                            peer_state = tx._directions[peer]
+                            peer_segment = peer_state.segment
+                            peer_snapshot = vars(peer_state).copy()
+                            peer_pending = bytes(peer_segment.pending)
+                            state = tx._directions[direction]
+                            active = state.segment
+                            snapshot = vars(state).copy()
+                            pending = bytes(active.pending)
+                            with self.assertRaisesRegex(ValueError, error):
+                                tx.encode(following)
+                            self.assertIs(state.segment, active)
+                            self.assertEqual(vars(state), snapshot)
+                            self.assertEqual(bytes(active.pending), pending)
+                            old.encode.assert_not_called()
+                            old.close.assert_not_called()
+                            refused.close.assert_called_once()
+                            refused.encode.assert_not_called()
+                            self.assertIs(tx._directions[peer], peer_state)
+                            self.assertIs(peer_state.segment, peer_segment)
+                            self.assertEqual(vars(peer_state), peer_snapshot)
+                            self.assertEqual(bytes(peer_segment.pending), peer_pending)
+                            peer_encoder.encode.assert_not_called()
+                            peer_encoder.close.assert_not_called()
+                            peer_wires = tx.flush(peer, 1)
+                            peer_meta = [tc.WireCodec._opus_metadata(w) for w in peer_wires]
+                            self.assertEqual([(m[0].direction, m[0].frame.sequence, m[1], m[2])
+                                              for m in peer_meta], [(peer, 0, 200, 312)])
+                            peer_encoder.close.assert_called_once()
+                            wires = tx.encode(following) + tx.flush(direction, 1)
+                            meta = [tc.WireCodec._opus_metadata(w) for w in wires]
+                            self.assertEqual([m[0].frame.sequence for m in meta], [0, 1, 2])
+                            self.assertEqual([m[0].frame.source_start_frame for m in meta], [0, 960, 960])
+                            self.assertEqual([m[1] for m in meta], [100, 648, 312])
+                            old.close.assert_called_once()
+                            fresh.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
