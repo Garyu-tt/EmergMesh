@@ -633,6 +633,49 @@ class OptionalTransportTests(unittest.TestCase):
                             tx.reset(direction, 2)
                             encoder.close.assert_called_once()
 
+    def test_rendered_implicit_drain_budget_refuses_before_segment_switch(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    old, candidate = mock.Mock(), mock.Mock()
+                    for encoder in (old, candidate):
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                    r1, r2 = mock.Mock(), mock.Mock()
+                    def samples(n):
+                        return np.zeros((n,) if channels == 1 else (n, channels),
+                                        dtype=np.float32)
+                    r1.resample_chunk.side_effect = [samples(48000), samples(1)]
+                    r2.resample_chunk.return_value = samples(960)
+                    def source(seq, start):
+                        return packet(tone(480, 24000, channels), rate=24000,
+                                      channels=channels, direction=direction,
+                                      rendered=True, source_frames=960,
+                                      seq=seq, start=start)
+                    with mock.patch.object(tc, "MAX_SEGMENT_SECONDS", 1), \
+                            mock.patch.object(tc, "OpusEncoder", side_effect=[old, candidate]), \
+                            mock.patch.object(tc, "_resampler", side_effect=[r1, r2]), \
+                            tc.WireCodec("opus") as tx:
+                        tx.encode(source(0, 0))
+                        state = tx._directions[direction]
+                        seg = state.segment
+                        before = vars(state).copy()
+                        counts = (seg.input_frames, seg.output_frames, seg.emitted_frames,
+                                  bytes(seg.pending), old.encode.call_count)
+                        with self.assertRaisesRegex(ValueError, "rendered output exceeds"):
+                            tx.encode(source(1, 960))
+                        self.assertIs(state.segment, seg)
+                        self.assertEqual(vars(state), before)
+                        self.assertEqual(counts, (seg.input_frames, seg.output_frames,
+                                                seg.emitted_frames, bytes(seg.pending),
+                                                old.encode.call_count))
+                        candidate.encode.assert_not_called()
+                        candidate.close.assert_called_once()
+                        old.close.assert_not_called()
+                        # The resampler may have advanced: require a new epoch.
+                        tx.reset(direction, 2)
+                        old.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
