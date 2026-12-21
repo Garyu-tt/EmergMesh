@@ -633,6 +633,61 @@ class OptionalTransportTests(unittest.TestCase):
                             tx.reset(direction, 2)
                             encoder.close.assert_called_once()
 
+    def test_rendered_output_budget_refusal_is_direction_local(self):
+        for direction in ("incoming", "outgoing"):
+            peer = "outgoing" if direction == "incoming" else "incoming"
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    bad, good = mock.Mock(), mock.Mock()
+                    for encoder in (bad, good):
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                    resampler = mock.Mock()
+                    shape = (48000,) if channels == 1 else (48000, channels)
+                    extra = (1,) if channels == 1 else (1, channels)
+                    resampler.resample_chunk.side_effect = [
+                        np.zeros(shape, dtype=np.float32),
+                        np.zeros(extra, dtype=np.float32),
+                    ]
+                    def source(seq):
+                        return packet(tone(480, 24000, channels), rate=24000,
+                                      channels=channels, seq=seq, direction=direction,
+                                      rendered=True, source_frames=960)
+                    def peer_source(seq):
+                        return packet(tone(480, channels=channels), channels=channels,
+                                      seq=seq, direction=peer, rendered=True,
+                                      source_frames=960)
+                    with mock.patch.object(tc, "MAX_SEGMENT_SECONDS", 1), \
+                            mock.patch.object(tc, "OpusEncoder", side_effect=[bad, good]), \
+                            mock.patch.object(tc, "_resampler", return_value=resampler), \
+                            tc.WireCodec("opus") as tx:
+                        tx.encode(source(0))
+                        self.assertEqual(tx.encode(peer_source(0)), [])
+                        state = tx._directions[peer]
+                        seg = state.segment
+                        before = (state.next_wire_sequence, state.last_input_sequence,
+                                  seg.input_frames, seg.output_frames, seg.emitted_frames,
+                                  bytes(seg.pending), good.encode.call_count)
+                        with self.assertRaisesRegex(ValueError, "rendered output exceeds"):
+                            tx.encode(source(1))
+                        tx.reset(direction, 2)
+                        bad.close.assert_called_once()
+                        self.assertIs(tx._directions[peer], state)
+                        self.assertIs(state.segment, seg)
+                        self.assertEqual(before, (
+                            state.next_wire_sequence, state.last_input_sequence,
+                            seg.input_frames, seg.output_frames, seg.emitted_frames,
+                            bytes(seg.pending), good.encode.call_count))
+                        good.close.assert_not_called()
+                        wires = tx.encode(peer_source(1)) + tx.flush(peer, 1)
+                        metadata = [tc.WireCodec._opus_metadata(w) for w in wires]
+                        self.assertEqual(sum(valid for _, valid, _ in metadata), 960)
+                        self.assertEqual([m.frame.sequence for m, _, _ in metadata],
+                                         list(range(len(metadata))))
+                        self.assertTrue(all(m.direction == peer and m.epoch == 1
+                                            for m, _, _ in metadata))
+                        good.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
