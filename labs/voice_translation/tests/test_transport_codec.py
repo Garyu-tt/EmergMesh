@@ -198,6 +198,41 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(transport._directions[direction].epoch, 2)
                         old.close.assert_called_once()
 
+    def test_accepted_new_epoch_discards_only_its_own_pending_audio(self):
+        for direction, peer in (("incoming", "outgoing"), ("outgoing", "incoming")):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    old, other, fresh = (mock.Mock() for _ in range(3))
+                    for encoder in (old, other, fresh):
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                    with mock.patch.object(tc, "OpusEncoder", side_effect=[old, other, fresh]) as factory, tc.WireCodec("opus") as transport:
+                        self.assertEqual(transport.encode(packet(tone(100, channels=channels), channels=channels, direction=direction)), [])
+                        self.assertEqual(transport.encode(packet(tone(200), direction=peer)), [])
+                        peer_state = transport._directions[peer]
+                        peer_pending = bytes(peer_state.segment.pending)
+                        self.assertEqual(transport.encode(packet(tone(300, channels=channels), channels=channels, direction=direction, epoch=2, start=9000)), [])
+                        old.close.assert_called_once()
+                        old.encode.assert_not_called()
+                        self.assertEqual(transport.flush(direction, 1), [])
+                        with self.assertRaisesRegex(ValueError, "stale"):
+                            transport.encode(packet(tone(100, channels=channels), channels=channels, direction=direction))
+                        self.assertIs(transport._directions[peer], peer_state)
+                        self.assertEqual(bytes(peer_state.segment.pending), peer_pending)
+                        other.close.assert_not_called()
+                        for name, epoch, count, start in ((direction, 2, 300, 9000), (peer, 1, 200, 0)):
+                            wire = transport.flush(name, epoch)
+                            self.assertEqual(len(wire), 1)
+                            self.assertEqual(transport.identity(wire[0]), (name, epoch, False))
+                            self.assertEqual(transport.duration(wire[0]), count / 48000)
+                            metadata, _, _ = transport._opus_metadata(wire[0])
+                            self.assertEqual(metadata.frame.sequence, 0)
+                            self.assertEqual(metadata.frame.source_start_frame, start)
+                            self.assertEqual(transport.flush(name, epoch), [])
+                        self.assertEqual(factory.call_count, 3)
+                        for encoder in (old, other, fresh):
+                            encoder.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
