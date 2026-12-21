@@ -121,7 +121,7 @@ def json_bytes(path: Path, *, expected_metadata=None) -> bytes:
     try:
         with path.open("rb") as stream:
             need(file_signature(os.fstat(stream.fileno())) == file_signature(initial), changed)
-            content = stream.read(MAX_MANIFEST + 1)
+            content = stream.read(initial.st_size + 1)
             need(file_signature(os.fstat(stream.fileno())) == file_signature(initial), changed)
         need(file_signature(path.lstat()) == file_signature(initial), changed)
     except OSError as error:

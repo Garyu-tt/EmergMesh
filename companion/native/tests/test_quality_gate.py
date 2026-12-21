@@ -105,6 +105,34 @@ class QualityGateTests(unittest.TestCase):
                         target.write_bytes(original)
                     self.assertEqual(gate.json_bytes(target), original)
 
+
+    def test_json_snapshot_growth_reads_only_initial_size_plus_one(self):
+        original_open = Path.open
+        target = self.manifest
+        content = target.read_bytes()
+        budgets = []
+        class GrowingStream:
+            def __init__(self, stream):
+                self.stream = stream
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                self.stream.close()
+            def fileno(self):
+                return self.stream.fileno()
+            def read(self, budget):
+                budgets.append(budget)
+                with original_open(target, "ab") as writer:
+                    writer.write(b" " * 4096)
+                return self.stream.read(budget)
+        def open_file(path, *args, **kwargs):
+            stream = original_open(path, *args, **kwargs)
+            return GrowingStream(stream) if path == target and args == ("rb",) else stream
+        with patch.object(Path, "open", open_file):
+            with self.assertRaisesRegex(gate.GateError, "JSON input changed"):
+                gate.json_bytes(target)
+        self.assertEqual(budgets, [len(content) + 1])
+
     def test_hash_refuses_a_different_open_file_with_identical_bytes(self):
         original_open = Path.open
         self.application = self.application.resolve()
