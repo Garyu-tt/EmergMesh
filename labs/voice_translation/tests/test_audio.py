@@ -719,6 +719,41 @@ class AudioTests(unittest.TestCase):
                         actual = collect(sizes)
                         self.assertEqual(actual, reference)
 
+    def test_segmentation_preserves_source_span_near_int63_limit(self):
+        # Exercise a forced window and a partial final analysis block at the
+        # largest legal exclusive source endpoint, without narrowing positions.
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    width = 2 * channels
+                    forced = rate * 6 // 5
+                    count = forced + rate // 10 + 3
+                    origin = (2**63 - 1) - count
+                    pcm = bytes((0x34, 0x12)) * channels * count
+                    seg = StreamingSegmenter(context_ms=100)
+                    split = forced - 1
+                    self.assertEqual(seg.feed(PCMFrame(
+                        pcm[:split * width], rate, channels, 2**63 - 2,
+                        100.0, origin)), [])
+                    out = seg.feed(PCMFrame(
+                        pcm[split * width:], rate, channels, 2**63 - 1,
+                        100.0 + split / rate, origin + split))
+                    self.assertEqual(len(out), 1)
+                    out += seg.flush()
+                    self.assertEqual(len(out), 2)
+                    start = forced - rate // 10
+                    for i, (a, b) in enumerate(((0, forced), (start, count))):
+                        self.assertEqual(out[i].sequence, i)
+                        self.assertEqual(out[i].source_start_frame, origin + a)
+                        self.assertEqual(out[i].source_frame_count, b - a)
+                        self.assertEqual(out[i].capture_monotonic, 100.0 + a / rate)
+                        self.assertEqual(out[i].pcm, pcm[a * width:b * width])
+                    self.assertEqual(out[1].source_start_frame +
+                                     out[1].source_frame_count, 2**63 - 1)
+                    self.assertEqual(out[1].speech_onset_monotonic,
+                                     100.0 + forced / rate)
+                    self.assertEqual(seg.flush(), [])
+
     def test_attenuator_never_amplifies_or_changes_format(self):
         dsp = AdaptiveNoiseSuppressor()
         original = frame(np.ones(960) * 0.0005)
