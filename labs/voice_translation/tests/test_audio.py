@@ -1117,6 +1117,40 @@ class AudioTests(unittest.TestCase):
                                             speech_onset_monotonic=restart.capture_monotonic)])
                     self.assertEqual(segmenter.flush(), [])
 
+    def test_terminal_source_without_sequence_exhaustion(self):
+        limit = 2**63 - 1
+        for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000):
+            for channels in (1, 2):
+                with self.subTest(rate=rate, channels=channels):
+                    count = rate * 120 // 1000 + 1
+                    shape = (count,) if channels == 1 else (count, channels)
+                    pcm = np.full(shape, -0.25, dtype=np.float32)
+                    final = frame(pcm, rate=rate, seq=7,
+                                  start=limit - count, capture=10.0)
+                    restart = frame(-pcm, rate=rate, seq=8, start=0,
+                                    capture=20.0)
+                    segmenter = StreamingSegmenter(target_ms=400, max_ms=400)
+                    reference = StreamingSegmenter(target_ms=400, max_ms=400)
+                    self.assertEqual(reference.feed(final), [])
+                    self.assertEqual(segmenter.feed(final), [])
+                    with self.assertRaisesRegex(ValueError, "source sample discontinuity"):
+                        segmenter.feed(restart)
+                    expected = reference.flush()
+                    self.assertEqual(len(expected), 1)
+                    self.assertEqual(expected[0].pcm, final.pcm)
+                    self.assertEqual(expected[0].source_start_frame, limit - count)
+                    self.assertEqual(expected[0].source_frame_count, count)
+                    self.assertEqual(segmenter.flush(), expected)
+                    with self.assertRaisesRegex(ValueError, "source sample discontinuity"):
+                        segmenter.feed(restart)
+                    self.assertEqual(segmenter.flush(), [])
+                    segmenter.reset()
+                    self.assertEqual(segmenter.feed(restart), [])
+                    self.assertEqual(segmenter.flush(), [
+                        dataclasses.replace(restart, sequence=0,
+                                            speech_onset_monotonic=20.0)])
+                    self.assertEqual(segmenter.flush(), [])
+
     def test_reset_after_last_representable_source_span(self):
         # The wire contract has signed-63-bit positions and sequences.
         limit = 2**63 - 1
