@@ -1,7 +1,7 @@
 import unittest
 
 from labs.voice_translation.audio import PCMFrame
-from labs.voice_translation.protocol import AudioPacket, HEADER, MAX_CONTROL_DEPTH, decode_control, decode_packet, encode_packet, validate_config
+from labs.voice_translation.protocol import AudioPacket, HEADER, MAX_JSON, MAX_CONTROL_DEPTH, decode_control, decode_packet, encode_packet, validate_config
 
 
 class ProtocolTests(unittest.TestCase):
@@ -58,6 +58,29 @@ class ProtocolTests(unittest.TestCase):
         import json
         for ascii_only in (False, True):
             self.assertEqual(decode_control(json.dumps(valid, ensure_ascii=ascii_only)), valid)
+
+    def test_control_duplicate_keys_after_unicode_unescaping(self):
+        for raw in (r'{"x":1,"\u0078":2}',
+                    r'{"nested":[{"😀":1,"\ud83d\ude00":2}]}',
+                    r'{"nested":{"К":1,"\u041a":2}}'):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "duplicate"):
+                decode_control(raw)
+        self.assertEqual(decode_control(r'{"x":1,"nested":{"\u0078":2}}'),
+                         {"x": 1, "nested": {"x": 2}})
+
+    def test_control_utf8_byte_limit_not_character_limit(self):
+        for char in ("a", "К", "😀"):
+            unit = len(char.encode("utf-8"))
+            remaining = MAX_JSON - len('{"x":""}')
+            payload = char * (remaining // unit) + "a" * (remaining % unit)
+            raw = '{"x":"' + payload + '"}'
+            with self.subTest(char=char):
+                self.assertEqual(len(raw.encode("utf-8")), MAX_JSON)
+                self.assertEqual(decode_control(raw), {"x": payload})
+                too_large = '{"x":"' + payload + 'a"}'
+                self.assertEqual(len(too_large.encode("utf-8")), MAX_JSON + 1)
+                with self.assertRaisesRegex(ValueError, "oversized"):
+                    decode_control(too_large)
 
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
