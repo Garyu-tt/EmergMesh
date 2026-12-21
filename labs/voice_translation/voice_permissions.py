@@ -143,7 +143,16 @@ class OperatorVoicePermissions:
             self.revocations_path.lstat()
         except FileNotFoundError:
             return set()
-        value = json.loads(_private_file(self.revocations_path, 524288))
+        def unique_object(pairs):
+            result = {}
+            for key, item in pairs:
+                if key in result:
+                    raise ValueError('duplicate durable revocation ledger key')
+                result[key] = item
+            return result
+
+        value = json.loads(_private_file(self.revocations_path, 524288),
+                           object_pairs_hook=unique_object)
         if (not isinstance(value, dict) or set(value) != {'schema', 'revoked'}
                 or value['schema'] != 'emergmesh.voice_revocations.v1'
                 or not isinstance(value['revoked'], list) or len(value['revoked']) > 4096

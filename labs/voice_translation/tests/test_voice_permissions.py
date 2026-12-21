@@ -119,5 +119,31 @@ class PermissionTests(unittest.TestCase):
         ledger.write_bytes(saved)
         self.assertEqual(self.policy.check(grant), 'revoked')
 
+
+    def test_duplicate_ledger_keys_cannot_override_durable_withdrawal(self):
+        grant = self.grant()
+        other = OperatorVoicePermissions(self.path)
+        other.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        saved = ledger.read_bytes()
+        revoked = json.loads(saved)['revoked']
+        for duplicate in ('"revoked"', r'"rev\u006fked"'):
+            for first, second in ((revoked, []), ([], revoked)):
+                raw = ('{"schema":"emergmesh.voice_revocations.v1","revoked":'
+                       + json.dumps(first) + ',' + duplicate + ':'
+                       + json.dumps(second) + '}').encode()
+                with self.subTest(duplicate=duplicate, first=first):
+                    ledger.write_bytes(raw)
+                    self.assertEqual(self.policy.check(grant), 'unavailable')
+                    with self.assertRaises(ConsentRequired):
+                        self.grant()
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions(self.path)
+                    with self.assertRaises(ValueError):
+                        self.policy.revoke('other', 'incoming')
+                    self.assertEqual(ledger.read_bytes(), raw)
+        ledger.write_bytes(saved)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+
 if __name__ == '__main__':
     unittest.main()
