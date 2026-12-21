@@ -1094,7 +1094,7 @@ class SessionTests(unittest.TestCase):
 
     def test_invalid_local_clock_does_not_consume_playback_receipt(self):
         for mode in ("Original", "Translated", "Mixed"):
-            for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400):
+            for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400, -1, -0.125):
                 with self.subTest(mode=mode, invalid=invalid):
                     self.now[0] = 100.125
                     session = self.translated()
@@ -1122,7 +1122,7 @@ class SessionTests(unittest.TestCase):
 
     def test_invalid_clock_does_not_consume_input_sequence(self):
         for mode in ("Translated", "Mixed"):
-            for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400):
+            for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400, -1, -0.125):
                 with self.subTest(mode=mode, invalid=invalid):
                     self.now[0] = 100.1
                     session = self.translated()
@@ -1137,7 +1137,7 @@ class SessionTests(unittest.TestCase):
 
     def test_invalid_clock_does_not_consume_output_sequence(self):
         for mode in ("Translated", "Mixed"):
-            for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400):
+            for invalid in (float("nan"), float("inf"), -float("inf"), True, 10**400, -1, -0.125):
                 for started in (False, True):
                     with self.subTest(mode=mode, invalid=invalid, started=started):
                         self.now[0] = 100.1
@@ -1160,7 +1160,7 @@ class SessionTests(unittest.TestCase):
 
     def test_bad_clock_fences_translated_first_chunk_without_raising(self):
         for mode in ("Translated", "Mixed"):
-            for invalid in (None, "invalid", float("nan"), float("inf"), True, 10**400):
+            for invalid in (None, "invalid", float("nan"), float("inf"), True, 10**400, -1, -0.125):
                 with self.subTest(mode=mode, invalid=invalid):
                     self.now[0] = 100.1
                     session = self.translated()

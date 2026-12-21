@@ -201,7 +201,7 @@ class DirectionSession:
             # Original audio is local and does not need the inference clock.
             if self.mode != "Original":
                 now = self.clock()
-                if not finite_number(now):
+                if not finite_number(now) or now < 0:
                     return None
             self._last_sequence = frame.sequence
             self._stats["submitted"] += 1
@@ -282,7 +282,7 @@ class DirectionSession:
                 self._stats["stale_outputs"] += 1
                 return False
             now = self.clock()
-            if not finite_number(now):
+            if not finite_number(now) or now < 0:
                 # A bad clock sample cannot establish a deadline or consume
                 # the sequence of a valid packet that can be retried.
                 return False
@@ -417,7 +417,7 @@ class DirectionSession:
             onset = playback.source_onset_monotonic if playback.translated else playback.frame.onset_monotonic
             elapsed = played_monotonic - onset
             now = self.clock()
-            if not finite_number(now):
+            if not finite_number(now) or now < 0:
                 raise ValueError("invalid local playback clock")
             if elapsed < 0 or played_monotonic > now:
                 raise ValueError("playback precedes capture on the local clock")
