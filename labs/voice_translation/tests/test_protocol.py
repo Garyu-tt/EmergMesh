@@ -21,6 +21,33 @@ class ProtocolTests(unittest.TestCase):
                 packet = AudioPacket("incoming", 0, self.frame(), flag)
                 self.assertEqual(decode_packet(encode_packet(packet)), packet)
 
+    def test_wire_source_span_and_capture_clock_boundaries(self):
+        from dataclasses import replace
+        limit = 48000 * 30
+        for direction in ("incoming", "outgoing"):
+            for rendered in (False, True):
+                for span in (0, 1, limit):
+                    with self.subTest(direction=direction, rendered=rendered, span=span):
+                        frame = replace(self.frame(), capture_monotonic=0.0,
+                                        speech_onset_monotonic=None)
+                        packet = AudioPacket(direction, 2**32-1, frame, rendered, span)
+                        raw = encode_packet(packet)
+                        self.assertEqual(decode_packet(raw), packet)
+                        self.assertEqual(HEADER.unpack_from(raw)[-1], -1.0)
+                        fields = list(HEADER.unpack_from(raw))
+                        for field, bad in ((8, limit+1), (9, -0.5), (9, float("inf")),
+                                           (9, float("nan")), (10, -0.5),
+                                           (10, -2.0), (10, float("nan")),
+                                           (10, float("inf"))):
+                            invalid = fields.copy()
+                            invalid[field] = bad
+                            with self.subTest(field=field, bad=bad), self.assertRaises(ValueError):
+                                decode_packet(HEADER.pack(*invalid) + raw[HEADER.size:])
+                        for bad in (-1, limit+1, True, 1.0):
+                            with self.assertRaisesRegex(ValueError, "source duration"):
+                                encode_packet(replace(packet, source_frames=bad))
+                        self.assertEqual(decode_packet(raw), packet)
+
     def test_bad_magic_truncation_and_unaligned_pcm_rejected(self):
         raw = encode_packet(AudioPacket("incoming", 0, self.frame()))
         for bad in (b"", raw[:HEADER.size], b"bad!"+raw[4:], raw[:-1]):
