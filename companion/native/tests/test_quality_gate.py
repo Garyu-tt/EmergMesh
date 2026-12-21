@@ -97,6 +97,35 @@ class QualityGateTests(unittest.TestCase):
         self.application.write_bytes(original)
         self.assertTrue(self.evaluate(mode="stable")["stable_eligible"])
 
+    def test_same_size_application_replacement_and_mutation_are_refused(self):
+        original = self.application.read_bytes()
+        original_open = Path.open
+        self.application = self.application.resolve()
+        for mode in ("unreviewed", "candidate", "stable"):
+            for operation in ("replace", "rewrite"):
+                with self.subTest(mode=mode, operation=operation):
+                    self.application.write_bytes(original)
+                    def change_then_open(target, *args, **kwargs):
+                        if target == self.application and args == ("rb",):
+                            if operation == "replace":
+                                replacement = target.with_suffix(".new")
+                                replacement.write_bytes(original)
+                                replacement.replace(target)
+                            else:
+                                import os
+                                st = target.stat()
+                                # Keep bytes and size identical but make a
+                                # deterministic metadata change.
+                                os.utime(target, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+                        return original_open(target, *args, **kwargs)
+                    with patch.object(Path, "open", change_then_open):
+                        with self.assertRaisesRegex(gate.GateError, "Application changed"):
+                            if mode == "unreviewed":
+                                gate.unreviewed(self.application, self.lock)
+                            else:
+                                self.evaluate(mode=mode)
+        self.assertTrue(self.evaluate(mode="stable")["stable_eligible"])
+
     def test_empty_application_cannot_be_a_release_candidate(self):
         self.application.write_bytes(b"")
         self.manifest, self.document = manifest_fixture(

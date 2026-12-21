@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path, PurePosixPath
 import re
+import stat
 from urllib.parse import urlsplit
 
 STATES = ("PASS", "NOT_RUN", "BLOCKED", "FAIL")
@@ -204,15 +205,22 @@ def checkpoint(value, label: str, evidence: dict, required_kind: str | None = No
 
 
 def application_identity(application: Path) -> tuple[str, int]:
-    need(application.is_file() and not application.is_symlink(),
+    try:
+        initial = application.lstat()
+    except OSError as error:
+        raise GateError("Application must be a nonempty regular non-symlink file") from error
+    size = initial.st_size
+    need(stat.S_ISREG(initial.st_mode) and size > 0,
          "Application must be a nonempty regular non-symlink file")
-    size = application.stat().st_size
-    need(size > 0, "Application must be a nonempty regular non-symlink file")
+    def signature(metadata):
+        return (metadata.st_dev, metadata.st_ino, metadata.st_mode,
+                metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
     try:
         checksum = sha(application, size)
-    except GateError as error:
+        final = application.lstat()
+    except (GateError, OSError) as error:
         raise GateError("Application changed during hashing") from error
-    need(application.stat().st_size == size, "Application changed during hashing")
+    need(signature(final) == signature(initial), "Application changed during hashing")
     return checksum, size
 
 
