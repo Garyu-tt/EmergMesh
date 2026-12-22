@@ -315,10 +315,22 @@ int main() {
             consent.target = pending.sessionId; consent.input["approved"] = "true";
             const auto accepted = detail::dispatch(exact, Role::Employee, consent, max - activeMs, noRead);
             require(accepted.ok && byId(accepted.snapshot.sessions, pending.sessionId).expiresAt == max, "exact active boundary");
+            duplicate.requestId = "active-at-limit";
+            const auto reusedActive = detail::dispatch(exact, Role::Employee, duplicate, max - 1, noRead);
+            require(reusedActive.ok && reusedActive.sessionId == pending.sessionId &&
+                    byId(reusedActive.snapshot.sessions, pending.sessionId).status == "active" &&
+                    byId(reusedActive.snapshot.sessions, pending.sessionId).expiresAt == max,
+                    "existing active request does not extend deadline or overflow");
+            const auto replayedActive = detail::dispatch(exact, Role::Employee, duplicate, max - 1, noRead);
+            require(replayedActive.ok && replayedActive.replayed &&
+                    replayedActive.sessionId == pending.sessionId, "active reuse receipt is idempotent");
             const auto stillActive = detail::project(exact, Role::Employee, max - 1);
             require(byId(stillActive.sessions, pending.sessionId).status == "active", "active survives until maximum deadline");
             const auto expired = detail::project(exact, Role::Employee, max);
             require(byId(expired.sessions, pending.sessionId).status == "stopped", "expires at maximum timestamp");
+            const auto expiredReplay = detail::dispatch(exact, Role::Employee, duplicate, max, noRead);
+            require(!expiredReplay.ok && expiredReplay.error == "conflict",
+                    "active reuse receipt cannot resurrect expired session");
         });
         test("generation exhaustion forbids new connections", [] {
             auto model = detail::demoModel(); model.generations["ws-anna"] = std::numeric_limits<std::uint64_t>::max();
