@@ -577,6 +577,43 @@ int main() {
             require(model.state.revision == revision + 1 && model.sequence == sequence &&
                     model.receipts.size() == receipts, "repeated expiry cannot mutate counters");
         });
+        test("historical stop is isolated from another endpoint", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "first-ws";
+            const auto first = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(first.ok, "first endpoint pending");
+            Command stop; stop.action = "session.stop"; stop.target = first.sessionId; stop.requestId = "stop-ws";
+            require(detail::dispatch(model, Role::Employee, stop, 1001, noRead).ok, "session-target stop");
+            request.target = "vm-anna"; request.requestId = "first-vm";
+            const auto other = detail::dispatch(model, Role::Employee, request, 1002, noRead);
+            require(other.ok, "second endpoint pending");
+            Command consent; consent.action = "session.consent"; consent.target = other.sessionId;
+            consent.requestId = "consent-vm"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto active = detail::dispatch(model, Role::Employee, consent, 1003, noRead);
+            require(active.ok && byId(active.snapshot.sessions, other.sessionId).status == "active", "second endpoint active");
+            const auto generations = model.generations;
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto replay = detail::dispatch(model, Role::Employee, stop, 1004, noRead);
+            require(replay.ok && replay.replayed && replay.resourceId == "ws-anna", "historical receipt remains device scoped");
+            require(model.generations == generations && model.state.revision == revision &&
+                    model.sequence == sequence && model.receipts.size() == receipts, "historical replay leaves counters intact");
+            require(byId(replay.snapshot.sessions, other.sessionId).status == "active" &&
+                    byId(replay.snapshot.sessions, other.sessionId).expiresAt == byId(active.snapshot.sessions, other.sessionId).expiresAt,
+                    "unrelated active endpoint unchanged");
+            request.target = "ws-anna"; request.requestId = "second-ws";
+            const auto again = detail::dispatch(model, Role::Employee, request, 1005, noRead);
+            require(again.ok && again.sessionId != first.sessionId, "new first-endpoint generation");
+            const auto stale = detail::dispatch(model, Role::Employee, stop, 1006, noRead);
+            require(!stale.ok && stale.error == "conflict" && stale.snapshot.revision == again.snapshot.revision,
+                    "historical stop cannot acknowledge new same-endpoint session");
+            require(byId(stale.snapshot.sessions, other.sessionId).status == "active" &&
+                    byId(stale.snapshot.sessions, again.sessionId).status == "pending", "both current sessions preserved");
+            stop.target = again.sessionId; stop.requestId = "fresh-ws";
+            const auto fresh = detail::dispatch(model, Role::Employee, stop, 1007, noRead);
+            require(fresh.ok && byId(fresh.snapshot.sessions, again.sessionId).status == "stopped" &&
+                    byId(fresh.snapshot.sessions, other.sessionId).status == "active", "fresh stop affects only intended device");
+        });
         test("generation exhaustion forbids new connections", [] {
             auto model = detail::demoModel(); model.generations["ws-anna"] = std::numeric_limits<std::uint64_t>::max();
             Command request; request.action = "session.request"; request.target = "ws-anna";
