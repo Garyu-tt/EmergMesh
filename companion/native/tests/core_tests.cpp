@@ -306,6 +306,36 @@ int main() {
             const auto fresh = detail::dispatch(model, Role::Employee, stop, 1007, noRead);
             require(fresh.ok && !fresh.replayed && byId(fresh.snapshot.sessions, second.sessionId).status == "stopped", "fresh authorized stop succeeds");
         });
+        test("stop receipt rejects changed payload without losing original receipt", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "payload-request";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending session");
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "payload-stop"; stop.input["local"] = "true";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1001, noRead);
+            require(stopped.ok && !stopped.replayed, "initial stop");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size(), generation = model.generations.at("ws-anna");
+            auto changed = stop; changed.input["local"] = "false";
+            const auto conflict = detail::dispatch(model, Role::Employee, changed, 1002, noRead);
+            require(!conflict.ok && !conflict.replayed && conflict.error == "conflict", "different payload cannot replay");
+            require(model.state.revision == revision && model.sequence == sequence &&
+                    model.receipts.size() == receipts && model.generations.at("ws-anna") == generation, "conflict is atomic");
+            const auto exact = detail::dispatch(model, Role::Employee, stop, 1003, noRead);
+            require(exact.ok && exact.replayed && exact.snapshot.revision == revision, "original receipt retained");
+            request.requestId = "payload-next";
+            const auto next = detail::dispatch(model, Role::Employee, request, 1004, noRead);
+            require(next.ok && next.sessionId != pending.sessionId, "fresh pending session");
+            for (const auto& cmd : {stop, changed}) {
+                const auto stale = detail::dispatch(model, Role::Employee, cmd, 1005, noRead);
+                require(!stale.ok && !stale.replayed && stale.error == "conflict" &&
+                        stale.snapshot.revision == next.snapshot.revision &&
+                        byId(stale.snapshot.sessions, next.sessionId).status == "pending", "neither payload acknowledges new session");
+            }
+            stop.requestId = "payload-fresh";
+            const auto fresh = detail::dispatch(model, Role::Employee, stop, 1006, noRead);
+            require(fresh.ok && !fresh.replayed && byId(fresh.snapshot.sessions, next.sessionId).status == "stopped", "fresh stop succeeds");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
