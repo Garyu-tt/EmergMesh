@@ -151,6 +151,18 @@ int main() {
             }
             require(model.state.revision == revision && model.sequence == sequence &&
                     model.receipts.size() == receipts, "rejected replays do not mutate model");
+            for (auto& device : model.state.devices) if (device.id == "ws-anna") device.status = "online";
+            for (const auto& cmd : {request, consent}) {
+                const auto restored = detail::dispatch(model, Role::Employee, cmd, 1003, noRead);
+                require(restored.ok && restored.replayed && restored.sessionId == pending.sessionId,
+                        "restored authority and availability permit original receipt");
+                const auto& session = byId(restored.snapshot.sessions, pending.sessionId);
+                require(session.status == "active" && session.expiresAt == expiry,
+                        "restored receipt cannot renew active consent");
+            }
+            require(model.state.revision == revision && model.sequence == sequence &&
+                    model.receipts.size() == receipts, "restored replays preserve counters and journal");
+            for (auto& device : model.state.devices) if (device.id == "ws-anna") device.status = "offline";
             Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "auth-stop";
             const auto stopped = detail::dispatch(model, Role::Employee, stop, 1004, noRead);
             require(stopped.ok && byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped", "offline endpoint remains revocable");
