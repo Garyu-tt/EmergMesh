@@ -332,6 +332,37 @@ int main() {
             require(!expiredReplay.ok && expiredReplay.error == "conflict",
                     "active reuse receipt cannot resurrect expired session");
         });
+        test("pending request receipts expire without touching a replacement session", [] {
+            std::int64_t now = 100000;
+            Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto firstCommand = command(core, "session.request", "ws-anna", {}, "pending-first");
+            const auto first = core.execute(firstCommand);
+            require(first.ok, "initial pending request");
+            const auto deadline = byId(first.snapshot.sessions, first.sessionId).expiresAt;
+            now = deadline - 1;
+            const auto reusedCommand = command(core, "session.request", "ws-anna", {}, "pending-reuse");
+            const auto reused = core.execute(reusedCommand);
+            require(reused.ok && reused.sessionId == first.sessionId, "reuse pending session");
+            require(byId(reused.snapshot.sessions, first.sessionId).expiresAt == deadline, "reuse cannot extend pending deadline");
+            const auto replay = core.execute(reusedCommand);
+            require(replay.ok && replay.replayed && replay.snapshot.revision == reused.snapshot.revision, "exact replay is read-only");
+            now = deadline;
+            for (const auto& old : {firstCommand, reusedCommand}) {
+                const auto expired = core.execute(old);
+                require(!expired.ok && !expired.replayed && expired.error == "conflict", "expired request receipt refused");
+                require(byId(expired.snapshot.sessions, first.sessionId).status == "stopped", "expired session remains stopped");
+            }
+            const auto next = core.execute(command(core, "session.request", "ws-anna", {}, "pending-fresh"));
+            require(next.ok && next.sessionId != first.sessionId, "new request requires fresh session");
+            const auto nextDeadline = byId(next.snapshot.sessions, next.sessionId).expiresAt;
+            for (const auto& old : {firstCommand, reusedCommand}) {
+                const auto stale = core.execute(old);
+                require(!stale.ok && stale.error == "conflict", "old receipt cannot acknowledge replacement");
+                require(stale.snapshot.revision == next.snapshot.revision, "old receipt cannot mutate replacement");
+                const auto& current = byId(stale.snapshot.sessions, next.sessionId);
+                require(current.status == "pending" && current.expiresAt == nextDeadline, "replacement consent remains pending");
+            }
+        });
         test("generation exhaustion forbids new connections", [] {
             auto model = detail::demoModel(); model.generations["ws-anna"] = std::numeric_limits<std::uint64_t>::max();
             Command request; request.action = "session.request"; request.target = "ws-anna";
