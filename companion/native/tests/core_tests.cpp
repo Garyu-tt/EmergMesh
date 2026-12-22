@@ -391,6 +391,29 @@ int main() {
             require(!expiredReplay.ok && expiredReplay.error == "conflict",
                     "active reuse receipt cannot resurrect expired session");
         });
+        test("unrepresentable approval does not prevent explicit refusal", [] {
+            auto model = detail::demoModel();
+            const auto max = std::numeric_limits<std::int64_t>::max();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "owner-refusal-request";
+            const auto pending = detail::dispatch(model, Role::Employee, request, max - 300000, noRead);
+            require(pending.ok, "pending at boundary");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "owner-refusal-decision"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto refused = detail::dispatch(model, Role::Employee, consent, max - 1, noRead);
+            require(!refused.ok && refused.error == "exhausted" && !refused.replayed, "approval duration not representable");
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts, "failed approval not recorded");
+            const auto& unchanged = byId(refused.snapshot.sessions, pending.sessionId);
+            require(unchanged.status == "pending" && unchanged.expiresAt == max, "failed approval preserves pending deadline");
+            consent.input["approved"] = "false";
+            const auto rejected = detail::dispatch(model, Role::Employee, consent, max - 1, noRead);
+            require(rejected.ok && !rejected.replayed && byId(rejected.snapshot.sessions, pending.sessionId).status == "stopped", "explicit refusal remains available with same unused operation ID");
+            require(model.receipts.size() == receipts + 1, "only explicit refusal recorded");
+            consent.input["approved"] = "true";
+            const auto stale = detail::dispatch(model, Role::Employee, consent, max - 1, noRead);
+            require(!stale.ok && !stale.replayed && byId(stale.snapshot.sessions, pending.sessionId).status == "stopped", "late approval cannot reopen refused session");
+        });
         test("generation exhaustion forbids new connections", [] {
             auto model = detail::demoModel(); model.generations["ws-anna"] = std::numeric_limits<std::uint64_t>::max();
             Command request; request.action = "session.request"; request.target = "ws-anna";
