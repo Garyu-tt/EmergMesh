@@ -43,6 +43,12 @@ def _private_directory_identity(path):
         # This is a point-in-time check, not an atomic directory traversal.
         if any(not stat.S_ISDIR(parent.lstat().st_mode) for parent in path.parents):
             raise ValueError('voice authority directory must not redirect')
+        # Ancestor traversal can overlap a directory replacement or chmod.
+        # Re-sample the named directory before accepting the earlier identity.
+        final = path.lstat()
+        if (metadata.st_dev, metadata.st_ino, metadata.st_mode) != (
+                final.st_dev, final.st_ino, final.st_mode):
+            raise ValueError('voice authority directory changed during validation')
     except RuntimeError as exc:
         raise ValueError('voice authority directory must not redirect') from exc
     if not stat.S_ISDIR(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) & 0o077:
