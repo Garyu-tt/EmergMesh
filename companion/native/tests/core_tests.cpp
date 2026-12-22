@@ -211,6 +211,42 @@ int main() {
             require(expired.ok && expired.replayed, "historical stop may replay after active expiry");
             require(byId(expired.snapshot.sessions, second.sessionId).status == "stopped", "expired active session stays stopped");
         });
+        test("session deadlines refuse unrepresentable clock values", [] {
+            const auto max = std::numeric_limits<std::int64_t>::max();
+            std::int64_t now = max - 299999;
+            Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto before = core.snapshot();
+            const auto request = command(core, "session.request", "ws-anna", {}, "clock-pending");
+            const auto refused = core.execute(request);
+            require(!refused.ok && refused.error == "exhausted", "pending deadline cannot wrap");
+            require(refused.snapshot.revision == before.revision &&
+                    refused.snapshot.sessions.size() == before.sessions.size(), "refusal creates no session");
+            now = max - 300000;
+            const auto pending = core.execute(request);
+            require(pending.ok && !pending.replayed &&
+                    byId(pending.snapshot.sessions, pending.sessionId).expiresAt == max, "exact pending deadline valid");
+            const auto consent = command(core, "session.consent", pending.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "clock-consent");
+            const auto denied = core.execute(consent);
+            require(!denied.ok && denied.error == "exhausted", "active deadline cannot wrap");
+            require(denied.snapshot.revision == pending.snapshot.revision &&
+                    byId(denied.snapshot.sessions, pending.sessionId).status == "pending", "failed consent leaves pending session");
+            require(core.execute(command(core, "session.stop", "ws-anna", {}, "clock-stop")).ok,
+                    "deadline refusal never blocks stop");
+
+            now = max - 3600000;
+            Core exact(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto next = exact.execute(command(exact, "session.request", "ws-anna"));
+            require(next.ok, "pending request before active boundary");
+            const auto active = exact.execute(command(exact, "session.consent", next.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}));
+            require(active.ok && byId(active.snapshot.sessions, next.sessionId).expiresAt == max,
+                    "exact active deadline valid");
+            now = max - 1;
+            require(byId(exact.snapshot().sessions, next.sessionId).status == "active", "active until deadline");
+            now = max;
+            require(byId(exact.snapshot().sessions, next.sessionId).status == "stopped", "expires at max");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));

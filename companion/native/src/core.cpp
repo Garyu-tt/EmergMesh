@@ -283,12 +283,15 @@ Result dispatch(Model& model, Role role, const Command& supplied, std::int64_t n
         const auto existing = std::find_if(next.state.sessions.begin(), next.state.sessions.end(), [&](const Session& item) { return item.deviceId == device->id && item.userId == principal.id && active(item) && item.expiresAt > now; });
         if (existing != next.state.sessions.end()) result.sessionId = existing->id;
         else {
+            constexpr std::int64_t pendingDuration = 5 * 60 * 1000;
+            if (now > std::numeric_limits<std::int64_t>::max() - pendingDuration)
+                return finish(failure("exhausted", "Срок ожидания согласия не представим."));
             while (next.state.sessions.size() >= 128) {
                 const auto stopped = std::find_if(next.state.sessions.begin(), next.state.sessions.end(), [](const Session& item) { return item.status == "stopped"; });
                 if (stopped == next.state.sessions.end()) return finish(failure("demo_limit", "Завершите один из действующих демонстрационных сеансов."));
                 next.state.sessions.erase(stopped);
             }
-            Session fresh; fresh.id = "demo-session-" + std::to_string(++next.sequence); fresh.deviceId = device->id; fresh.userId = principal.id; fresh.ownerId = device->ownerId; fresh.organizationId = device->organizationId; fresh.departmentId = device->departmentId; fresh.status = "pending"; fresh.generation = next.generations[device->id]; fresh.createdAt = now; fresh.expiresAt = now + 5 * 60 * 1000; fresh.quality = quality; fresh.audio = audio == "true";
+            Session fresh; fresh.id = "demo-session-" + std::to_string(++next.sequence); fresh.deviceId = device->id; fresh.userId = principal.id; fresh.ownerId = device->ownerId; fresh.organizationId = device->organizationId; fresh.departmentId = device->departmentId; fresh.status = "pending"; fresh.generation = next.generations[device->id]; fresh.createdAt = now; fresh.expiresAt = now + pendingDuration; fresh.quality = quality; fresh.audio = audio == "true";
             result.sessionId = fresh.id; next.state.sessions.push_back(std::move(fresh));
         }
         result.message = "Демозапрос создан. Требуется явное согласие владельца.";
@@ -296,8 +299,11 @@ Result dispatch(Model& model, Role role, const Command& supplied, std::int64_t n
         if (!session || session->status != "pending" || session->generation != next.generations[device->id] || session->expiresAt <= now) return finish(conflict());
         const auto approved = input(command, "approved");
         if (input(command, "demoOwnerConsent") != "true" || (approved != "true" && approved != "false")) return finish(failure("invalid_request", "Подтвердите моделирование явного решения владельца."));
+        constexpr std::int64_t activeDuration = 60 * 60 * 1000;
+        if (approved == "true" && now > std::numeric_limits<std::int64_t>::max() - activeDuration)
+            return finish(failure("exhausted", "Срок действия согласия не представим."));
         session->status = approved == "true" ? "active" : "stopped";
-        if (approved == "true") session->expiresAt = now + 60 * 60 * 1000;
+        if (approved == "true") session->expiresAt = now + activeDuration;
         result.sessionId = session->id; result.message = approved == "true" ? "Владелец разрешил демонстрационный сеанс." : "Владелец отклонил демонстрационный запрос.";
     } else if (command.action == "session.stop") {
         auto& generation = next.generations[device->id];
