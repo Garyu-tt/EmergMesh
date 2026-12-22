@@ -40,6 +40,7 @@
 #include <tuple>
 #include "emergmesh/core.hpp"
 #include "emergmesh/platform.hpp"
+#include "emergmesh/voice_module.hpp"
 
 namespace em=emergmesh;
 namespace os=emergmesh::platform;
@@ -119,7 +120,7 @@ class Application {
 public:
     std::chrono::steady_clock::time_point started=std::chrono::steady_clock::now();
     HINSTANCE instance{};HWND window{};
-    em::Core core;em::Snapshot snapshot;os::Agent agent;os::Settings settings;
+    em::Core core;em::Snapshot snapshot;os::Agent agent;os::Settings settings;em::VoiceModule voice;
     em::TopologyView topologyView;bool topologyFullscreen{},topologyWasFullscreen{};
     xu::Surface surface;xu::Win32Host graphics;xu::Theme theme{xu::theme()};xu::ShellLayout layout;NavState focus;
     xu::Transition pageMotion{xu::TransitionKind::Page},zephyrMotion{xu::TransitionKind::Panel},modalMotion{xu::TransitionKind::Dialog};
@@ -149,7 +150,7 @@ public:
     ~Application() noexcept {
         // Initialization and shortcut callbacks may throw before the normal quit
         // path. Never leave a live HWND pointing at this stack-owned instance.
-        exitRequested=true;initialized=false;
+        exitRequested=true;initialized=false;voice.stop();
         const auto owned=window;
         if(owned&&IsWindow(owned)){
             KillTimer(owned,RefreshTimer);KillTimer(owned,MotionTimer);KillTimer(owned,InputTimer);
@@ -177,7 +178,7 @@ public:
         if(incoming.instanceId!=snapshot.instanceId){locallyStopped.clear();pendingStops.clear();terminalHistory.clear();terminalDrafts.clear();terminalInputKey.clear();readNotifications.clear();filePreview.clear();tableSelections.clear();tableKey.clear();tableSelected.clear();}
         snapshot=std::move(incoming);return true;
     }
-    void refreshSnapshot(){if(building||qa||exitRequested||uiFaulted||!IsWindowEnabled(window))return;if(applySnapshot(core.snapshot())){if(!isDemo())banner.clear();rebuild();}}
+    void refreshSnapshot(){const bool voiceChanged=voice.poll();if(building||qa||exitRequested||uiFaulted||!IsWindowEnabled(window))return;if(voiceChanged&&focus.active==4&&view().context=="voice")rebuild();if(applySnapshot(core.snapshot())){if(!isDemo())banner.clear();rebuild();}}
     void recordFault(const char* detail) noexcept {
         uiFaulted=true;building=buildingPanel=buildingContext=false;
         try{for(const auto& v:snapshot.sessions)if(v.status=="active"||v.status=="pending")locallyStopped.insert(revocationKey(v.id));banner="Ошибка интерфейса. Локальный доступ к сеансам заблокирован; операция не подтверждена.";if(detail){std::string value(detail);if(value.size()<240){(void)w(value);banner+=" "+value;}}}catch(...){}
@@ -270,7 +271,7 @@ public:
         if(focus.active==1)items={{"all","Все устройства",Icon::Monitor},{"mine","Мои устройства",Icon::User},{"workstation","Рабочие компьютеры",Icon::Monitor},{"server","Серверы",Icon::Server},{"vm","Виртуальные машины",Icon::Layers},{"container","Контейнеры",Icon::Box},{"mobile","Мобильные устройства",Icon::Phone},{"groups","Группы устройств",Icon::Folder}};
         if(focus.active==2)items={{"overview","Обзор сети",Icon::Activity},{"nodes","Узлы EmergMesh",Icon::Server},{"topology","Топология",Icon::Network},{"connections","Подключения",Icon::Cable},{"vpn","VPN",Icon::Shield},{"resources","Сетевые ресурсы",Icon::Folder},{"diagnostics","Диагностика",Icon::Activity},{"policies","Политики",Icon::Lock}};
         if(focus.active==3)items={{"overview","Обзор организации",Icon::Organization},{"people","Сотрудники",Icon::Users},{"tasks","Рабочие задачи",Icon::Check},{"schedule","Расписание",Icon::Calendar},{"requests","Заявки",Icon::File},{"reports","Отчёты",Icon::Chart}};
-        if(focus.active==4)items={{"general","Общие",Icon::Sliders},{"profile","Профиль",Icon::User},{"appearance","Внешний вид",Icon::Sun},{"sound","Звук",Icon::Volume},{"shortcuts","Горячие клавиши",Icon::Keyboard},{"notifications","Уведомления",Icon::Bell},{"security","Безопасность",Icon::Shield},{"permissions","Роли и разрешения",Icon::Lock},{"policies","Политики",Icon::File},{"integrations","Интеграции",Icon::Plug},{"plugins","Плагины",Icon::Layers},{"updates","Обновления",Icon::Download},{"diagnostics","Диагностика",Icon::Activity},{"zephyr","Zephyr",Icon::Wind},{"about","Информация о системе",Icon::Info}};
+        if(focus.active==4)items={{"general","Общие",Icon::Sliders},{"profile","Профиль",Icon::User},{"appearance","Внешний вид",Icon::Sun},{"sound","Звук",Icon::Volume},{"voice","Голосовой перевод",Icon::Volume},{"shortcuts","Горячие клавиши",Icon::Keyboard},{"notifications","Уведомления",Icon::Bell},{"security","Безопасность",Icon::Shield},{"permissions","Роли и разрешения",Icon::Lock},{"policies","Политики",Icon::File},{"integrations","Интеграции",Icon::Plug},{"plugins","Плагины",Icon::Layers},{"updates","Обновления",Icon::Download},{"diagnostics","Диагностика",Icon::Activity},{"zephyr","Zephyr",Icon::Wind},{"about","Информация о системе",Icon::Info}};
         const float content=items.size()*39.f+(focus.active==1?snapshot.devices.size()*39.f+55:focus.active==3?(snapshot.departments.size()+snapshot.organizations.size())*39.f+55:150);
         const auto frameWidth=r.w;
         const auto contentArea=surface.beginScroll("context-scroll-"+std::to_string(focus.active),{r.x+8,r.y+110,r.w-16,std::max(30.f,r.h-158)},content);
@@ -591,8 +592,47 @@ public:
         xu::TableOptions options;options.rowHeight=compact?47:62;options.singleClickActivate=false;options.onActivate=[this](std::string_view id){views[3].selected=std::string(id);views[3].tab="overview";rebuild();};
         surface.table("people-list",{r.x,r.y+57,r.w,std::max(80.f,r.h-57)},{{"name","СОТРУДНИК",r.w*.30f,210},{"department","ПОДРАЗДЕЛЕНИЕ",r.w*.16f,115},{"status","СТАТУС",r.w*.1f,80},{"role","РОЛЬ",r.w*.25f,140},{"schedule","РАБОЧЕЕ ВРЕМЯ",0,105},{"action","",30,30}},std::move(rows),options);
     }
+
+    void voicePanel(){
+        heading("Голосовой перевод","Дополнительная функция Companion · R02 · реальный аудиоканал");
+        auto r=surface.beginScroll("voice-settings",body(),875);ScrollFinish finish{surface};
+        const auto& net=voice.state();
+        std::string status="Выключен · аудиоустройства освобождены";
+        if(net=="starting"||net=="connecting"||net=="reconnecting")status="Подключение к серверу";
+        else if(net=="ready"||net=="connected")status="Сервер подключён · ожидается речь";
+        else if(net=="disconnected")status="Нет соединения с сервером";
+        else if(net=="missing")status="Не найден установленный R02 backend";
+        else if(net=="busy")status="Другой Companion уже владеет аудиомодулем";
+        else if(net=="launch_error"||net=="backend_error"||net=="failed"||net=="config_error")status="Ошибка запуска или аудиоканала · проверьте R02";
+        label(status,{r.x,r.y+4,r.w,26},14,true,net=="ready"||net=="connected"?theme.mint:theme.text);
+        label("Piper · без переноса тембра. Вход: Voicemeeter In 5 → VAIO3; выход: AUX → VAIO. 160 мс буфер Windows, пакеты 20 мс.",{r.x,r.y+34,r.w,64},12,false,theme.muted);
+        label("Демонстрация: запись реального выхода R02 · 22.12.2026",{r.x,r.y+103,r.w,24},12,true);
+        const float pw=std::max(80.f,std::min(210.f,(r.w-24.f)/3.f));
+        button("Исходная речь",{r.x,r.y+132,pw,34},[this]{if(!voice.preview(false))say("Исходная запись недоступна");},Icon::Play,false,!voice.running()&&voice.previewAvailable(false));
+        button("Переведённая речь",{r.x+pw+8,r.y+132,pw,34},[this]{if(!voice.preview(true))say("Запись перевода недоступна");},Icon::Play,false,!voice.running()&&voice.previewAvailable(true));
+        button("Стоп",{r.x+(pw+8)*2,r.y+132,pw,34},[this]{voice.stopPreview();},Icon::Stop);
+        Rect rows{r.x,r.y+195,r.w,620};
+        auto langName=[](const std::string& code){return code=="ru"?"Русский":code=="uk"?"Українська":"English";};
+        auto change=[this](size_t index){
+            if(voice.running())return;
+            const std::array<std::string,3> languages{"ru","uk","en"};
+            auto next=std::find(languages.begin(),languages.end(),voice.languages[index]);
+            size_t i=next==languages.end()?0:static_cast<size_t>(next-languages.begin()+1)%languages.size();
+            if(languages[i]==voice.languages[index^1])i=(i+1)%languages.size();
+            voice.languages[index]=languages[i];rebuild();
+        };
+        const bool allow=!qa&&!visual&&!uiFaulted;
+        setting(rows,0,"Входящая речь",voice.requested(0)?(voice.confirmed(0)?"Перевод включён":"Ожидание подтверждения"):(voice.confirmed(0)?"Остановка…":"Не захватывается"),voice.requested(0)?"Выключить":"Включить",[this]{voice.set(0,!voice.requested(0));rebuild();},allow);
+        setting(rows,1,"Язык входящей речи",langName(voice.languages[0]),"Сменить",[change]{change(0);},!voice.running());
+        setting(rows,2,"Перевод входящей речи",langName(voice.languages[1]),"Сменить",[change]{change(1);},!voice.running());
+        setting(rows,3,"Исходящая речь",voice.requested(1)?(voice.confirmed(1)?"Перевод включён":"Ожидание подтверждения"):(voice.confirmed(1)?"Остановка…":"Не захватывается"),voice.requested(1)?"Выключить":"Включить",[this]{voice.set(1,!voice.requested(1));rebuild();},allow);
+        setting(rows,4,"Язык исходящей речи",langName(voice.languages[2]),"Сменить",[change]{change(2);},!voice.running());
+        setting(rows,5,"Перевод исходящей речи",langName(voice.languages[3]),"Сменить",[change]{change(3);},!voice.running());
+        setting(rows,6,"Остановка всех направлений","Ctrl+Alt+Q · отключение освобождает локальные аудиоустройства","Остановить",[this]{voice.stop();rebuild();},voice.running());
+    }
+
     void system(){
-        if(view().context!="appearance"){systemLegacy();return;}
+        if(view().context=="voice"){voicePanel();return;}if(view().context!="appearance"){systemLegacy();return;}
         heading("Внешний вид","Тема и плотность вашего рабочего пространства");auto r=body();r=surface.beginScroll("appearance-page",r,650);label("Цветовая тема",{r.x,r.y,r.w,26},13,true);label("Общая палитра ExoUI для всех Companion-приложений.",{r.x,r.y+31,r.w,27},11,false,theme.muted);
         const float cardW=std::min(205.f,(r.w-18)/2);
         xu::themeChoice(surface,"theme-obsidian",{r.x,r.y+80,cardW,150},xu::Appearance::Obsidian,settings.theme!="light",theme,[this]{settings.theme="dark";save();applyTheme();});
@@ -618,6 +658,7 @@ public:
         return result;
     }
     bool stopAll(bool announce=true){
+        voice.stop();
         if(!isDemo()){disconnectLive(false);if(announce)say("Live отключён: фоновые запросы прекращены, полученные данные скрыты.");return true;}
         std::set<std::string> devices;for(const auto& item:snapshot.sessions)if((item.status=="active"||item.status=="pending")&&contains(item.allowedActions,"session.stop")){devices.insert(item.deviceId);locallyStopped.insert(revocationKey(item.id));pendingStops.insert(revocationKey(item.deviceId));}
         if(!exitRequested)rebuild();std::string failure;for(const auto& id:devices){auto result=execute("session.stop",id,{{"local","true"}});if(result.ok)pendingStops.erase(revocationKey(id));else if(failure.empty())failure=result.message.empty()?result.error:result.message;}
@@ -728,7 +769,7 @@ public:
             label("Новый HTTP-адаптер испытывается на изолированном стенде с существующим gateway. TLS-проверка обязательна для HTTPS; перенаправления, фоновые учётные данные и команды изменения запрещены.",{r.x,r.y+421,r.w,105},12,false,theme.muted);return;
         }
         if(context=="plugins"){
-            table({"Компонент","Версия","Состояние"},{{"1",{"Companion UI","0.6.0","Встроен"}},{"2",{"ExoUI","0.2.0","Встроен"}},{"3",{"Zephyr","0.6.0","Встроен"}},{"4",{"Demo transport","0.6.0","Изолированный деморежим"}},{"5",{"R05 Live transport","workspace.list v1","Только чтение; сохранённая авторизация"}}},r);return;
+            table({"Компонент","Версия","Состояние"},{{"1",{"Companion UI","0.6.0","Встроен"}},{"2",{"ExoUI","0.2.0","Встроен"}},{"3",{"Zephyr","0.6.0","Встроен"}},{"4",{"Demo transport","0.6.0","Изолированный деморежим"}},{"5",{"R05 Live transport","workspace.list v1","Только чтение; сохранённая авторизация"}},{"6",{"Голосовой перевод","R02 · тест","Управление в разделе Система → Голосовой перевод"}}},r);return;
         }
         if(context=="updates"){
             setting(r,0,"Установленная версия","0.6.0 · Windows x64 native","Проверить",[this]{say("Автоматический канал обновлений пока не настроен. Текущая версия: 0.6.0.");});label("Сборки выпускаются в репозитории EmergMesh. Приложение не загружает и не исполняет обновления без настроенного доверенного канала.",{r.x,r.y+118,r.w,90},15,false,theme.muted);return;
@@ -959,10 +1000,10 @@ public:
         case WM_TIMER:if(wp==RefreshTimer){refreshSnapshot();return 0;}if(wp==MotionTimer){animate();return 0;}if(wp==InputTimer){if(!topologyView.graph().gestureActive()&&graphics.pollGamepad(surface,.05f))rebuild();return 0;}break;
         case RefreshMessage:refreshSnapshot();return 0;
         case FaultMessage:{faultQueued=false;recoveringFault=true;const auto failure=banner;try{uiFaulted=!stopAll(false);banner=failure;rebuild();}catch(...){uiFaulted=true;if(qa||visual)PostMessageW(window,QaMessage+1,2,0);}recoveringFault=false;return 0;}
-        case WM_CLOSE:if(!exitRequested&&settings.minimizeToTray&&!qa&&!visual){if(!agent.hideToTray())quit();}else quit();return 0;
+        case WM_CLOSE:voice.stop();if(!exitRequested&&settings.minimizeToTray&&!qa&&!visual){if(!agent.hideToTray())quit();}else quit();return 0;
         case WM_QUERYENDSESSION:if(fullscreen)toggleFullscreen();settings.windowplacement=os::captureWindowPlacement(window);save();return TRUE;
         case WM_ENDSESSION:if(wp){cancelGraphGesture();exitRequested=true;stopAll(false);saveTopology();core.disconnectLive();agent.shutdown();DestroyWindow(window);}return 0;
-        case WM_DESTROY:KillTimer(window,RefreshTimer);KillTimer(window,MotionTimer);KillTimer(window,InputTimer);if(hotkeyRegistered){UnregisterHotKey(window,EmergencyHotkey);hotkeyRegistered=false;}PostQuitMessage(processExitCode);return 0;
+        case WM_DESTROY:voice.stop();KillTimer(window,RefreshTimer);KillTimer(window,MotionTimer);KillTimer(window,InputTimer);if(hotkeyRegistered){UnregisterHotKey(window,EmergencyHotkey);hotkeyRegistered=false;}PostQuitMessage(processExitCode);return 0;
         case QaMessage:try{if(!liveLabEndpoint.empty())captureLiveLab();else if(visual)captureVisualMatrix();else runQa();}catch(const std::exception& e){processExitCode=2;const auto failure=visual?std::filesystem::path(w(visualPath))/L"failure.txt":std::filesystem::path(w(qaPath));std::ofstream out(failure);out<<e.what();PostMessageW(window,QaMessage+1,2,0);}return 0;
         case QaMessage+1:processExitCode=static_cast<int>(wp);cancelGraphGesture();saveTopology();core.disconnectLive();agent.shutdown();DestroyWindow(window);return 0;
         }
