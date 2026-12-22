@@ -125,6 +125,46 @@ int main() {
             const auto denied = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(!denied.ok && denied.error == "denied", "old receipt is not a grant");
             model.principals.at(Role::Admin).grants = grants; const auto replay = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(replay.ok && replay.replayed, "fresh authority permits exact replay");
         });
+        test("session receipts require current authority and endpoint availability", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "auth-request";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "initial request");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "auth-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto accepted = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(accepted.ok, "initial consent");
+            const auto expiry = byId(accepted.snapshot.sessions, pending.sessionId).expiresAt;
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto grants = model.principals.at(Role::Employee).grants;
+            model.principals.at(Role::Employee).grants.clear();
+            for (const auto& cmd : {request, consent}) {
+                const auto denied = detail::dispatch(model, Role::Employee, cmd, 1002, noRead);
+                require(!denied.ok && !denied.replayed && denied.error == "denied", "receipt does not restore revoked grant");
+            }
+            model.principals.at(Role::Employee).grants = grants;
+            for (auto& device : model.state.devices) if (device.id == "ws-anna") device.status = "offline";
+            for (const auto& cmd : {request, consent}) {
+                const auto unavailable = detail::dispatch(model, Role::Employee, cmd, 1003, noRead);
+                require(!unavailable.ok && !unavailable.replayed && unavailable.error == "unavailable", "receipt cannot bypass offline gate");
+            }
+            require(model.state.revision == revision && model.sequence == sequence &&
+                    model.receipts.size() == receipts, "rejected replays do not mutate model");
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "auth-stop";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1004, noRead);
+            require(stopped.ok && byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped", "offline endpoint remains revocable");
+            const auto replayed = detail::dispatch(model, Role::Employee, stop, 1005, noRead);
+            require(replayed.ok && replayed.replayed && replayed.snapshot.revision == stopped.snapshot.revision, "offline stop receipt remains idempotent");
+            for (auto& device : model.state.devices) if (device.id == "ws-anna") device.status = "online";
+            const auto staleRequest = detail::dispatch(model, Role::Employee, request, 1006, noRead);
+            const auto staleConsent = detail::dispatch(model, Role::Employee, consent, 1006, noRead);
+            require(!staleRequest.ok && !staleConsent.ok && !staleRequest.replayed && !staleConsent.replayed,
+                    "restored availability cannot revive stopped session");
+            require(byId(staleRequest.snapshot.sessions, pending.sessionId).expiresAt == expiry &&
+                    byId(staleRequest.snapshot.sessions, pending.sessionId).status == "stopped",
+                    "original deadline and stopped state retained");
+        });
         test("explicit remote consent and stop generation", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = command(core, "session.request", "ws-anna", {}, "session-request"); const auto pending = core.execute(request); require(pending.ok, "request accepted");
