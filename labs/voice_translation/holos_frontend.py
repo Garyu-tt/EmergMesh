@@ -176,7 +176,10 @@ class UkrainianTextEngine:
                 counts['tokens'] += 1
                 if counts['tokens'] > MAX_TOKENS:
                     raise FrontendError('token_budget', max_tokens=MAX_TOKENS)
-                begin, end, word = token.start_char, token.end_char, token.text
+                try:
+                    begin, end, word = token.start_char, token.end_char, token.text
+                except Exception as exc:
+                    raise FrontendError('invalid_token_offsets', error_type=type(exc).__name__) from None
                 if (type(begin) is not int or type(end) is not int or not isinstance(word, str)
                         or not previous <= begin < end <= len(normalized) or normalized[begin:end] != word):
                     raise FrontendError('invalid_token_offsets')
