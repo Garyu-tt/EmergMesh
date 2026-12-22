@@ -739,6 +739,10 @@ int main() {
             Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "evicted-request";
             const auto original = detail::dispatch(model, Role::Employee, request, 1000, noRead);
             require(original.ok, "initial request recorded");
+            Command consent; consent.action = "session.consent"; consent.target = original.sessionId;
+            consent.requestId = "evicted-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto approved = detail::dispatch(model, Role::Employee, consent, 1000, noRead);
+            require(approved.ok && byId(approved.snapshot.sessions, original.sessionId).status == "active", "original explicitly authorized");
             Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "evicted-stop";
             require(detail::dispatch(model, Role::Employee, stop, 1001, noRead).ok, "initial session revoked");
             Command churn = request; churn.requestId.clear();
@@ -749,17 +753,28 @@ int main() {
             }
             require(std::none_of(model.state.sessions.begin(), model.state.sessions.end(),
                     [&](const Session& s) { return s.id == original.sessionId; }), "original session evicted");
-            require(model.receipts.size() == 2, "original receipts retained");
+            require(model.receipts.size() == 3, "original receipts retained");
             const auto fresh = detail::dispatch(model, Role::Employee, churn, 1004, noRead);
             require(fresh.ok && fresh.sessionId != original.sessionId, "new generation pending");
             const auto revision = model.state.revision, sequence = model.sequence;
             const auto staleRequest = detail::dispatch(model, Role::Employee, request, 1005, noRead);
+            const auto staleConsent = detail::dispatch(model, Role::Employee, consent, 1005, noRead);
+            require(!staleConsent.ok && !staleConsent.replayed, "evicted consent refused");
             const auto staleStop = detail::dispatch(model, Role::Employee, stop, 1005, noRead);
             require(!staleRequest.ok && !staleRequest.replayed && staleRequest.error == "conflict", "evicted request refused");
             require(!staleStop.ok && !staleStop.replayed && staleStop.error == "conflict", "historical stop refused");
-            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == 2 &&
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == 3 &&
                     byId(model.state.sessions, fresh.sessionId).status == "pending", "new session unaffected");
-            require(detail::dispatch(model, Role::Employee, revoke, 1006, noRead).ok, "fresh revocation remains available");
+            auto currentConsent = consent; currentConsent.target = fresh.sessionId; currentConsent.requestId = "replacement-consent";
+            const auto active = detail::dispatch(model, Role::Employee, currentConsent, 1006, noRead);
+            require(active.ok && byId(active.snapshot.sessions, fresh.sessionId).status == "active", "fresh consent independently authorizes replacement");
+            const auto activeRevision = model.state.revision, activeSequence = model.sequence;
+            const auto lateConsent = detail::dispatch(model, Role::Employee, consent, 1007, noRead);
+            require(!lateConsent.ok && !lateConsent.replayed && model.state.revision == activeRevision &&
+                    model.sequence == activeSequence && model.receipts.size() == 4 &&
+                    byId(lateConsent.snapshot.sessions, fresh.sessionId).expiresAt == byId(active.snapshot.sessions, fresh.sessionId).expiresAt,
+                    "evicted consent cannot alter replacement deadline");
+            require(detail::dispatch(model, Role::Employee, revoke, 1008, noRead).ok, "fresh revocation remains available");
         });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
