@@ -282,7 +282,12 @@ Result dispatch(Model& model, Role role, const Command& supplied, std::int64_t n
         if (quality != "balanced" && quality != "quality" && quality != "performance") return finish(failure("invalid_request", "Выберите существующий профиль качества."));
         if (audio != "true" && audio != "false") return finish(failure("invalid_request", "Для звука ожидается точное значение true или false."));
         const auto existing = std::find_if(next.state.sessions.begin(), next.state.sessions.end(), [&](const Session& item) { return item.deviceId == device->id && item.userId == principal.id && active(item) && item.expiresAt > now; });
-        if (existing != next.state.sessions.end()) result.sessionId = existing->id;
+        if (existing != next.state.sessions.end()) {
+            // An existing consent is scoped to its original media options.
+            if (existing->quality != quality || existing->audio != (audio == "true"))
+                return finish(failure("conflict", "Завершите существующий сеанс перед изменением параметров медиа."));
+            result.sessionId = existing->id;
+        }
         else {
             if (now > std::numeric_limits<std::int64_t>::max() - 5 * 60 * 1000)
                 return finish(failure("exhausted", "Срок согласия выходит за допустимый диапазон времени."));
