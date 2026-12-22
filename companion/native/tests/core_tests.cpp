@@ -163,6 +163,29 @@ int main() {
             require(fresh.ok && !fresh.replayed &&
                     byId(fresh.snapshot.sessions, second.sessionId).status == "stopped", "fresh stop revokes new generation");
         });
+        test("historical stop cannot acknowledge another principal's new session", [] {
+            Core core(Mode::Demo, Role::Employee);
+            require(core.execute(command(core, "session.request", "ws-anna")).ok, "initial request");
+            const auto stop = command(core, "session.stop", "ws-anna", {}, "old-stop");
+            require(core.execute(stop).ok, "initial stop");
+            core.setRole(Role::Admin);
+            const auto next = core.execute(command(core, "session.request", "ws-anna"));
+            const auto other = core.execute(command(core, "session.request", "ws-daniel"));
+            require(next.ok && other.ok, "new requests");
+            for (const auto& id : {next.sessionId, other.sessionId})
+                require(core.execute(command(core, "session.consent", id, {{"approved", "true"}, {"demoOwnerConsent", "true"}})).ok, "explicit consent");
+            core.setRole(Role::Employee);
+            const auto stale = core.execute(stop);
+            require(!stale.ok && stale.error == "conflict", "stale stop refused");
+            core.setRole(Role::Admin);
+            require(byId(core.snapshot().sessions, next.sessionId).status == "active", "other principal unchanged");
+            core.setRole(Role::Employee);
+            require(core.execute(command(core, "session.stop", "ws-anna", {}, "fresh-stop")).ok, "fresh stop");
+            core.setRole(Role::Admin);
+            const auto state = core.snapshot();
+            require(byId(state.sessions, next.sessionId).status == "stopped", "fresh stop revokes endpoint");
+            require(byId(state.sessions, other.sessionId).status == "active", "unrelated endpoint unchanged");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
