@@ -532,6 +532,36 @@ int main() {
             const auto vmReplay = detail::dispatch(model, Role::Employee, consent, 1003, noRead);
             require(vmReplay.ok && vmReplay.replayed && byId(vmReplay.snapshot.sessions, vm.sessionId).expiresAt == deadline, "other consent receipt survives without renewal");
             require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts, "both replays preserve counters and journal");
+            const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
+            require(!expired.ok && !expired.replayed && byId(expired.snapshot.sessions, vm.sessionId).status == "stopped", "peer consent expires at original deadline");
+            const auto replayAfterExpiry = detail::dispatch(model, Role::Employee, stop, deadline, noRead);
+            require(replayAfterExpiry.ok && replayAfterExpiry.replayed && model.state.revision == revision + 1 &&
+                    model.sequence == sequence && model.receipts.size() == receipts, "peer expiry does not invalidate workstation stop receipt");
+            request.requestId = "isolated-vm-next";
+            const auto next = detail::dispatch(model, Role::Employee, request, deadline, noRead);
+            require(next.ok && next.sessionId != vm.sessionId &&
+                    byId(next.snapshot.sessions, next.sessionId).status == "pending", "peer can start a new generation after expiry");
+            const auto oldConsent = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
+            require(!oldConsent.ok && !oldConsent.replayed &&
+                    oldConsent.snapshot.revision == next.snapshot.revision &&
+                    byId(oldConsent.snapshot.sessions, next.sessionId).status == "pending", "expired peer receipt cannot authorize new generation");
+            const auto wsAgain = detail::dispatch(model, Role::Employee, stop, deadline, noRead);
+            require(wsAgain.ok && wsAgain.replayed && wsAgain.snapshot.revision == next.snapshot.revision, "new peer generation cannot invalidate workstation receipt");
+            Command freshConsent = consent;
+            freshConsent.target = next.sessionId;
+            freshConsent.requestId = "isolated-vm-next-consent";
+            const auto freshActive = detail::dispatch(model, Role::Employee, freshConsent, deadline, noRead);
+            require(freshActive.ok && byId(freshActive.snapshot.sessions, next.sessionId).status == "active", "new generation accepts explicit fresh consent");
+            const auto freshDeadline = byId(freshActive.snapshot.sessions, next.sessionId).expiresAt;
+            const auto freshRevision = model.state.revision, freshSequence = model.sequence;
+            const auto freshReceipts = model.receipts.size();
+            const auto staleAfterFresh = detail::dispatch(model, Role::Employee, consent, deadline + 1, noRead);
+            require(!staleAfterFresh.ok && !staleAfterFresh.replayed, "old consent remains denied after new generation activation");
+            const auto wsFinal = detail::dispatch(model, Role::Employee, stop, deadline + 1, noRead);
+            require(wsFinal.ok && wsFinal.replayed && byId(wsFinal.snapshot.sessions, next.sessionId).expiresAt == freshDeadline &&
+                    byId(wsFinal.snapshot.sessions, next.sessionId).status == "active", "old workstation stop cannot affect newly active VM");
+            require(model.state.revision == freshRevision && model.sequence == freshSequence && model.receipts.size() == freshReceipts,
+                    "stale consent and unrelated stop replay leave fresh authority intact");
         });
         test("local stop independent of endpoint online status", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
