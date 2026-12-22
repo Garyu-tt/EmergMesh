@@ -27,7 +27,7 @@ ASR_FIELDS = frozenset((
     "waiting_for_audio", "no_speech", "trailing_silence_seconds",
     "language_hypothesis_changed", "pending_words", "deferred_new_audio",
     "phrase_wait_seconds", "uncommitted_speech_span_seconds",
-    "waiting_for_phrase", "phrase_prefix_fallback",
+    "waiting_for_phrase", "phrase_prefix_fallback", "unrecognized_phrase_endpoint",
 ))
 
 

@@ -286,8 +286,8 @@ class LocalAgreementContext:
             intervals.append((self.start+round(a*self.rate/16000), self.start+round(b*self.rate/16000)))
         if not intervals or sum(b-a for a,b in intervals) < round(.12*self.rate):
             self._phrase_prefix_mode = False
-            if self.phrase_wait_seconds:
-                self._phrase_boundary = self.end
+            # A VAD-negative update is not proof that the retained audio
+            # contains no speech. A later longer window may recover it.
             self._previous = []
             self._decode_end = self.end
             self._new_audio_frames = 0
@@ -310,7 +310,6 @@ class LocalAgreementContext:
                 self._decode_end = self.end
                 self._new_audio_frames = 0
                 self._phrase_prefix_mode = False
-                self._phrase_boundary = self.end
                 if endpoint:
                     self._finalized_end = self.end
                 stats.update(no_speech=True, asr_model_ms=0., confirmation='no_new_speech')
@@ -323,7 +322,6 @@ class LocalAgreementContext:
             stats['uncommitted_speech_span_seconds'] = pending_s
             if endpoint:
                 self._phrase_prefix_mode = False
-                self._phrase_boundary = self.end
             elif not self._phrase_prefix_mode:
                 if pending_s < self.phrase_wait_seconds:
                     # Re-evaluate VAD on the next fresh update. No decoder call
@@ -372,7 +370,13 @@ class LocalAgreementContext:
         stats['pending_words'] = len(self._previous)
         result = self._commit(confirmed, hypothesis.language, stats)
         if result is not None:
+            if self.phrase_wait_seconds and endpoint:
+                # Advance only after real, committed text; a failed/empty
+                # decode must not fence unrecovered source audio.
+                self._phrase_boundary = self.end
             self.last_diagnostics = result.diagnostics
+        elif self.phrase_wait_seconds and endpoint and pending_s > 0:
+            stats['unrecognized_phrase_endpoint'] = True
         return result
 
     def process(self, frame, language, decode, vad, *, final=False):

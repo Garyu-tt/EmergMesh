@@ -109,6 +109,39 @@ class PhraseFirstTests(unittest.TestCase):
         self.assertEqual(dec.call_count,2)
         self.assertEqual(second.frame.source_start_frame,first.frame.source_start_frame+first.frame.frames)
 
+    def test_later_vad_recovery_does_not_discard_retained_speech(self):
+        c=LocalAgreementContext(phrase_wait_seconds=3.2,endpoint_silence_seconds=.4)
+        dec=mock.Mock(return_value=hyp(('Да.',.1,.7)))
+        detector=mock.Mock(side_effect=[[],[{'start':0,'end':round(.8*RATE)}]])
+        self.assertIsNone(c.process(packet(0,1.,0),'ru',dec,detector))
+        result=c.process(packet(1.,.6,1,0),'ru',dec,detector)
+        self.assertEqual(result.text,'Да.')
+        self.assertEqual(result.frame.source_start_frame,0)
+        self.assertEqual(dec.call_count,1)
+
+    def test_decoder_exception_before_endpoint_commit_can_retry_same_audio(self):
+        c=LocalAgreementContext(phrase_wait_seconds=3.2,endpoint_silence_seconds=.4)
+        dec=mock.Mock(side_effect=[RuntimeError('transient decoder failure'),hyp(('Да.',.1,.7))])
+        self.assertIsNone(c.process(packet(0,1.,0),'ru',dec,vad))
+        with self.assertRaises(RuntimeError):
+            c.process(packet(1.,.6,1,0),'ru',dec,vad)
+        result=c.process(None,'ru',dec,vad,final=True)
+        self.assertEqual(result.text,'Да.')
+        self.assertEqual(dec.call_count,2)
+        self.assertIsNone(c.process(None,'ru',dec,vad,final=True))
+
+    def test_empty_endpoint_can_recover_on_next_fresh_update(self):
+        c=LocalAgreementContext(phrase_wait_seconds=3.2,endpoint_silence_seconds=.4)
+        dec=mock.Mock(side_effect=[hyp(),hyp(('Да.',.1,.7))])
+        self.assertIsNone(c.process(packet(0,1.,0),'ru',dec,vad))
+        self.assertIsNone(c.process(packet(1.,.6,1,0),'ru',dec,vad))
+        self.assertTrue(c.last_diagnostics['unrecognized_phrase_endpoint'])
+        result=c.process(packet(1.6,.6,2,0),'ru',dec,vad)
+        self.assertEqual(result.text,'Да.')
+        self.assertEqual(dec.call_count,2)
+        self.assertIsNone(c.process(packet(2.2,.6,3,0),'ru',dec,vad))
+        self.assertEqual(dec.call_count,2)
+
     def test_bounds_and_legacy_mode(self):
         for x in (True,-1,.5,4.1,float('nan')):
             with self.assertRaises(ValueError): LocalAgreementContext(phrase_wait_seconds=x)
