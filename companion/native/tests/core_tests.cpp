@@ -460,6 +460,40 @@ int main() {
             core.setRole(Role::Employee); const auto stop = core.execute(command(core, "session.stop", "ws-anna")); require(stop.ok, "owner stops all endpoint sessions");
             for (const auto& session : stop.snapshot.sessions) if (session.deviceId == "ws-anna") require(session.status == "stopped", "all sessions stopped");
         });
+        test("endpoint revocation invalidates receipts of every requester", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "multi-request";
+            const auto employee = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            const auto admin = detail::dispatch(model, Role::Admin, request, 1001, noRead);
+            require(employee.ok && admin.ok && employee.sessionId != admin.sessionId, "two requesters have independent receipts");
+            Command consent; consent.action = "session.consent"; consent.target = employee.sessionId;
+            consent.requestId = "multi-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto accepted = detail::dispatch(model, Role::Employee, consent, 1002, noRead);
+            require(accepted.ok && byId(accepted.snapshot.sessions, employee.sessionId).status == "active", "employee active before stop");
+            Command stop; stop.action = "session.stop"; stop.target = admin.sessionId; stop.requestId = "multi-stop";
+            const auto stopped = detail::dispatch(model, Role::Admin, stop, 1003, noRead);
+            require(stopped.ok && stopped.resourceId == "ws-anna", "session-addressed stop resolves endpoint");
+            require(byId(model.state.sessions, employee.sessionId).status == "stopped" &&
+                    byId(model.state.sessions, admin.sessionId).status == "stopped", "both generations revoked");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto generation = model.generations.at("ws-anna");
+            for (const auto role : {Role::Employee, Role::Admin}) {
+                const auto stale = detail::dispatch(model, role, request, 1004, noRead);
+                require(!stale.ok && !stale.replayed && stale.error == "conflict", "old request cannot revive either requester");
+            }
+            const auto staleConsent = detail::dispatch(model, Role::Employee, consent, 1004, noRead);
+            require(!staleConsent.ok && !staleConsent.replayed, "old consent cannot revive stopped session");
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts &&
+                    model.generations.at("ws-anna") == generation, "all refused replays preserve state");
+            request.requestId = "multi-fresh";
+            const auto fresh = detail::dispatch(model, Role::Admin, request, 1005, noRead);
+            require(fresh.ok && byId(fresh.snapshot.sessions, fresh.sessionId).status == "pending" &&
+                    byId(fresh.snapshot.sessions, fresh.sessionId).generation == generation, "new request needs fresh consent");
+            const auto oldStop = detail::dispatch(model, Role::Admin, stop, 1006, noRead);
+            require(!oldStop.ok && !oldStop.replayed && oldStop.error == "conflict" &&
+                    oldStop.snapshot.revision == fresh.snapshot.revision, "historical stop does not acknowledge fresh request");
+        });
         test("local stop independent of endpoint online status", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(result.ok, "initial request");
