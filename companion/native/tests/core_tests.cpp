@@ -302,10 +302,29 @@ int main() {
             require(reused.ok && reused.sessionId == boundary.sessionId &&
                     byId(reused.snapshot.sessions, boundary.sessionId).expiresAt == max,
                     "existing pending request does not extend deadline or overflow");
+            const auto replayedPending = detail::dispatch(pendingBoundary, Role::Employee, duplicate, max - 1, noRead);
+            require(replayedPending.ok && replayedPending.replayed &&
+                    replayedPending.sessionId == boundary.sessionId &&
+                    byId(replayedPending.snapshot.sessions, boundary.sessionId).expiresAt == max,
+                    "pending reuse receipt preserves the original deadline");
             const auto beforeExpiry = detail::project(pendingBoundary, Role::Employee, max - 1);
             require(byId(beforeExpiry.sessions, boundary.sessionId).status == "pending", "pending survives until maximum deadline");
             const auto atExpiry = detail::project(pendingBoundary, Role::Employee, max);
             require(byId(atExpiry.sessions, boundary.sessionId).status == "stopped", "pending expires at maximum timestamp");
+            const auto expiredRevision = pendingBoundary.state.revision;
+            const auto expiredSequence = pendingBoundary.sequence;
+            const auto expiredReceipts = pendingBoundary.receipts.size();
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                const auto expiredPending = detail::dispatch(pendingBoundary, Role::Employee, duplicate, max, noRead);
+                require(!expiredPending.ok && expiredPending.error == "conflict" && !expiredPending.replayed &&
+                        byId(expiredPending.snapshot.sessions, boundary.sessionId).status == "stopped",
+                        "expired pending reuse receipt is refused repeatedly");
+                require(pendingBoundary.state.revision == expiredRevision &&
+                        pendingBoundary.sequence == expiredSequence &&
+                        pendingBoundary.receipts.size() == expiredReceipts &&
+                        pendingBoundary.state.sessions.size() == 1,
+                        "expired replay cannot mutate the model");
+            }
             consent.input["approved"] = "false";
             require(detail::dispatch(model, Role::Employee, consent, max - pendingMs, noRead).ok, "decline still permitted");
 
