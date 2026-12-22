@@ -161,6 +161,23 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(value.convert('Вітаю').stressed_text, 'Віта́ю')
         self.assertEqual(observed, ['Віта́ю'])
 
+    def test_dictionary_membership_failure_is_structured_and_recoverable(self):
+        class FailingDictionary:
+            def __contains__(self, word):
+                raise RuntimeError('private fixture text')
+        observed = []
+        value = engine(phonemizer=lambda text, **kw: observed.append(text) or 'pa!')
+        value.dictionary = FailingDictionary()
+        with self.assertRaises(front.FrontendError) as found:
+            value.convert('Вітаю')
+        self.assertEqual(found.exception.code, 'stress_model_failed')
+        self.assertEqual(found.exception.diagnostics['error_type'], 'RuntimeError')
+        self.assertNotIn('private fixture text', str(found.exception))
+        self.assertEqual(observed, [])
+        value.dictionary = {'Вітаю'}
+        self.assertEqual(value.convert('Вітаю').stressed_text, 'Віта́ю')
+        self.assertEqual(observed, ['Віта́ю'])
+
     def test_missing_local_resource_fails_before_network_or_neural_import(self):
         real_import = __import__
         def guarded_import(name, *args, **kwargs):
