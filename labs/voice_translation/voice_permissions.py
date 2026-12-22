@@ -279,14 +279,15 @@ class OperatorVoicePermissions:
                     or grant.lifetime_seconds > self.grant_seconds):
                 return 'unavailable'
             key = self._key(grant.binding.speaker_id, grant.binding.direction)
-            if key in self._pending_revocations:
+            if key in self._pending_revocations or key in self._observed_revocations:
                 return 'revoked'
             try:
                 values = self._ledger(read_only=True)
             except (ValueError, OSError):
-                # A confirmed local withdrawal remains a withdrawal even if
-                # durable storage fails while this check is in progress.
-                return 'revoked' if key in self._pending_revocations else 'unavailable'
+                # A confirmed local or previously observed durable withdrawal
+                # remains a withdrawal when private storage becomes unavailable.
+                return ('revoked' if key in self._pending_revocations or key in self._observed_revocations
+                        else 'unavailable')
             # A local withdrawal may arrive while waiting for or reading the
             # durable ledger. Recheck the immediate process-local fence.
             if key in values or key in self._pending_revocations:

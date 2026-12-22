@@ -142,7 +142,7 @@ class PermissionTests(unittest.TestCase):
                     ledger.write_text(json.dumps({'schema': 'emergmesh.voice_revocations.v1',
                                                   'revoked': []}))
                     ledger.chmod(0o600)
-                self.assertEqual(self.policy.check(grant), 'unavailable')
+                self.assertEqual(self.policy.check(grant), 'revoked')
                 self.assertEqual(self.policy.check(other_grant), 'unavailable')
                 with self.assertRaises(ValueError):
                     writer.revoke('other', 'incoming')
@@ -151,6 +151,19 @@ class PermissionTests(unittest.TestCase):
                 self.assertEqual(self.policy.check(grant), 'revoked')
                 # Failed persistence must leave the durable ledger untouched.
                 self.assertEqual(ledger.read_bytes(), saved)
+
+    def test_observed_external_withdrawal_survives_storage_failure(self):
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        writer = OperatorVoicePermissions(self.path)
+        writer.revoke('operator', 'outgoing')
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        # The reader has independently observed the durable withdrawal,
+        # but has never issued a local deny for this speaker.
+        with mock.patch.object(self.policy, '_read_ledger', side_effect=OSError('synthetic disk failure')):
+            self.assertEqual(self.policy.check(grant), 'revoked')
+            self.assertEqual(self.policy.check(other), 'unavailable')
+        self.assertEqual(self.policy.check(other), 'authorized')
 
     def test_in_process_deny_during_ledger_read_fences_current_check(self):
         grant = self.grant()
@@ -195,12 +208,14 @@ class PermissionTests(unittest.TestCase):
         self.path.write_text(json.dumps(self.value))
         policy = OperatorVoicePermissions(self.path)
         grant = self.grant(policy)
+        other_grant = self.grant(policy, speaker="other", direction="incoming")
         other = OperatorVoicePermissions(self.path)
         other.revoke('operator', 'outgoing')
         self.assertEqual(policy.check(grant), 'revoked')
         directory.chmod(0o755)
         with self.subTest(change='permissions'):
-            self.assertEqual(policy.check(grant), 'unavailable')
+            self.assertEqual(policy.check(grant), 'revoked')
+            self.assertEqual(policy.check(other_grant), 'unavailable')
         directory.chmod(0o700)
         saved = directory.with_name('ledger-saved')
         directory.rename(saved)
@@ -208,7 +223,8 @@ class PermissionTests(unittest.TestCase):
             directory.mkdir(mode=0o700)
             try:
                 with self.subTest(change='replacement'):
-                    self.assertEqual(policy.check(grant), 'unavailable')
+                    self.assertEqual(policy.check(grant), 'revoked')
+                    self.assertEqual(policy.check(other_grant), 'unavailable')
                     with self.assertRaises(ConsentRequired):
                         self.grant(policy)
                     self.assertFalse((directory / 'revocations.json').exists())
@@ -221,7 +237,8 @@ class PermissionTests(unittest.TestCase):
             directory.symlink_to(alternate, target_is_directory=True)
             try:
                 with self.subTest(change='redirect'):
-                    self.assertEqual(policy.check(grant), 'unavailable')
+                    self.assertEqual(policy.check(grant), 'revoked')
+                    self.assertEqual(policy.check(other_grant), 'unavailable')
                     self.assertEqual(list(alternate.iterdir()), [])
             finally:
                 directory.unlink()
@@ -347,6 +364,7 @@ class PermissionTests(unittest.TestCase):
 
     def test_dangling_ledger_redirect_fails_closed_for_existing_authority(self):
         grant = self.grant()
+        other_grant = self.grant(speaker="other", direction="incoming")
         other = OperatorVoicePermissions(self.path)
         other.revoke('operator', 'outgoing')
         ledger = self.root / 'revocations.json'
@@ -354,7 +372,8 @@ class PermissionTests(unittest.TestCase):
         saved = ledger.read_bytes()
         ledger.unlink()
         ledger.symlink_to(self.root / 'missing-ledger.json')
-        self.assertEqual(self.policy.check(grant), 'unavailable')
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(self.policy.check(other_grant), 'unavailable')
         with self.assertRaises(ConsentRequired):
             self.grant()
         with self.assertRaises(ValueError):
