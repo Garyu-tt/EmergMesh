@@ -244,9 +244,19 @@ class OperatorVoicePermissions:
 
     def _ledger(self, *, read_only=False, add=None):
         with self._locked() as revalidate:
-            values = self._read_ledger()
-            # Reject stale snapshots if the lock or directory changed while reading.
-            revalidate()
+            def read_revalidated():
+                snapshot = self._read_ledger()
+                try:
+                    revalidate()
+                except (ValueError, OSError):
+                    # The snapshot cannot authorize anyone once serialization
+                    # fails. Still fence configured routes seen withdrawn in
+                    # the validated private file, even if storage rolls back.
+                    self._observe_known_withdrawals(snapshot)
+                    raise
+                return snapshot
+
+            values = read_revalidated()
             # Revocations are append-only for this authority. A valid-looking
             # older snapshot (or deletion) must not undo observed withdrawals.
             if not self._observed_revocations.issubset(values):
@@ -270,8 +280,7 @@ class OperatorVoicePermissions:
                     revalidate()
                     # Refuse to overwrite a changed ledger even if a writer
                     # outside the lock protocol left the lock inode intact.
-                    current = self._read_ledger()
-                    revalidate()
+                    current = read_revalidated()
                     if current != previous:
                         self._observe_known_withdrawals(current)
                         raise ValueError('durable revocation ledger changed before publish')
@@ -294,8 +303,7 @@ class OperatorVoicePermissions:
                     os.close(directory_fd)
                 # Do not acknowledge a withdrawal if the published ledger
                 # was replaced or rolled back during directory synchronization.
-                current = self._read_ledger()
-                revalidate()
+                current = read_revalidated()
                 if current != values:
                     self._observe_known_withdrawals(current)
                     raise ValueError('durable revocation ledger changed during sync')
