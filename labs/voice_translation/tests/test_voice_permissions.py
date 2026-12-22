@@ -541,6 +541,34 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(self.policy.check(grant), 'authorized')
 
 
+    def test_ledger_appearing_after_absence_sample_is_not_ignored(self):
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        ledger = self.policy.revocations_path
+        replacement = ledger.with_name('incoming-ledger.json')
+        replacement.write_text(json.dumps({'schema': 'emergmesh.voice_revocations.v1',
+                                           'revoked': [self.policy._key('operator', 'outgoing')]}))
+        replacement.chmod(0o600)
+        real_lstat = Path.lstat
+        injected = False
+
+        def appear_after_missing(path):
+            nonlocal injected
+            if path == ledger and not injected:
+                try:
+                    return real_lstat(path)
+                except FileNotFoundError:
+                    injected = True
+                    replacement.replace(ledger)
+                    raise
+            return real_lstat(path)
+
+        with mock.patch.object(Path, 'lstat', appear_after_missing):
+            self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertTrue(injected)
+        self.assertEqual(self.policy.check(other), 'authorized')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+
     def test_dangling_ledger_redirect_fails_closed_for_existing_authority(self):
         grant = self.grant()
         other_grant = self.grant(speaker="other", direction="incoming")

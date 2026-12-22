@@ -225,7 +225,14 @@ class OperatorVoicePermissions:
         try:
             self.revocations_path.lstat()
         except FileNotFoundError:
-            return set()
+            # A writer outside the lock protocol may publish between the
+            # absence sample and our decision. Sample again before treating
+            # a missing ledger as an empty one; a now-present file must be
+            # validated normally, including redirects and private metadata.
+            try:
+                self.revocations_path.lstat()
+            except FileNotFoundError:
+                return set()
         value = _strict_json(_private_file(self.revocations_path, 524288))
         if (not isinstance(value, dict) or set(value) != {'schema', 'revoked'}
                 or value['schema'] != 'emergmesh.voice_revocations.v1'
