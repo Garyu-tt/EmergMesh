@@ -235,7 +235,8 @@ Result dispatch(Model& model, Role role, const Command& supplied, std::int64_t n
     const auto* currentSession = find(model.state.sessions, command.target);
     const auto* currentDevice = find(model.state.devices, currentSession ? currentSession->deviceId : command.target);
     if (requirement(command.action) && currentDevice && currentDevice->status == "offline" && command.action != "session.stop") return finish(failure("unavailable", "Устройство недоступно в демонстрационной модели."));
-    const std::string receiptKey = principal.id + ":" + command.requestId;
+    // Length-prefix the principal: both identity and request IDs may contain colons.
+    const std::string receiptKey = std::to_string(principal.id.size()) + ":" + principal.id + command.requestId;
     const auto print = fingerprint(command);
     if (!command.requestId.empty()) {
         const auto receipt = model.receipts.find(receiptKey);
