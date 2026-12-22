@@ -870,6 +870,48 @@ class OptionalTransportTests(unittest.TestCase):
                                          (cancelled, 2, 0, 9000, 77, 312))
                         fresh.close.assert_called_once()
 
+    def test_receiver_reset_preserves_peer_decoder_and_sequence(self):
+        for cancelled, peer in (("incoming", "outgoing"), ("outgoing", "incoming")):
+            for channels in (1, 2):
+                with self.subTest(cancelled=cancelled, channels=channels):
+                    def wire(direction, epoch, seq, start, skip):
+                        source = packet(tone(960, channels=channels), channels=channels,
+                                        direction=direction, epoch=epoch, seq=seq, start=start)
+                        return (tc.MAGIC + encode_packet(source)[:HEADER.size]
+                                + tc.TRIM.pack(648, skip) + b"\x01")
+
+                    old, live, fresh = (mock.Mock() for _ in range(3))
+                    for decoder in (old, live, fresh):
+                        decoder.decode.return_value = bytes(1920 * channels)
+                    with mock.patch.object(tc, "OpusDecoder",
+                                           side_effect=[old, live, fresh]) as factory, tc.WireCodec("opus") as rx:
+                        rx.decode(wire(cancelled, 1, 0, 0, 312))
+                        rx.decode(wire(peer, 1, 0, 2000, 312))
+                        state = rx._directions[peer]
+                        before = vars(state).copy()
+                        rx.reset(cancelled, 2)
+                        old.close.assert_called_once()
+                        with self.assertRaisesRegex(ValueError, "stale"):
+                            rx.decode(wire(cancelled, 1, 1, 648, 0))
+                        self.assertIs(rx._directions[peer], state)
+                        self.assertEqual(vars(state), before)
+                        live.close.assert_not_called()
+                        old.decode.assert_called_once()
+                        self.assertEqual(factory.call_count, 2)
+                        result = rx.decode(wire(peer, 1, 1, 2648, 0))
+                        self.assertEqual((result.direction, result.epoch, result.frame.sequence,
+                                          result.frame.source_start_frame, result.frame.frames),
+                                         (peer, 1, 1, 2648, 648))
+                        result = rx.decode(wire(cancelled, 2, 0, 9000, 312))
+                        self.assertEqual((result.epoch, result.frame.sequence,
+                                          result.frame.source_start_frame), (2, 0, 9000))
+                        self.assertEqual(live.decode.call_count, 2)
+                        self.assertEqual(factory.call_count, 3)
+                        live.close.assert_not_called()
+                        fresh.close.assert_not_called()
+                    live.close.assert_called_once()
+                    fresh.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
