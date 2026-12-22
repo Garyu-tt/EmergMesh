@@ -832,6 +832,33 @@ int main() {
                     "current consent still replays without mutation");
             require(detail::dispatch(model, Role::Employee, revoke, 1008, noRead).ok, "fresh revocation remains available");
         });
+        test("dispatch at exact expiry rejects old consent", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "direct-expiry-request";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending before expiry");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "direct-expiry-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto accepted = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(accepted.ok, "active before expiry");
+            const auto deadline = byId(accepted.snapshot.sessions, pending.sessionId).expiresAt;
+            // No polling between acceptance and expiry.
+            const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
+            require(!expired.ok && !expired.replayed && expired.error == "denied", "first expired consent refused");
+            require(byId(expired.snapshot.sessions, pending.sessionId).status == "stopped", "expiry applied by dispatch");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            for (const auto& cmd : {request, consent}) {
+                const auto replay = detail::dispatch(model, Role::Employee, cmd, deadline, noRead);
+                require(!replay.ok && !replay.replayed, "expired receipt cannot replay");
+                require(model.state.revision == revision && model.sequence == sequence &&
+                        model.receipts.size() == receipts, "repeat refusal is atomic");
+            }
+            request.requestId = "direct-expiry-fresh";
+            const auto fresh = detail::dispatch(model, Role::Employee, request, deadline, noRead);
+            require(fresh.ok && fresh.sessionId != pending.sessionId &&
+                    byId(fresh.snapshot.sessions, fresh.sessionId).status == "pending", "fresh consent required");
+        });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "session before exhaustion");
