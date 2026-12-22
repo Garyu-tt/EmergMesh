@@ -302,6 +302,41 @@ int main() {
             core.setRole(Role::Employee); const auto stop = core.execute(command(core, "session.stop", "ws-anna")); require(stop.ok, "owner stops all endpoint sessions");
             for (const auto& session : stop.snapshot.sessions) if (session.deviceId == "ws-anna") require(session.status == "stopped", "all sessions stopped");
         });
+        test("session request receipts are isolated by principal and fingerprint", [] {
+            std::int64_t now = 100000;
+            Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto employeeCommand = command(core, "session.request", "ws-anna",
+                {{"audio", "false"}, {"quality", "balanced"}}, "shared-request-id");
+            const auto employee = core.execute(employeeCommand);
+            require(employee.ok && !employee.replayed, "employee request accepted");
+            core.setRole(Role::Admin);
+            const auto adminCommand = command(core, "session.request", "ws-anna",
+                {{"audio", "true"}, {"quality", "performance"}}, "shared-request-id");
+            const auto admin = core.execute(adminCommand);
+            require(admin.ok && !admin.replayed && admin.sessionId != employee.sessionId,
+                    "same request ID under another principal creates an independent session");
+            const auto revision = admin.snapshot.revision;
+            auto changed = adminCommand;
+            changed.input["audio"] = "false";
+            const auto conflict = core.execute(changed);
+            require(!conflict.ok && !conflict.replayed && conflict.error == "conflict",
+                    "same principal cannot reuse ID with different media options");
+            const auto replay = core.execute(adminCommand);
+            require(replay.ok && replay.replayed && replay.sessionId == admin.sessionId,
+                    "administrator receipt retained");
+            require(replay.snapshot.revision == revision &&
+                    byId(replay.snapshot.sessions, admin.sessionId).audio &&
+                    byId(replay.snapshot.sessions, admin.sessionId).quality == "performance",
+                    "conflict and replay leave media options intact");
+            core.setRole(Role::Employee);
+            const auto employeeReplay = core.execute(employeeCommand);
+            require(employeeReplay.ok && employeeReplay.replayed &&
+                    employeeReplay.sessionId == employee.sessionId,
+                    "employee receipt remains independently addressable");
+            const auto& own = byId(employeeReplay.snapshot.sessions, employee.sessionId);
+            require(!own.audio && own.quality == "balanced" && own.status == "pending",
+                    "other principal cannot alter employee consent or media options");
+        });
         test("local stop independent of endpoint online status", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(result.ok, "initial request");
