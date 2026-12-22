@@ -199,7 +199,10 @@ class UkrainianTextEngine:
                 if any('Abbr=Yes' in (item.get('feats') or '').split('|') for item in analyses):
                     raise FrontendError('abbreviation_verbalization_unsupported', offset=begin)
                 base_word = word.replace(ACUTE, '')
-                known = any(form in self.dictionary for form in (base_word, base_word.lower(), base_word.title()))
+                try:
+                    known = any(form in self.dictionary for form in (base_word, base_word.lower(), base_word.title()))
+                except Exception as exc:
+                    raise FrontendError('stress_model_failed', error_type=type(exc).__name__) from None
                 if len(base_word) > 1 and base_word.isupper() and not known:
                     raise FrontendError('abbreviation_verbalization_unsupported', offset=begin)
                 if ACUTE in word:
