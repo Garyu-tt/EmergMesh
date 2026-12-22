@@ -1,7 +1,7 @@
 import unittest
 
 from labs.voice_translation.audio import PCMFrame, SAMPLE_RATES
-from labs.voice_translation.protocol import AudioPacket, HEADER, MAX_CONTROL_DEPTH, decode_control, decode_packet, encode_packet, validate_config
+from labs.voice_translation.protocol import AudioPacket, HEADER, MAX_CONTROL_DEPTH, MAX_JSON, decode_control, decode_packet, encode_packet, validate_config
 
 
 class ProtocolTests(unittest.TestCase):
@@ -81,6 +81,31 @@ class ProtocolTests(unittest.TestCase):
                 decode_control(raw)
         self.assertEqual(decode_control(r'{"\ud83d\ude00":["\ud83d\ude03","Україна"]}'),
                          {"😀": ["😃", "Україна"]})
+
+    def test_control_size_is_measured_in_utf8_octets(self):
+        for char in ("a", "ї", "界", "😀"):
+            prefix, suffix = '{"x":"', '"}'
+            width = len(char.encode("utf-8"))
+            count, remainder = divmod(MAX_JSON - len(prefix) - len(suffix), width)
+            payload = char * count + "a" * remainder
+            for extra in ("", "a"):
+                raw = prefix + payload + extra + suffix
+                with self.subTest(width=width, extra=bool(extra)):
+                    self.assertEqual(len(raw.encode("utf-8")), MAX_JSON + len(extra))
+                    if extra:
+                        with self.assertRaises(ValueError):
+                            decode_control(raw)
+                    else:
+                        self.assertEqual(decode_control(raw), {"x": payload})
+
+    def test_control_duplicate_keys_after_unescaping_at_any_depth(self):
+        for raw in (r'{"epoch":1,"\u0065poch":2}',
+                    r'{"outer":[{"a":0,"\u0061":1}]}',
+                    r'{"😀":1,"\ud83d\ude00":2}'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                decode_control(raw)
+        self.assertEqual(decode_control(r'{"a":1,"outer":{"\u0061":2},"A":3}'),
+                         {"a": 1, "outer": {"a": 2}, "A": 3})
 
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
