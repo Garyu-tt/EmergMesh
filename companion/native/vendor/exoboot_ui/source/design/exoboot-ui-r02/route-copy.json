@@ -1,0 +1,19 @@
+{
+  "EXO_ROOT_HOME":{"ru":"Главная"},
+  "EXO_ROOT_BOOT":{"ru":"Загрузка"},
+  "EXO_ROOT_DEVICE":{"ru":"Устройство"},
+  "EXO_ROOT_CONNECTIONS":{"ru":"Подключения"},
+  "EXO_ROOT_SETTINGS":{"ru":"Настройки"},
+  "EXO_PAGE_ABOUT":{"ru":"О платформе","ruDescription":"Версия и сведения о проекте","icon":"about","webView":"about","availability":"local-presentation"},
+  "EXO_PAGE_BOOT":{"ru":"Менеджер загрузки","ruDescription":"Системы и загрузочные профили","icon":"boot-manager","webView":"unavailable","availability":"requires-boot-provider"},
+  "EXO_PAGE_TOOLS":{"ru":"Накопители","ruDescription":"SD-карта, eMMC и emuMMC","icon":"storage","webView":"unavailable","availability":"requires-storage-provider"},
+  "EXO_PAGE_HARDWARE":{"ru":"Оборудование","ruDescription":"Процессор, память и телеметрия","icon":"hardware","webView":"telemetry","availability":"cached-telemetry"},
+  "EXO_PAGE_SETUP":{"ru":"Система","ruDescription":"Оформление и настройки интерфейса","icon":"setup","webView":"settings","availability":"local-presentation"},
+  "EXO_PAGE_VIRTUAL":{"ru":"Виртуальная платформа","ruDescription":"Образы, устройства и среда исполнения","icon":"virtual","webView":"unavailable","availability":"requires-virtual-media-provider"},
+  "EXO_PAGE_USB":{"ru":"Интерфейсы","ruDescription":"USB и беспроводные подключения","icon":"usb","webView":"session","availability":"status-observer"},
+  "EXO_PAGE_MANAGEMENT":{"ru":"Удалённое управление","ruDescription":"Встроенная консоль IPMI и ввод","icon":"ipmi","webView":"remote","availability":"gateway-capabilities"},
+  "EXO_PAGE_MAINTENANCE":{"ru":"Обслуживание","ruDescription":"Обновления и восстановление","icon":"maintenance","webView":"unavailable","availability":"requires-desktop-updater"},
+  "EXO_PAGE_DIAGNOSTICS":{"ru":"Диагностика","ruDescription":"Измерения, история и экспорт","icon":"diagnostics","webView":"telemetry","availability":"cached-telemetry"},
+  "EXO_PAGE_SECURITY":{"ru":"Безопасность","ruDescription":"Разрешения и доверенные подключения","icon":"security","webView":"security","availability":"requires-pairing-provider"},
+  "EXO_PAGE_POWER":{"ru":"Питание","ruDescription":"Перезапуск и выключение с подтверждением","icon":"power","webView":"power","availability":"gateway-capabilities"}
+}

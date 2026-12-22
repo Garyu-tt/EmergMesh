@@ -1,0 +1,49 @@
+name: Companion native
+on:
+  pull_request:
+    paths: ['companion/native/**', '.github/workflows/companion-native.yml']
+  push:
+    branches: ['companion/native-win32-20261218', main]
+    paths: ['companion/native/**', '.github/workflows/companion-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: companion-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure portable libraries
+        run: cmake -S companion/native -B build/native -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build/native --parallel 2
+      - name: Test Core and Shared UI
+        run: ctest --test-dir build/native --output-on-failure
+      - name: Verify preferred vector and token sources
+        run: python3 companion/native/vendor/exoboot_ui/source/regenerate.py --check
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native x64 application and installer
+        run: cmake -S companion/native -B build/native -A x64 -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build/native --config Release --parallel 2
+      - name: Run native library tests
+        run: ctest --test-dir build/native -C Release --output-on-failure
+      - name: Exercise the native window
+        shell: pwsh
+        run: ./companion/native/tests/run_native_ui.ps1 -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/native-ui-results.json
+      - name: Exercise install, repair and uninstall
+        shell: pwsh
+        run: ./companion/native/tests/installer_smoke.ps1 -SetupPath ./build/native/Release/EmergMeshSetup.exe -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/installer-results.json
+      - name: Package native artifacts
+        run: python companion/native/scripts/package.py build/native/Release dist/native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EmergMesh-Companion-Windows-x64
+          path: dist/native/*
+          if-no-files-found: error
