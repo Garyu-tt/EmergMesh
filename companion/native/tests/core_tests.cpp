@@ -460,6 +460,33 @@ int main() {
             core.setRole(Role::Employee); const auto stop = core.execute(command(core, "session.stop", "ws-anna")); require(stop.ok, "owner stops all endpoint sessions");
             for (const auto& session : stop.snapshot.sessions) if (session.deviceId == "ws-anna") require(session.status == "stopped", "all sessions stopped");
         });
+        test("endpoint revocation isolates another active device and its receipts", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "isolated-ws";
+            const auto ws = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            request.target = "vm-anna"; request.requestId = "isolated-vm";
+            const auto vm = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(ws.ok && vm.ok && ws.sessionId != vm.sessionId, "two independent endpoints");
+            Command consent; consent.action = "session.consent"; consent.target = vm.sessionId;
+            consent.requestId = "isolated-vm-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto approved = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(approved.ok && byId(approved.snapshot.sessions, vm.sessionId).status == "active", "VM consent active");
+            const auto generation = model.generations.at("vm-anna");
+            const auto deadline = byId(approved.snapshot.sessions, vm.sessionId).expiresAt;
+            Command stop; stop.action = "session.stop"; stop.target = ws.sessionId; stop.requestId = "isolated-ws-stop";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1002, noRead);
+            require(stopped.ok && stopped.resourceId == "ws-anna" && byId(stopped.snapshot.sessions, ws.sessionId).status == "stopped", "session-target stop revokes workstation");
+            require(byId(stopped.snapshot.sessions, vm.sessionId).status == "active" &&
+                    byId(stopped.snapshot.sessions, vm.sessionId).expiresAt == deadline &&
+                    model.generations.at("vm-anna") == generation, "other endpoint untouched");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto replay = detail::dispatch(model, Role::Employee, stop, 1003, noRead);
+            require(replay.ok && replay.replayed, "other active endpoint cannot block stop replay");
+            const auto vmReplay = detail::dispatch(model, Role::Employee, consent, 1003, noRead);
+            require(vmReplay.ok && vmReplay.replayed && byId(vmReplay.snapshot.sessions, vm.sessionId).expiresAt == deadline, "other consent receipt survives without renewal");
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts, "both replays preserve counters and journal");
+        });
         test("local stop independent of endpoint online status", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(result.ok, "initial request");
