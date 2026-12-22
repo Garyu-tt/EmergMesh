@@ -18,6 +18,7 @@ MAGIC = b"EMV2"
 HEADER = struct.Struct("!4sBBHIIIQQdd")
 MAX_PACKET = 65536
 MAX_JSON = 8192
+MAX_CONTROL_DEPTH = 64  # Count the root object as depth one.
 DIRECTIONS = ("incoming", "outgoing")
 LANGUAGES = ("ru", "uk", "en")
 
@@ -40,6 +41,8 @@ class AudioPacket:
 def encode_packet(packet: AudioPacket) -> bytes:
     if packet.direction not in DIRECTIONS:
         raise ValueError("invalid direction")
+    if type(packet.rendered) is not bool:
+        raise ValueError("rendered must be boolean")
     f = packet.frame
     integer(packet.epoch, "epoch")
     integer(f.sequence, "sequence")
@@ -84,10 +87,35 @@ def decode_control(text: str) -> dict:
                 raise ValueError("duplicate control key")
             result[key] = value
         return result
-    value = json.loads(text, object_pairs_hook=unique,
-                       parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
+    def finite_float(token):
+        number = float(token)
+        if not math.isfinite(number):
+            raise ValueError("nonfinite JSON")
+        return number
+    try:
+        value = json.loads(text, object_pairs_hook=unique, parse_float=finite_float,
+                           parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
+    except RecursionError as error:
+        raise ValueError("control JSON nesting exceeds parser limit") from error
     if not isinstance(value, dict):
         raise ValueError("control must be an object")
+    pending = [(value, 1)]
+    while pending:
+        container, depth = pending.pop()
+        if depth > MAX_CONTROL_DEPTH:
+            raise ValueError("control JSON nesting exceeds protocol limit")
+        # JSON escapes can decode to lone UTF-16 surrogates even though
+        # the original wire text is valid UTF-8. Reject strings that cannot
+        # be encoded as UTF-8, including object member names.
+        children = container.values() if isinstance(container, dict) else container
+        if isinstance(container, dict):
+            for key in container:
+                key.encode("utf-8")
+        for child in children:
+            if isinstance(child, str):
+                child.encode("utf-8")
+            elif isinstance(child, (dict, list)):
+                pending.append((child, depth + 1))
     return value
 
 

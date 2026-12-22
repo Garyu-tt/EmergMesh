@@ -122,6 +122,8 @@ def resample_frame(frame: PCMFrame, target_rate: int, *, mono: bool = False) -> 
     avoid restarting the polyphase filter at each transport packet boundary.
     source_start_frame remains a position in the original capture stream.
     """
+    if type(mono) is not bool:
+        raise ValueError("mono must be an explicit boolean")
     channels = 1 if mono else frame.channels
     _format(target_rate, channels)
     if frame.sample_rate == target_rate and channels == frame.channels:
@@ -165,7 +167,8 @@ class StreamingSegmenter:
                 and 20 <= min_voice_ms <= target_ms and 0 <= preroll_ms < target_ms - min_voice_ms
                 and 0 <= context_ms <= preroll_ms):
             raise ValueError("invalid segmentation bounds")
-        if not (0 < noise_floor <= 0.05 and 1 < threshold_ratio <= 8):
+        if not (finite_number(noise_floor) and finite_number(threshold_ratio)
+                and 0 < noise_floor <= 0.05 and 1 < threshold_ratio <= 8):
             raise ValueError("invalid adaptive threshold")
         self.target_ms, self.max_ms = target_ms, max_ms
         self.pause_ms, self.min_voice_ms = pause_ms, min_voice_ms
@@ -306,7 +309,7 @@ class AdaptiveNoiseSuppressor:
     """
 
     def __init__(self, *, max_attenuation_db: float = 6.0):
-        if not math.isfinite(max_attenuation_db) or not 0 <= max_attenuation_db <= 12:
+        if not finite_number(max_attenuation_db) or not 0 <= max_attenuation_db <= 12:
             raise ValueError("attenuation must be between 0 and 12 dB")
         self.minimum_gain = 10 ** (-max_attenuation_db / 20)
         self.noise_floor = 0.0005
