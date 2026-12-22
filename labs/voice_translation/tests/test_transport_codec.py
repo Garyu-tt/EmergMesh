@@ -816,6 +816,60 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(len(tail), 1)
                         self.assertEqual(rx.decode(tail[0]).frame.frames, 600)
 
+    def test_cancel_one_direction_preserves_other_pending_tail(self):
+        # Cancellation is scoped to a direction, including its pending
+        # codec-delay samples. Exercise both direction assignments.
+        for cancelled, surviving in (("incoming", "outgoing"), ("outgoing", "incoming")):
+            for channels in (1, 2):
+                with self.subTest(cancelled=cancelled, channels=channels):
+                    def codec():
+                        encoder = mock.Mock()
+                        encoder.lookahead_samples = 312
+                        encoder.encode.return_value = b"\x01"
+                        return encoder
+
+                    old, live, fresh = codec(), codec(), codec()
+                    with mock.patch.object(tc, "OpusEncoder", side_effect=[old, live, fresh]), \
+                            tc.WireCodec("opus") as tx:
+                        def source(direction, count, seq=0, start=0, epoch=1):
+                            return packet(tone(count, channels=channels), channels=channels,
+                                          direction=direction, seq=seq, start=start, epoch=epoch)
+
+                        self.assertEqual(tx.encode(source(cancelled, 100)), [])
+                        first = tx.encode(source(surviving, 960))
+                        self.assertEqual(len(first), 1)
+                        other = tx._directions[surviving]
+                        seg = other.segment
+                        before = (other.next_wire_sequence, other.last_input_sequence,
+                                  seg.output_frames, seg.emitted_frames, bytes(seg.pending))
+                        tx.reset(cancelled, 2)
+                        old.close.assert_called_once()
+                        self.assertEqual(tx.flush(cancelled, 1), [])
+                        with self.assertRaisesRegex(ValueError, "stale"):
+                            tx.encode(source(cancelled, 100, seq=1, start=100))
+                        self.assertIs(tx._directions[surviving], other)
+                        self.assertIs(other.segment, seg)
+                        self.assertEqual(before, (other.next_wire_sequence, other.last_input_sequence,
+                                                 seg.output_frames, seg.emitted_frames, bytes(seg.pending)))
+                        live.close.assert_not_called()
+                        resumed = tx.encode(source(surviving, 200, seq=1, start=960))
+                        resumed += tx.flush(surviving, 1)
+                        metadata = [tc.WireCodec._opus_metadata(w) for w in first + resumed]
+                        self.assertEqual(sum(valid for _, valid, _ in metadata), 1160)
+                        self.assertEqual([p.frame.sequence for p, _, _ in metadata],
+                                         list(range(len(metadata))))
+                        self.assertEqual([p.epoch for p, _, _ in metadata], [1] * len(metadata))
+                        self.assertTrue(all(p.direction == surviving for p, _, _ in metadata))
+                        live.close.assert_called_once()
+                        self.assertEqual(tx.encode(source(cancelled, 77, start=9000, epoch=2)), [])
+                        new = tx.flush(cancelled, 2)
+                        self.assertEqual(len(new), 1)
+                        meta, valid, skip = tc.WireCodec._opus_metadata(new[0])
+                        self.assertEqual((meta.direction, meta.epoch, meta.frame.sequence,
+                                          meta.frame.source_start_frame, valid, skip),
+                                         (cancelled, 2, 0, 9000, 77, 312))
+                        fresh.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
