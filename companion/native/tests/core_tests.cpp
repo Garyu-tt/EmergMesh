@@ -336,6 +336,33 @@ int main() {
             const auto fresh = detail::dispatch(model, Role::Employee, stop, 1006, noRead);
             require(fresh.ok && !fresh.replayed && byId(fresh.snapshot.sessions, next.sessionId).status == "stopped", "fresh stop succeeds");
         });
+        test("consent receipt rejects changed decision and cannot revive stopped session", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "decision-request";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending session");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "decision-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto active = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(active.ok && byId(active.snapshot.sessions, pending.sessionId).status == "active", "accepted consent");
+            const auto deadline = byId(active.snapshot.sessions, pending.sessionId).expiresAt;
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            auto changed = consent; changed.input["approved"] = "false";
+            const auto conflict = detail::dispatch(model, Role::Employee, changed, 1002, noRead);
+            require(!conflict.ok && !conflict.replayed && conflict.error == "conflict", "changed consent decision cannot replay");
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts, "changed decision atomic");
+            const auto replay = detail::dispatch(model, Role::Employee, consent, 1003, noRead);
+            require(replay.ok && replay.replayed && byId(replay.snapshot.sessions, pending.sessionId).expiresAt == deadline, "original consent replay retains deadline");
+            Command stop; stop.action = "session.stop"; stop.target = pending.sessionId; stop.requestId = "decision-stop";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1004, noRead);
+            require(stopped.ok, "fresh stop");
+            for (const auto& cmd : {consent, changed}) {
+                const auto stale = detail::dispatch(model, Role::Employee, cmd, 1005, noRead);
+                require(!stale.ok && !stale.replayed && stale.snapshot.revision == stopped.snapshot.revision &&
+                        byId(stale.snapshot.sessions, pending.sessionId).status == "stopped", "neither decision revives stopped session");
+            }
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
