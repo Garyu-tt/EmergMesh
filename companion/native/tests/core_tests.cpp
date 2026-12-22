@@ -270,6 +270,41 @@ int main() {
             require(detail::dispatch(model, Role::Employee, stop, 1000, noRead).ok, "offline does not gate local stop");
             require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "offline prevents new request");
         });
+        test("session deadlines refuse unrepresentable timestamps atomically", [] {
+            const auto max = std::numeric_limits<std::int64_t>::max();
+            constexpr std::int64_t pendingMs = 300000, activeMs = 3600000;
+            for (const auto now : {max - pendingMs + 1, max}) {
+                auto model = detail::demoModel();
+                Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "overflow";
+                const auto revision = model.state.revision, sequence = model.sequence;
+                const auto refused = detail::dispatch(model, Role::Employee, request, now, noRead);
+                require(!refused.ok && refused.error == "exhausted", "unrepresentable request deadline");
+                require(model.state.sessions.empty() && model.receipts.empty() &&
+                        model.state.revision == revision && model.sequence == sequence, "refusal has no side effects");
+            }
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            auto pending = detail::dispatch(model, Role::Employee, request, max - pendingMs, noRead);
+            require(pending.ok && byId(pending.snapshot.sessions, pending.sessionId).expiresAt == max, "exact pending boundary");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "consent-overflow"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto revision = model.state.revision, sequence = model.sequence;
+            auto refused = detail::dispatch(model, Role::Employee, consent, max - pendingMs, noRead);
+            require(!refused.ok && refused.error == "exhausted", "unrepresentable consent deadline");
+            require(model.receipts.empty() && model.state.revision == revision && model.sequence == sequence &&
+                    byId(refused.snapshot.sessions, pending.sessionId).status == "pending", "consent refusal is atomic");
+            consent.input["approved"] = "false";
+            require(detail::dispatch(model, Role::Employee, consent, max - pendingMs, noRead).ok, "decline still permitted");
+
+            auto exact = detail::demoModel();
+            pending = detail::dispatch(exact, Role::Employee, request, max - activeMs, noRead);
+            require(pending.ok, "request before exact consent boundary");
+            consent.target = pending.sessionId; consent.input["approved"] = "true";
+            const auto accepted = detail::dispatch(exact, Role::Employee, consent, max - activeMs, noRead);
+            require(accepted.ok && byId(accepted.snapshot.sessions, pending.sessionId).expiresAt == max, "exact active boundary");
+            const auto expired = detail::project(exact, Role::Employee, max);
+            require(byId(expired.sessions, pending.sessionId).status == "stopped", "expires at maximum timestamp");
+        });
         test("generation exhaustion forbids new connections", [] {
             auto model = detail::demoModel(); model.generations["ws-anna"] = std::numeric_limits<std::uint64_t>::max();
             Command request; request.action = "session.request"; request.target = "ws-anna";
