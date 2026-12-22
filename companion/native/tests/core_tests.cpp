@@ -211,6 +211,34 @@ int main() {
             require(expired.ok && expired.replayed, "historical stop may replay after active expiry");
             require(byId(expired.snapshot.sessions, second.sessionId).status == "stopped", "expired active session stays stopped");
         });
+        test("consent receipt replay never extends lease", [] {
+            std::int64_t now = 100000;
+            Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "lease-first"));
+            require(first.ok, "first pending");
+            auto consent = command(core, "session.consent", first.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "lease-consent");
+            const auto accepted = core.execute(consent);
+            require(accepted.ok, "first consent");
+            const auto deadline = byId(accepted.snapshot.sessions, first.sessionId).expiresAt;
+            now = deadline - 1;
+            const auto replay = core.execute(consent);
+            require(replay.ok && replay.replayed, "exact replay before deadline");
+            require(replay.snapshot.revision == accepted.snapshot.revision &&
+                    byId(replay.snapshot.sessions, first.sessionId).expiresAt == deadline,
+                    "replay cannot extend lease");
+            ++now;
+            const auto refused = core.execute(consent);
+            require(!refused.ok && !refused.replayed &&
+                    byId(refused.snapshot.sessions, first.sessionId).status == "stopped",
+                    "expired consent cannot revive");
+            const auto next = core.execute(command(core, "session.request", "ws-anna", {}, "lease-next"));
+            require(next.ok && next.sessionId != first.sessionId, "new explicit request");
+            const auto stale = core.execute(consent);
+            require(!stale.ok && !stale.replayed && stale.snapshot.revision == next.snapshot.revision &&
+                    byId(stale.snapshot.sessions, next.sessionId).status == "pending",
+                    "old consent cannot authorize replacement");
+        });
         test("session-target stop receipt resolves to device", [] {
             Core core(Mode::Demo, Role::Employee);
             const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "first-target"));
