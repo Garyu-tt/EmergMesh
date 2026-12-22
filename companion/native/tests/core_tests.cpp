@@ -520,6 +520,15 @@ int main() {
             const auto vmReplay = detail::dispatch(model, Role::Employee, consent, 1003, noRead);
             require(vmReplay.ok && vmReplay.replayed && byId(vmReplay.snapshot.sessions, vm.sessionId).expiresAt == deadline, "other consent receipt survives without renewal");
             require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts, "both replays preserve counters and journal");
+            request.target = "ws-anna"; request.requestId = "isolated-ws-fresh";
+            const auto fresh = detail::dispatch(model, Role::Employee, request, 1004, noRead);
+            require(fresh.ok && fresh.sessionId != ws.sessionId, "fresh workstation session");
+            stop.target = vm.sessionId; stop.requestId = "isolated-vm-stop";
+            const auto vmStopped = detail::dispatch(model, Role::Employee, stop, 1005, noRead);
+            require(vmStopped.ok && byId(vmStopped.snapshot.sessions, vm.sessionId).status == "stopped" &&
+                    byId(vmStopped.snapshot.sessions, fresh.sessionId).status == "pending", "reverse revocation isolates workstation");
+            const auto stale = detail::dispatch(model, Role::Employee, consent, 1006, noRead);
+            require(!stale.ok && !stale.replayed && model.state.revision == vmStopped.snapshot.revision, "revoked VM consent cannot replay");
         });
         test("local stop independent of endpoint online status", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
