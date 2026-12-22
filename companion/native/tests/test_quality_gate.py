@@ -581,6 +581,35 @@ class QualityGateTests(unittest.TestCase):
                         gate.unreviewed(self.application, self.lock)
         self.assertEqual(gate.unreviewed(self.application, self.lock)["status"], "NOT_RUN")
 
+    def test_evidence_root_retargeted_during_check_is_refused(self):
+        alias = self.root / "evidence-alias"
+        other = self.root / "other-evidence"
+        other.mkdir()
+        try:
+            alias.symlink_to(self.manifest.parent, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"Symlinks not available: {error}")
+        original = gate.checkpoint
+        for mode in ("candidate", "stable"):
+            with self.subTest(mode=mode):
+                def retarget(*args, **kwargs):
+                    if alias.resolve() != other:
+                        alias.unlink()
+                        alias.symlink_to(other, target_is_directory=True)
+                    return original(*args, **kwargs)
+                def evaluate():
+                    return gate.evaluate(self.manifest, alias, self.application, self.lock,
+                                         version="0.6.0", mode=mode, packaged_sources=SYNTHETIC_SOURCES)
+                self.assertEqual(evaluate()["status"], "PASS")
+                try:
+                    with patch.object(gate, "checkpoint", side_effect=retarget):
+                        with self.assertRaisesRegex(gate.GateError, "EvidenceRoot changed"):
+                            evaluate()
+                finally:
+                    alias.unlink()
+                    alias.symlink_to(self.manifest.parent, target_is_directory=True)
+                self.assertEqual(evaluate()["status"], "PASS")
+
     def test_gate_manifest_changed_during_evidence_check_is_refused(self):
         original = gate.checkpoint
         for mode in ("candidate", "stable"):

@@ -312,6 +312,8 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
         text(author, "Author identity", 128)
     need(evidence_root.is_dir(), "EvidenceRoot must be an existing directory")
     root = evidence_root.resolve()
+    root_metadata = root.stat()
+    need(stat.S_ISDIR(root_metadata.st_mode), "EvidenceRoot must be an existing directory")
     entries = document["evidence"]
     need(type(entries) is list and 0 < len(entries) <= 256, "Expected 1..256 evidence records")
     evidence, files, verified_metadata, seen_paths = {}, {}, {}, set()
@@ -462,6 +464,17 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
             raise GateError(f"{identity} changed after evidence verification") from error
         need(path == files[identity] and file_signature(final) == file_signature(verified_metadata[identity]),
              f"{identity} changed after evidence verification")
+    # Re-resolve the caller's path: the canonical root may still exist even
+    # if a symlink (or an ancestor symlink) now points to another directory.
+    try:
+        final_root = evidence_root.resolve(strict=True)
+        final_root_metadata = final_root.stat()
+    except (OSError, RuntimeError) as error:
+        raise GateError("EvidenceRoot changed during verification") from error
+    need(final_root == root and
+         (final_root_metadata.st_dev, final_root_metadata.st_ino, final_root_metadata.st_mode) ==
+         (root_metadata.st_dev, root_metadata.st_ino, root_metadata.st_mode),
+         "EvidenceRoot changed during verification")
     # Bind all three inputs through the evidence checks.
     verify_candidate_inputs(((manifest_path, manifest_metadata),
                              (application, application_metadata), (exoui_lock, lock_metadata)))
