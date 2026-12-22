@@ -774,6 +774,17 @@ int main() {
                     model.sequence == activeSequence && model.receipts.size() == 4 &&
                     byId(lateConsent.snapshot.sessions, fresh.sessionId).expiresAt == byId(active.snapshot.sessions, fresh.sessionId).expiresAt,
                     "evicted consent cannot alter replacement deadline");
+            for (const auto* old : {&request, &stop}) {
+                const auto refused = detail::dispatch(model, Role::Employee, *old, 1007, noRead);
+                require(!refused.ok && !refused.replayed && refused.error == "conflict",
+                        "evicted request or stop cannot acknowledge an active replacement");
+                const auto& replacement = byId(refused.snapshot.sessions, fresh.sessionId);
+                require(replacement.status == "active" &&
+                        replacement.generation == byId(active.snapshot.sessions, fresh.sessionId).generation &&
+                        replacement.expiresAt == byId(active.snapshot.sessions, fresh.sessionId).expiresAt &&
+                        model.state.revision == activeRevision && model.sequence == activeSequence &&
+                        model.receipts.size() == 4, "historical replay leaves active replacement and receipt ledger intact");
+            }
             require(detail::dispatch(model, Role::Employee, revoke, 1008, noRead).ok, "fresh revocation remains available");
         });
         test("counter exhaustion preserves emergency revocation", [] {
