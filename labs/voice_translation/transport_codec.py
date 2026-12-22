@@ -277,9 +277,19 @@ class WireCodec:
     def _check_output_budget(segment, converted):
         # The input limit alone cannot guarantee the receiver's 48 kHz
         # output limit, particularly when an optional resampler misbehaves.
-        if not segment.first.rendered:
-            return
         total = segment.output_frames + len(converted) // (2 * segment.channels)
+        if not segment.first.rendered:
+            # Capture advances the wire start by the useful samples emitted,
+            # but every header retains the first packet's declared source span.
+            # Include the final drain in the preflight, even if it is not
+            # emitted until flush(), so no unrepresentable tail is buffered.
+            first_capacity = FRAME_SAMPLES - segment.encoder.lookahead_samples
+            last_offset = (first_capacity + ((total - first_capacity - 1)
+                           // FRAME_SAMPLES) * FRAME_SAMPLES
+                           if total > first_capacity else 0)
+            if segment.first.frame.source_start_frame + last_offset + segment.first.source_frames >= 2**63:
+                raise ValueError("invalid declared source span")
+            return
         if total > SAMPLE_RATE * MAX_SEGMENT_SECONDS:
             raise ValueError("rendered output exceeds segment duration limit")
         # Rendered wire packets share the same original source start, but

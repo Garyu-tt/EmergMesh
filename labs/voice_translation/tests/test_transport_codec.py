@@ -767,6 +767,55 @@ class OptionalTransportTests(unittest.TestCase):
                         self.assertEqual(decoder.decode.call_count, len(wire))
                         encoder.close.assert_called_once()
 
+    def test_capture_declared_span_fits_every_repacketized_header(self):
+        limit = 2**63 - 1
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    encoder, decoder = mock.Mock(), mock.Mock()
+                    encoder.lookahead_samples = 312
+                    encoder.encode.return_value = b"\x01"
+                    decoder.decode.return_value = bytes(960 * channels * 2)
+                    with mock.patch.object(tc, "OpusEncoder", return_value=encoder), \
+                            mock.patch.object(tc, "OpusDecoder", return_value=decoder), \
+                            tc.WireCodec("opus") as tx, tc.WireCodec("opus") as rx:
+                        def capture(n, start, seq=0, span=1000, epoch=1):
+                            return packet(tone(n, channels=channels), channels=channels,
+                                          start=start, seq=seq, source_frames=span,
+                                          epoch=epoch, direction=direction)
+                        # PCM ingress is legal, but the second wire header would
+                        # carry the first packet's declared span at start+648.
+                        bad = capture(960, limit-1000)
+                        encode_packet(bad)
+                        with self.assertRaisesRegex(ValueError, "declared source span"):
+                            tx.encode(bad)
+                        self.assertNotIn(direction, tx._directions)
+                        encoder.encode.assert_not_called()
+                        start = limit-1648
+                        wire = tx.encode(capture(960, start)) + tx.flush(direction, 1)
+                        frames = [rx.decode(w) for w in wire]
+                        self.assertEqual([p.frame.frames for p in frames], [648, 312])
+                        self.assertEqual([p.frame.source_start_frame for p in frames],
+                                         [start, start+648])
+                        self.assertTrue(all(p.source_frames == 1000 for p in frames))
+                        # An already buffered segment must also reject a late
+                        # extension before changing its pending data or counters.
+                        tx.reset(direction, 2)
+                        self.assertEqual(tx.encode(capture(600, limit-1600, epoch=2)), [])
+                        state = tx._directions[direction]
+                        segment = state.segment
+                        snapshot = (bytes(segment.pending), segment.input_frames,
+                                    segment.output_frames, state.next_wire_sequence,
+                                    state.last_input_sequence)
+                        with self.assertRaisesRegex(ValueError, "declared source span"):
+                            tx.encode(capture(360, limit-1000, seq=1, epoch=2))
+                        self.assertEqual((bytes(segment.pending), segment.input_frames,
+                                          segment.output_frames, state.next_wire_sequence,
+                                          state.last_input_sequence), snapshot)
+                        tail = tx.flush(direction, 2)
+                        self.assertEqual(len(tail), 1)
+                        self.assertEqual(rx.decode(tail[0]).frame.frames, 600)
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
