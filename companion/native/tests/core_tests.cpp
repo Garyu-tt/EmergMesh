@@ -774,6 +774,23 @@ int main() {
                     model.sequence == activeSequence && model.receipts.size() == 4 &&
                     byId(lateConsent.snapshot.sessions, fresh.sessionId).expiresAt == byId(active.snapshot.sessions, fresh.sessionId).expiresAt,
                     "evicted consent cannot alter replacement deadline");
+            const auto lateRequest = detail::dispatch(model, Role::Employee, request, 1007, noRead);
+            const auto lateStop = detail::dispatch(model, Role::Employee, stop, 1007, noRead);
+            require(!lateRequest.ok && !lateRequest.replayed && lateRequest.error == "conflict",
+                    "evicted request cannot acknowledge an active replacement");
+            require(!lateStop.ok && !lateStop.replayed && lateStop.error == "conflict",
+                    "evicted stop cannot acknowledge an active replacement");
+            const auto& replacement = byId(model.state.sessions, fresh.sessionId);
+            require(replacement.status == "active" &&
+                    replacement.generation == byId(active.snapshot.sessions, fresh.sessionId).generation &&
+                    replacement.expiresAt == byId(active.snapshot.sessions, fresh.sessionId).expiresAt,
+                    "historical receipts leave replacement authority intact");
+            require(model.state.revision == activeRevision && model.sequence == activeSequence &&
+                    model.receipts.size() == 4, "historical refusals preserve counters and receipts");
+            const auto currentReplay = detail::dispatch(model, Role::Employee, currentConsent, 1007, noRead);
+            require(currentReplay.ok && currentReplay.replayed && currentReplay.sessionId == fresh.sessionId &&
+                    model.state.revision == activeRevision && model.sequence == activeSequence,
+                    "current consent still replays without mutation");
             require(detail::dispatch(model, Role::Employee, revoke, 1008, noRead).ok, "fresh revocation remains available");
         });
         test("counter exhaustion preserves emergency revocation", [] {
