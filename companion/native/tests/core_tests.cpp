@@ -314,6 +314,30 @@ int main() {
             const auto expired = detail::project(exact, Role::Employee, max);
             require(byId(expired.sessions, pending.sessionId).status == "stopped", "expires at maximum timestamp");
         });
+        test("pending deadline replay never extends maximum timestamp", [] {
+            const auto max = std::numeric_limits<std::int64_t>::max();
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            request.requestId = "max-pending";
+            const auto first = detail::dispatch(model, Role::Employee, request, max - 300000, noRead);
+            require(first.ok && byId(first.snapshot.sessions, first.sessionId).expiresAt == max, "maximum pending deadline");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto replay = detail::dispatch(model, Role::Employee, request, max - 1, noRead);
+            require(replay.ok && replay.replayed && replay.sessionId == first.sessionId, "existing receipt remains valid");
+            require(byId(replay.snapshot.sessions, first.sessionId).expiresAt == max &&
+                    model.state.revision == revision && model.sequence == sequence, "replay does not renew deadline");
+            request.requestId = "fresh-pending";
+            const auto fresh = detail::dispatch(model, Role::Employee, request, max - 1, noRead);
+            require(fresh.ok && fresh.sessionId == first.sessionId &&
+                    byId(fresh.snapshot.sessions, first.sessionId).expiresAt == max &&
+                    model.state.sessions.size() == 1, "fresh key reuses pending session without overflow");
+            const auto atExpiry = detail::dispatch(model, Role::Employee, request, max, noRead);
+            require(!atExpiry.ok && atExpiry.error == "conflict" &&
+                    byId(atExpiry.snapshot.sessions, first.sessionId).status == "stopped", "expired receipt refuses at maximum");
+            request.requestId = "after-expiry";
+            const auto after = detail::dispatch(model, Role::Employee, request, max, noRead);
+            require(!after.ok && after.error == "exhausted" && model.state.sessions.size() == 1, "new session cannot wrap timestamp");
+        });
         test("generation exhaustion forbids new connections", [] {
             auto model = detail::demoModel(); model.generations["ws-anna"] = std::numeric_limits<std::uint64_t>::max();
             Command request; request.action = "session.request"; request.target = "ws-anna";
