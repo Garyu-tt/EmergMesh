@@ -107,6 +107,31 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(decode_control(r'{"a":1,"outer":{"\u0061":2},"A":3}'),
                          {"a": 1, "outer": {"a": 2}, "A": 3})
 
+    def test_config_epoch_bounds_and_strict_types(self):
+        base = dict(type="configure", direction="incoming", epoch=0,
+                    source_lang="auto", target_lang="uk", enabled=True)
+        for direction in ("incoming", "outgoing"):
+            for epoch in (0, 1, 2**32-1):
+                for enabled in (False, True):
+                    value = dict(base, direction=direction, epoch=epoch, enabled=enabled)
+                    with self.subTest(direction=direction, epoch=epoch, enabled=enabled):
+                        result = validate_config(value)
+                        self.assertEqual(result, value)
+                        self.assertIsNot(result, value)
+        for epoch in (-1, 2**32, True, False, 0.0, 1.0, "1", None):
+            with self.subTest(epoch=epoch), self.assertRaises(ValueError):
+                validate_config(dict(base, epoch=epoch))
+        for enabled in (0, 1, "true", None, [], {}):
+            with self.subTest(enabled=enabled), self.assertRaises(ValueError):
+                validate_config(dict(base, enabled=enabled))
+        for key in base:
+            value = dict(base)
+            del value[key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                validate_config(value)
+        with self.assertRaises(ValueError):
+            validate_config(dict(base, unexpected=0))
+
     def test_control_rejects_nonfinite_duplicate_and_bool_epoch(self):
         for raw in ('{"epoch":1,"epoch":2}', '{"x":NaN}', '[1]'):
             with self.assertRaises(ValueError):
