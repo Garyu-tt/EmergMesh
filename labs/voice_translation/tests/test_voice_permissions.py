@@ -47,6 +47,38 @@ class PermissionTests(unittest.TestCase):
         path.chmod(0o600)
         self.assertEqual(_private_file(path, 16), b'{}')
 
+    def test_private_file_rejects_ancestor_redirect_after_final_resolution(self):
+        from labs.voice_translation.voice_permissions import _private_file
+        parent = self.root / 'permission-parent'
+        parent.mkdir(mode=0o700)
+        path = parent / 'permission.json'
+        path.write_bytes(b'{}')
+        path.chmod(0o600)
+        saved = parent.with_name('permission-saved')
+        resolve = Path.resolve
+        samples = 0
+
+        def redirect_after_resolution(candidate, *args, **kwargs):
+            nonlocal samples
+            result = resolve(candidate, *args, **kwargs)
+            if candidate == path:
+                samples += 1
+                if samples == 2:
+                    parent.rename(saved)
+                    parent.symlink_to(saved, target_is_directory=True)
+            return result
+
+        try:
+            with mock.patch.object(Path, 'resolve', redirect_after_resolution):
+                with self.assertRaises(ValueError):
+                    _private_file(path)
+            self.assertEqual(samples, 2)
+        finally:
+            if saved.exists():
+                parent.unlink()
+                saved.rename(parent)
+        self.assertEqual(_private_file(path), b'{}')
+
     def test_ledger_replaced_during_private_read_refuses_stale_snapshot(self):
         import os
         grant = self.grant()
