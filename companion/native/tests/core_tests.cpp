@@ -202,6 +202,33 @@ int main() {
             const auto replay = detail::dispatch(model, Role::Employee, employee, 1003, noRead);
             require(replay.ok && replay.replayed && model.generations.at("ws-anna") == before + 1, "own stop replays without changing generation");
         });
+        test("receipt key cannot be reused across session actions", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "cross-action";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok && !pending.replayed, "initial request recorded");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto count = model.receipts.size();
+            const auto generation = model.generations.at("ws-anna");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = request.requestId; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = request.requestId;
+            for (const auto& changed : {consent, stop}) {
+                const auto refused = detail::dispatch(model, Role::Employee, changed, 1001, noRead);
+                require(!refused.ok && !refused.replayed && refused.error == "conflict", "cross-action key reuse refused");
+                require(model.state.revision == revision && model.sequence == sequence &&
+                        model.receipts.size() == count && model.generations.at("ws-anna") == generation &&
+                        byId(refused.snapshot.sessions, pending.sessionId).status == "pending", "conflict preserves pending state");
+            }
+            const auto replay = detail::dispatch(model, Role::Employee, request, 1002, noRead);
+            require(replay.ok && replay.replayed && replay.sessionId == pending.sessionId, "original request receipt survives");
+            consent.requestId = "cross-action-consent";
+            require(detail::dispatch(model, Role::Employee, consent, 1003, noRead).ok, "fresh consent succeeds");
+            stop.requestId = "cross-action-stop";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1004, noRead);
+            require(stopped.ok && !stopped.replayed && byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped", "fresh stop revokes consent");
+            require(!detail::dispatch(model, Role::Employee, request, 1005, noRead).ok, "old request cannot resurrect stopped session");
+        });
         test("explicit remote consent and stop generation", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = command(core, "session.request", "ws-anna", {}, "session-request"); const auto pending = core.execute(request); require(pending.ok, "request accepted");
