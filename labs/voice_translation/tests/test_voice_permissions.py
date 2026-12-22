@@ -24,6 +24,44 @@ class PermissionTests(unittest.TestCase):
         return (policy or self.policy).make_grant(VoiceBinding(session, speaker, direction, epoch),
                                                  'nonce', 0, 48000, 2)
 
+    def test_private_read_rechecks_opened_file_metadata(self):
+        from labs.voice_translation.voice_permissions import _private_file
+        path = self.root / 'bounded-read.json'
+        path.write_bytes(b'{}')
+        path.chmod(0o600)
+        original_stat = Path.stat
+        stale = path.stat()
+        # Model pathname metadata sampled just before an external update.
+        def sampled_stat(candidate, *args, **kwargs):
+            if candidate == path and kwargs.get('follow_symlinks', True):
+                return stale
+            return original_stat(candidate, *args, **kwargs)
+        for data, mode in ((b'x' * 17, 0o600), (b'{}', 0o644)):
+            with self.subTest(mode=mode, size=len(data)):
+                path.write_bytes(data)
+                path.chmod(mode)
+                with mock.patch.object(Path, 'stat', sampled_stat):
+                    with self.assertRaises(ValueError):
+                        _private_file(path, 16)
+        path.write_bytes(b'{}')
+        path.chmod(0o600)
+        self.assertEqual(_private_file(path, 16), b'{}')
+
+    def test_requested_grant_lifetime_validated_before_clamping(self):
+        binding = VoiceBinding('session-a', 'operator', 'outgoing', 1)
+        def make(value):
+            return self.policy.make_grant(binding, 'nonce', 0, 48000, 2,
+                                          lifetime_seconds=value)
+        for invalid in (True, False, '30', [], {}, float('nan'), float('inf'),
+                        -float('inf'), 0, .5, -1):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                make(invalid)
+        self.assertEqual(make(None).lifetime_seconds, self.policy.grant_seconds)
+        self.assertEqual(make(1).lifetime_seconds, 1)
+        self.assertEqual(make(1.5).lifetime_seconds, 1.5)
+        self.assertEqual(make(self.policy.grant_seconds + 1).lifetime_seconds,
+                         self.policy.grant_seconds)
+
     def test_exact_operator_submission_basis_and_bounded_private_mapping(self):
         self.assertTrue(self.policy.verify(self.grant()))
         with self.assertRaises(ConsentRequired):
@@ -67,6 +105,95 @@ class PermissionTests(unittest.TestCase):
         with self.assertRaises(ConsentRequired):
             self.grant()
 
+    def test_existing_authority_refuses_replaced_or_exposed_ledger_directory(self):
+        directory = self.root / 'ledger-private'
+        directory.mkdir(mode=0o700)
+        self.value['revocations_path'] = str(directory / 'revocations.json')
+        self.path.write_text(json.dumps(self.value))
+        policy = OperatorVoicePermissions(self.path)
+        grant = self.grant(policy)
+        other = OperatorVoicePermissions(self.path)
+        other.revoke('operator', 'outgoing')
+        self.assertEqual(policy.check(grant), 'revoked')
+        directory.chmod(0o755)
+        with self.subTest(change='permissions'):
+            self.assertEqual(policy.check(grant), 'unavailable')
+        directory.chmod(0o700)
+        saved = directory.with_name('ledger-saved')
+        directory.rename(saved)
+        try:
+            directory.mkdir(mode=0o700)
+            try:
+                with self.subTest(change='replacement'):
+                    self.assertEqual(policy.check(grant), 'unavailable')
+                    with self.assertRaises(ConsentRequired):
+                        self.grant(policy)
+                    self.assertFalse((directory / 'revocations.json').exists())
+            finally:
+                for entry in directory.iterdir():
+                    entry.unlink()
+                directory.rmdir()
+            alternate = self.root / 'alternate-ledger'
+            alternate.mkdir(mode=0o700)
+            directory.symlink_to(alternate, target_is_directory=True)
+            try:
+                with self.subTest(change='redirect'):
+                    self.assertEqual(policy.check(grant), 'unavailable')
+                    self.assertEqual(list(alternate.iterdir()), [])
+            finally:
+                directory.unlink()
+        finally:
+            saved.rename(directory)
+        self.assertEqual(policy.check(grant), 'revoked')
+
+    def test_directory_change_during_ledger_read_fails_closed(self):
+        directory = self.root / 'ledger-private'
+        directory.mkdir(mode=0o700)
+        self.value['revocations_path'] = str(directory / 'revocations.json')
+        self.path.write_text(json.dumps(self.value))
+        policy = OperatorVoicePermissions(self.path)
+        grant = self.grant(policy)
+        OperatorVoicePermissions(self.path).revoke('operator', 'outgoing')
+        saved = directory.with_name('ledger-saved')
+        original = policy._read_ledger
+        def replace_before_read():
+            directory.rename(saved)
+            directory.mkdir(mode=0o700)
+            return original()
+        try:
+            with mock.patch.object(policy, '_read_ledger', side_effect=replace_before_read):
+                self.assertEqual(policy.check(grant), 'unavailable')
+        finally:
+            if saved.exists():
+                directory.rmdir()
+                saved.rename(directory)
+        self.assertEqual(policy.check(grant), 'revoked')
+
+    def test_lock_replacement_or_exposure_after_acquisition_fails_closed(self):
+        import fcntl
+        grant = self.grant()
+        lock = self.root / 'revocations.json.lock'
+        saved = lock.with_suffix('.saved')
+        real_flock = fcntl.flock
+        for change in ('replacement', 'permissions'):
+            with self.subTest(change=change):
+                def acquire_then_change(stream, operation):
+                    real_flock(stream, operation)
+                    if change == 'replacement':
+                        lock.rename(saved)
+                        lock.touch(mode=0o600)
+                    else:
+                        lock.chmod(0o644)
+                try:
+                    with mock.patch.object(fcntl, 'flock', side_effect=acquire_then_change):
+                        self.assertEqual(self.policy.check(grant), 'unavailable')
+                finally:
+                    if saved.exists():
+                        lock.unlink()
+                        saved.rename(lock)
+                    lock.chmod(0o600)
+                self.assertEqual(self.policy.check(grant), 'authorized')
+
     def test_contended_ledger_has_deadline_without_fabricating_human_withdrawal(self):
         import fcntl
         grant = self.grant()
@@ -79,6 +206,233 @@ class PermissionTests(unittest.TestCase):
             self.assertGreaterEqual(elapsed, .10)
             self.assertLess(elapsed, .60)
         self.assertEqual(self.policy.check(grant), 'authorized')
+
+
+    def test_dangling_ledger_redirect_fails_closed_for_existing_authority(self):
+        grant = self.grant()
+        other = OperatorVoicePermissions(self.path)
+        other.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        saved = ledger.read_bytes()
+        ledger.unlink()
+        ledger.symlink_to(self.root / 'missing-ledger.json')
+        self.assertEqual(self.policy.check(grant), 'unavailable')
+        with self.assertRaises(ConsentRequired):
+            self.grant()
+        with self.assertRaises(ValueError):
+            self.policy.revoke('other', 'incoming')
+        self.assertTrue(ledger.is_symlink())
+        ledger.unlink()
+        ledger.write_bytes(saved)
+        ledger.chmod(0o600)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+
+    def test_malformed_ledger_root_returns_unavailable_and_recovers(self):
+        grant = self.grant()
+        other = OperatorVoicePermissions(self.path)
+        other.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        saved = ledger.read_bytes()
+        for malformed in (None, True, 1, 'schema', [], [{}], ['schema', 'revoked']):
+            with self.subTest(root=malformed):
+                ledger.write_text(json.dumps(malformed))
+                self.assertEqual(self.policy.check(grant), 'unavailable')
+                with self.assertRaises(ConsentRequired):
+                    self.grant()
+                with self.assertRaises(ValueError):
+                    self.policy.revoke('other', 'incoming')
+                self.assertEqual(json.loads(ledger.read_text()), malformed)
+        ledger.write_bytes(saved)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+
+
+    def test_duplicate_ledger_keys_cannot_override_durable_withdrawal(self):
+        grant = self.grant()
+        other = OperatorVoicePermissions(self.path)
+        other.revoke('operator', 'outgoing')
+        ledger = self.root / 'revocations.json'
+        saved = ledger.read_bytes()
+        revoked = json.loads(saved)['revoked']
+        for duplicate in ('"revoked"', r'"rev\u006fked"'):
+            for first, second in ((revoked, []), ([], revoked)):
+                raw = ('{"schema":"emergmesh.voice_revocations.v1","revoked":'
+                       + json.dumps(first) + ',' + duplicate + ':'
+                       + json.dumps(second) + '}').encode()
+                with self.subTest(duplicate=duplicate, first=first):
+                    ledger.write_bytes(raw)
+                    self.assertEqual(self.policy.check(grant), 'unavailable')
+                    with self.assertRaises(ConsentRequired):
+                        self.grant()
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions(self.path)
+                    with self.assertRaises(ValueError):
+                        self.policy.revoke('other', 'incoming')
+                    self.assertEqual(ledger.read_bytes(), raw)
+        ledger.write_bytes(saved)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+
+    def test_evidence_requires_explicit_no_scope_expansion(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original = evidence.read_bytes()
+        store = self.path.read_bytes()
+        key = 'permission_for_unrelated_voices_or_future_tasks_inferred'
+        try:
+            for variant in (None, True, 0, "false", [], {}, "true", "missing"):
+                with self.subTest(variant=variant):
+                    record = json.loads(original)
+                    if variant == "missing":
+                        del record[key]
+                    else:
+                        record[key] = variant
+                    raw = json.dumps(record).encode()
+                    evidence.write_bytes(raw)
+                    document = json.loads(store)
+                    for speaker in document['speakers'].values():
+                        speaker['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+                    self.path.write_text(json.dumps(document))
+                    with self.assertRaises(ConsentRequired):
+                        OperatorVoicePermissions(self.path)
+        finally:
+            evidence.write_bytes(original)
+            self.path.write_bytes(store)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
+    def test_malformed_private_path_values_are_refused(self):
+        original = self.path.read_bytes()
+        grant = self.grant()
+        try:
+            for field in ('reference_root', 'revocations_path', 'evidence_path'):
+                for invalid in (None, True, 1, [], {}, '', 'relative', '/bad\x00path'):
+                    with self.subTest(field=field, value=invalid):
+                        document = json.loads(original)
+                        target = (document['speakers']['operator']
+                                  if field == 'evidence_path' else document)
+                        target[field] = invalid
+                        self.path.write_text(json.dumps(document))
+                        with self.assertRaises(ValueError):
+                            OperatorVoicePermissions(self.path)
+            for invalid in (None, True, 1, [], {}, '', 'relative', '/bad\x00path'):
+                with self.subTest(config_path=invalid):
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions.from_config({'permission_store': invalid})
+        finally:
+            self.path.write_bytes(original)
+        self.assertTrue(OperatorVoicePermissions.from_config(
+            {'permission_store': str(self.path)}).verify(grant))
+
+    def test_malformed_permission_records_have_controlled_refusal(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original = evidence.read_bytes()
+        store = self.path.read_bytes()
+        try:
+            for invalid in (None, True, 1, "record", [], [{}]):
+                with self.subTest(store_root=invalid):
+                    self.path.write_text(json.dumps(invalid))
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions(self.path)
+            for invalid in (None, True, 1, "record", [], [{}],
+                            dict(json.loads(original), basis=[]),
+                            dict(json.loads(original), basis={})):
+                with self.subTest(evidence=invalid):
+                    raw = json.dumps(invalid).encode()
+                    evidence.write_bytes(raw)
+                    document = json.loads(store)
+                    for speaker in document['speakers'].values():
+                        speaker['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+                    self.path.write_text(json.dumps(document))
+                    with self.assertRaises((ValueError, ConsentRequired)):
+                        OperatorVoicePermissions(self.path)
+            evidence.write_bytes(original)
+            for directions in ([[]], [{}], [None], [1], ["incoming", []]):
+                with self.subTest(directions=directions):
+                    document = json.loads(store)
+                    document['speakers']['operator']['directions'] = directions
+                    self.path.write_text(json.dumps(document))
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions(self.path)
+        finally:
+            evidence.write_bytes(original)
+            self.path.write_bytes(store)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
+    def test_nonstandard_json_constants_in_evidence_are_refused(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original = evidence.read_bytes()
+        store_bytes = self.path.read_bytes()
+        try:
+            for token in (b'NaN', b'Infinity', b'-Infinity'):
+                with self.subTest(token=token):
+                    raw = original.rstrip()[:-1] + b', "extra_metadata": ' + token + b'}'
+                    evidence.write_bytes(raw)
+                    store = json.loads(store_bytes)
+                    for record in store['speakers'].values():
+                        if record['evidence_path'] == str(evidence):
+                            record['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+                    self.path.write_text(json.dumps(store))
+                    with self.assertRaises(ValueError):
+                        OperatorVoicePermissions(self.path)
+        finally:
+            evidence.write_bytes(original)
+            self.path.write_bytes(store_bytes)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
+    def test_overflowing_json_numbers_in_evidence_are_refused(self):
+        import hashlib
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original = evidence.read_bytes()
+        store_bytes = self.path.read_bytes()
+        try:
+            for token, accepted in ((b'1e309', False), (b'-1e309', False),
+                                    (b'1.25E+999', False), (b'-2.5E999', False),
+                                    (b'1e308', True), (b'-1e308', True)):
+                with self.subTest(token=token):
+                    raw = original.rstrip()[:-1] + b', "extra_metadata": ' + token + b'}'
+                    evidence.write_bytes(raw)
+                    store = json.loads(store_bytes)
+                    for record in store['speakers'].values():
+                        if record['evidence_path'] == str(evidence):
+                            record['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+                    self.path.write_text(json.dumps(store))
+                    if accepted:
+                        OperatorVoicePermissions(self.path)
+                    else:
+                        with self.assertRaises(ValueError):
+                            OperatorVoicePermissions(self.path)
+        finally:
+            evidence.write_bytes(original)
+            self.path.write_bytes(store_bytes)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
+
+    def test_ambiguous_operator_records_are_rejected(self):
+        import hashlib
+        original = self.path.read_bytes()
+        evidence = Path(self.value['speakers']['operator']['evidence_path'])
+        original_evidence = evidence.read_bytes()
+        try:
+            raw = original.rstrip()[:-1] + b', "identity_required": true}'
+            self.path.write_bytes(raw)
+            with self.subTest(record='store'):
+                with self.assertRaises(ValueError):
+                    OperatorVoicePermissions(self.path)
+            # A matching hash establishes byte integrity, not JSON uniqueness.
+            raw = (b'{"voice_identity_allowed":false,'
+                   + original_evidence.lstrip()[1:])
+            evidence.write_bytes(raw)
+            store = json.loads(original)
+            for record in store['speakers'].values():
+                record['evidence_sha256'] = hashlib.sha256(raw).hexdigest()
+            self.path.write_text(json.dumps(store))
+            with self.subTest(record='evidence'):
+                with self.assertRaises(ValueError):
+                    OperatorVoicePermissions(self.path)
+        finally:
+            self.path.write_bytes(original)
+            evidence.write_bytes(original_evidence)
+        self.assertTrue(OperatorVoicePermissions(self.path).verify(self.grant()))
 
 
 if __name__ == '__main__':
