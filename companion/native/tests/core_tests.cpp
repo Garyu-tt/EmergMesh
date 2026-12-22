@@ -186,6 +186,31 @@ int main() {
             require(stale.snapshot.revision == third.snapshot.revision &&
                     byId(stale.snapshot.sessions, third.sessionId).status == "pending", "fresh generation unchanged");
         });
+        test("historical stop replay respects active consent deadline", [] {
+            std::int64_t now = 100000;
+            Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "active-expiry-first"));
+            require(first.ok, "first request");
+            auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "active-expiry-stop");
+            require(core.execute(stop).ok, "initial stop");
+            const auto second = core.execute(command(core, "session.request", "ws-anna", {}, "active-expiry-second"));
+            require(second.ok, "second request");
+            now += 12345;
+            const auto consent = core.execute(command(core, "session.consent", second.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "active-expiry-consent"));
+            require(consent.ok, "explicit consent");
+            const auto& active = byId(consent.snapshot.sessions, second.sessionId);
+            require(active.status == "active" && active.expiresAt == now + 3600000, "deadline starts at consent");
+            now = active.expiresAt - 1;
+            const auto stale = core.execute(stop);
+            require(!stale.ok && stale.error == "conflict", "active generation blocks replay until deadline");
+            require(stale.snapshot.revision == consent.snapshot.revision &&
+                    byId(stale.snapshot.sessions, second.sessionId).status == "active", "active session unchanged");
+            ++now;
+            const auto expired = core.execute(stop);
+            require(expired.ok && expired.replayed, "historical stop may replay after active expiry");
+            require(byId(expired.snapshot.sessions, second.sessionId).status == "stopped", "expired active session stays stopped");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
