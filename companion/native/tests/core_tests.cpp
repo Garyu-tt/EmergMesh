@@ -269,6 +269,43 @@ int main() {
             const auto fresh = core.execute(command(core, "session.stop", next.sessionId, {{"local", "true"}}, "fresh-target"));
             require(fresh.ok && !fresh.replayed && byId(fresh.snapshot.sessions, next.sessionId).status == "stopped", "fresh stop works");
         });
+        test("historical stop receipt requires current stop authority", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "stop-auth-first";
+            const auto first = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(first.ok, "first request");
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "stop-auth-old";
+            require(detail::dispatch(model, Role::Employee, stop, 1001, noRead).ok, "first stop");
+            const auto grants = model.principals.at(Role::Employee).grants;
+            const auto revoke = [&] {
+                auto& current = model.principals.at(Role::Employee).grants;
+                current.erase(std::remove_if(current.begin(), current.end(), [](const Grant& grant) {
+                    return grant.permission == "session.stop";
+                }), current.end());
+            };
+            revoke();
+            const auto revision = model.state.revision;
+            const auto denied = detail::dispatch(model, Role::Employee, stop, 1002, noRead);
+            require(!denied.ok && !denied.replayed && denied.error == "denied" &&
+                    model.state.revision == revision, "stopped endpoint does not bypass revoked authority");
+            model.principals.at(Role::Employee).grants = grants;
+            const auto replay = detail::dispatch(model, Role::Employee, stop, 1003, noRead);
+            require(replay.ok && replay.replayed, "authorized historical stop may replay");
+            request.requestId = "stop-auth-new";
+            const auto second = detail::dispatch(model, Role::Employee, request, 1004, noRead);
+            require(second.ok && second.sessionId != first.sessionId, "new generation");
+            revoke();
+            const auto deniedNew = detail::dispatch(model, Role::Employee, stop, 1005, noRead);
+            require(!deniedNew.ok && !deniedNew.replayed && deniedNew.error == "denied", "authorization precedes stale receipt conflict");
+            model.principals.at(Role::Employee).grants = grants;
+            const auto stale = detail::dispatch(model, Role::Employee, stop, 1006, noRead);
+            require(!stale.ok && !stale.replayed && stale.error == "conflict" &&
+                    stale.snapshot.revision == second.snapshot.revision &&
+                    byId(stale.snapshot.sessions, second.sessionId).status == "pending", "restored grant cannot acknowledge new generation using old receipt");
+            stop.requestId = "stop-auth-fresh";
+            const auto fresh = detail::dispatch(model, Role::Employee, stop, 1007, noRead);
+            require(fresh.ok && !fresh.replayed && byId(fresh.snapshot.sessions, second.sessionId).status == "stopped", "fresh authorized stop succeeds");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
