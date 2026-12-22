@@ -75,6 +75,35 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(self.policy.check(grant), 'revoked')
         self.assertTrue(self.policy.verify(self.grant(speaker='other', direction='incoming')))
 
+    def test_ledger_replaced_during_final_path_resolution_refuses_old_grant(self):
+        import os
+        grant = self.grant()
+        ledger = self.root / 'revocations.json'
+        ledger.write_text(json.dumps({'schema': 'emergmesh.voice_revocations.v1', 'revoked': []}))
+        ledger.chmod(0o600)
+        replacement = self.root / 'replacement.json'
+        replacement.write_text(json.dumps({'schema': 'emergmesh.voice_revocations.v1',
+                                           'revoked': [self.policy._key('operator', 'outgoing')]}))
+        replacement.chmod(0o600)
+        resolve = Path.resolve
+        samples = 0
+
+        def replace_on_final_resolution(path, *args, **kwargs):
+            nonlocal samples
+            result = resolve(path, *args, **kwargs)
+            if path == ledger:
+                samples += 1
+                if samples == 2:
+                    os.replace(replacement, ledger)
+            return result
+
+        with mock.patch.object(Path, 'resolve', replace_on_final_resolution):
+            self.assertEqual(self.policy.check(grant), 'unavailable')
+        self.assertGreaterEqual(samples, 2)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+        self.assertTrue(self.policy.verify(self.grant(speaker='other', direction='incoming')))
+
     def test_requested_grant_lifetime_validated_before_clamping(self):
         binding = VoiceBinding('session-a', 'operator', 'outgoing', 1)
         def make(value):

@@ -64,12 +64,16 @@ def _private_file(path, limit=131072):
         # Refuse a stale snapshot if the opened private object was replaced
         # or modified while reading it. In particular, an old ledger must
         # not authorize a grant after a newer withdrawal becomes visible.
+        # Resolve before the final metadata samples: resolution itself
+        # traverses the filesystem and can overlap a ledger publication.
+        if path.resolve() != path:
+            raise ValueError('private permission file changed during read')
         final = os.fstat(stream.fileno())
         named = path.lstat()
         def identity(metadata):
             return (metadata.st_dev, metadata.st_ino, metadata.st_mode,
                     metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
-        if (path.resolve() != path or identity(opened) != identity(final)
+        if (identity(opened) != identity(final)
                 or identity(final) != identity(named)):
             raise ValueError('private permission file changed during read')
         return raw
