@@ -226,6 +226,14 @@ int main() {
             require(!stale.ok && !stale.replayed && stale.error == "conflict", "old session target cannot acknowledge stop");
             require(stale.snapshot.revision == next.snapshot.revision &&
                     byId(stale.snapshot.sessions, next.sessionId).status == "pending", "new session unchanged");
+            const auto consent = core.execute(command(core, "session.consent", next.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "target-consent"));
+            require(consent.ok && byId(consent.snapshot.sessions, next.sessionId).status == "active", "new target active");
+            const auto staleActive = core.execute(stop);
+            require(!staleActive.ok && !staleActive.replayed && staleActive.error == "conflict",
+                    "old session target cannot acknowledge active stop");
+            require(staleActive.snapshot.revision == consent.snapshot.revision &&
+                    byId(staleActive.snapshot.sessions, next.sessionId).status == "active", "active target unchanged");
             const auto fresh = core.execute(command(core, "session.stop", next.sessionId, {{"local", "true"}}, "fresh-target"));
             require(fresh.ok && !fresh.replayed && byId(fresh.snapshot.sessions, next.sessionId).status == "stopped", "fresh stop works");
         });
