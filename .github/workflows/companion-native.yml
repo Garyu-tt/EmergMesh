@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['companion/native/**', '.gitmodules', '.github/workflows/companion-native.yml']
   push:
-    branches: ['companion/native-win32-20261218', 'companion/exoui-visual-20261218', 'companion/native-060-live-topology', main]
+    branches: ['companion/native-win32-20261218', 'companion/exoui-visual-20261218', 'companion/native-060-live-topology', 'companion/exoui-native-ci-trusted', main]
     paths: ['companion/native/**', '.gitmodules', '.github/workflows/companion-native.yml']
   workflow_dispatch:
 permissions:
@@ -12,21 +12,31 @@ concurrency:
   group: companion-native-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  portable:
+  public-guards:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Test ExoUI checkout guards offline
+      - name: Test ExoUI checkout and packaging guards offline
         run: python3 companion/native/tests/test_exoui_checkout_guard.py
+  portable:
+    # The environment must independently allow only the exact trusted branch.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/companion/exoui-native-ci-trusted' && github.repository == 'Garyu-tt/EmergMesh' }}
+    environment: exoui-native-trusted
+    needs: public-guards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Read exact ExoUI dependency
         id: exoui
         env:
           HAS_EXOUI_KEY: ${{ secrets.EXOUI_DEPLOY_KEY != '' }}
         run: |
           if [ "$HAS_EXOUI_KEY" != "true" ]; then
-            echo '::error::ExoUI is a private repository. Configure the EXOUI_DEPLOY_KEY Actions secret with the private half of a read-only deploy key of Garyu-tt/ExoUI; no floating or vendored fallback is used.'
+            echo '::error::ExoUI is a private repository. Configure the EXOUI_DEPLOY_KEY secret in the exoui-native-trusted environment with the private half of a read-only deploy key of Garyu-tt/ExoUI; no floating or vendored fallback is used.'
             exit 1
           fi
           pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
@@ -61,6 +71,10 @@ jobs:
       - name: Verify shared vector source provenance
         run: python3 companion/native/dependencies/exoui/tools/generate_icons.py --check
   windows:
+    # The environment must independently allow only the exact trusted branch.
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/companion/exoui-native-ci-trusted' && github.repository == 'Garyu-tt/EmergMesh' }}
+    environment: exoui-native-trusted
+    needs: public-guards
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +87,7 @@ jobs:
           HAS_EXOUI_KEY: ${{ secrets.EXOUI_DEPLOY_KEY != '' }}
         run: |
           if [ "$HAS_EXOUI_KEY" != "true" ]; then
-            echo '::error::Configure the EXOUI_DEPLOY_KEY Actions secret (read-only deploy key of Garyu-tt/ExoUI) before running cross-repository CI.'
+            echo '::error::Configure the EXOUI_DEPLOY_KEY secret in the exoui-native-trusted environment (read-only deploy key of Garyu-tt/ExoUI) before running cross-repository CI.'
             exit 1
           fi
           pin=$(git ls-tree HEAD companion/native/dependencies/exoui | awk '$1 == "160000" {print $3}')
