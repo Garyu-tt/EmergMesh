@@ -464,6 +464,38 @@ class PermissionTests(unittest.TestCase):
                 saved.rename(lock)
         self.assertEqual(self.policy.check(grant), 'revoked')
 
+    def test_withdrawal_read_before_lock_replacement_is_not_forgotten(self):
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        writer = OperatorVoicePermissions(self.path)
+        writer.revoke('operator', 'outgoing')
+        ledger = self.policy.revocations_path
+        durable = ledger.read_bytes()
+        lock = ledger.with_name(ledger.name + '.lock')
+        saved = lock.with_suffix('.saved')
+        read = self.policy._read_ledger
+
+        def read_then_replace_lock():
+            values = read()
+            lock.rename(saved)
+            lock.touch(mode=0o600)
+            return values
+
+        try:
+            with mock.patch.object(self.policy, '_read_ledger', side_effect=read_then_replace_lock):
+                self.assertEqual(self.policy.check(grant), 'revoked')
+        finally:
+            if saved.exists():
+                lock.unlink()
+                saved.rename(lock)
+        ledger.unlink()
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(self.policy.check(other), 'unavailable')
+        ledger.write_bytes(durable)
+        ledger.chmod(0o600)
+        self.assertEqual(self.policy.check(other), 'authorized')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+
     def test_lock_changed_during_write_does_not_overwrite_concurrent_withdrawal(self):
         import os
         other = OperatorVoicePermissions(self.path)
