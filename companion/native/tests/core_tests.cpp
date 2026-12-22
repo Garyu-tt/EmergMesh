@@ -293,6 +293,13 @@ int main() {
             require(!refused.ok && refused.error == "exhausted", "unrepresentable consent deadline");
             require(model.receipts.empty() && model.state.revision == revision && model.sequence == sequence &&
                     byId(refused.snapshot.sessions, pending.sessionId).status == "pending", "consent refusal is atomic");
+            auto pendingBoundary = detail::demoModel();
+            const auto boundary = detail::dispatch(pendingBoundary, Role::Employee, request, max - pendingMs, noRead);
+            require(boundary.ok, "pending boundary request");
+            const auto beforeExpiry = detail::project(pendingBoundary, Role::Employee, max - 1);
+            require(byId(beforeExpiry.sessions, boundary.sessionId).status == "pending", "pending survives until maximum deadline");
+            const auto atExpiry = detail::project(pendingBoundary, Role::Employee, max);
+            require(byId(atExpiry.sessions, boundary.sessionId).status == "stopped", "pending expires at maximum timestamp");
             consent.input["approved"] = "false";
             require(detail::dispatch(model, Role::Employee, consent, max - pendingMs, noRead).ok, "decline still permitted");
 
@@ -302,6 +309,8 @@ int main() {
             consent.target = pending.sessionId; consent.input["approved"] = "true";
             const auto accepted = detail::dispatch(exact, Role::Employee, consent, max - activeMs, noRead);
             require(accepted.ok && byId(accepted.snapshot.sessions, pending.sessionId).expiresAt == max, "exact active boundary");
+            const auto stillActive = detail::project(exact, Role::Employee, max - 1);
+            require(byId(stillActive.sessions, pending.sessionId).status == "active", "active survives until maximum deadline");
             const auto expired = detail::project(exact, Role::Employee, max);
             require(byId(expired.sessions, pending.sessionId).status == "stopped", "expires at maximum timestamp");
         });
