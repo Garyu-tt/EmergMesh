@@ -186,6 +186,39 @@ int main() {
             require(stale.snapshot.revision == third.snapshot.revision &&
                     byId(stale.snapshot.sessions, third.sessionId).status == "pending", "fresh generation unchanged");
         });
+        test("historical stop replay is bounded by active lease expiry", [] {
+            std::int64_t now = 100000;
+            Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "active-expiry-first"));
+            require(first.ok, "first request");
+            auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "active-expiry-stop");
+            require(core.execute(stop).ok, "initial stop");
+            const auto second = core.execute(command(core, "session.request", "ws-anna", {}, "active-expiry-second"));
+            require(second.ok, "second request");
+            now += 1234;
+            auto consent = command(core, "session.consent", second.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "active-expiry-consent");
+            const auto accepted = core.execute(consent);
+            require(accepted.ok, "explicit consent");
+            now += 3599999;
+            const auto before = core.execute(stop);
+            require(!before.ok && before.error == "conflict", "live active generation blocks replay");
+            require(before.snapshot.revision == accepted.snapshot.revision &&
+                    byId(before.snapshot.sessions, second.sessionId).status == "active", "active lease unchanged");
+            ++now;
+            const auto expired = core.execute(stop);
+            require(expired.ok && expired.replayed, "replay when no live generation remains");
+            require(byId(expired.snapshot.sessions, second.sessionId).status == "stopped", "expired generation remains stopped");
+            const auto staleConsent = core.execute(consent);
+            require(!staleConsent.ok && staleConsent.error == "denied" &&
+                    staleConsent.snapshot.revision == expired.snapshot.revision, "expired consent cannot reactivate");
+            const auto third = core.execute(command(core, "session.request", "ws-anna", {}, "active-expiry-third"));
+            require(third.ok && third.sessionId != second.sessionId, "fresh request after expiry");
+            const auto stale = core.execute(stop);
+            require(!stale.ok && stale.error == "conflict", "historical stop cannot acknowledge third session");
+            require(stale.snapshot.revision == third.snapshot.revision &&
+                    byId(stale.snapshot.sessions, third.sessionId).status == "pending", "fresh generation unchanged");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
