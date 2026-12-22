@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -24,32 +25,94 @@ ALLOWED_BASES = frozenset(('speaker_permission', 'speaker_explicit',
                           'operator_submitted_in_reply_to_voice_transfer_request'))
 
 
+def _document_path(value):
+    # JSON/config paths are text, not arbitrary Path constructor arguments.
+    if not isinstance(value, str) or not value or '\0' in value:
+        raise ValueError('private permission path must be nonempty text')
+    return Path(value)
+
+
+def _private_directory_identity(path):
+    try:
+        if not path.is_absolute() or path.is_symlink() or path.resolve() != path:
+            raise ValueError('voice authority directory must not redirect')
+        metadata = path.stat()
+    except RuntimeError as exc:
+        raise ValueError('voice authority directory must not redirect') from exc
+    if not stat.S_ISDIR(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) & 0o077:
+        raise ValueError('voice authority directories must already be private absolute directories')
+    return metadata.st_dev, metadata.st_ino
+
+
 def _private_file(path, limit=131072):
     path = Path(path)
     if (not path.is_absolute() or path.is_symlink() or path.resolve() != path or not path.is_file()
             or stat.S_IMODE(path.stat().st_mode) & 0o077 or path.stat().st_size > limit):
         raise ValueError('permission data must be a bounded private absolute regular file')
-    return path.read_bytes()
+    # Check the actual opened object, not only the earlier pathname sample.
+    # Nonblocking open avoids waiting on a FIFO substituted before open.
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+                 | getattr(os, 'O_NONBLOCK', 0))
+    with os.fdopen(fd, 'rb') as stream:
+        opened = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(opened.st_mode) or stat.S_IMODE(opened.st_mode) & 0o077
+                or opened.st_size > limit):
+            raise ValueError('permission data must be a bounded private absolute regular file')
+        raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError('permission data exceeds private file budget')
+        # Refuse a stale snapshot if the opened private object was replaced
+        # or modified while reading it. In particular, an old ledger must
+        # not authorize a grant after a newer withdrawal becomes visible.
+        final = os.fstat(stream.fileno())
+        named = path.lstat()
+        def identity(metadata):
+            return (metadata.st_dev, metadata.st_ino, metadata.st_mode,
+                    metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
+        if (path.resolve() != path or identity(opened) != identity(final)
+                or identity(final) != identity(named)):
+            raise ValueError('private permission file changed during read')
+        return raw
+
+
+def _strict_json(raw):
+    def unique_object(pairs):
+        result = {}
+        for key, item in pairs:
+            if key in result:
+                raise ValueError('duplicate private permission JSON key')
+            result[key] = item
+        return result
+    def reject_constant(_token):
+        raise ValueError("nonstandard private permission JSON constant")
+    def finite_float(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError('private permission JSON number exceeds finite float range')
+        return value
+    try:
+        return json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant,
+                          parse_float=finite_float)
+    except RecursionError as exc:
+        raise ValueError('private permission JSON nesting exceeds parser limit') from exc
 
 
 class OperatorVoicePermissions:
     LOCK_TIMEOUT_SECONDS = .15
 
     def __init__(self, path):
-        document = json.loads(_private_file(path))
+        document = _strict_json(_private_file(path))
         expected = {'schema', 'test_id', 'identity_required', 'reference_root', 'revocations_path',
                     'grant_seconds', 'target_seconds', 'min_voiced_seconds', 'speakers'}
-        if (set(document) != expected or document['schema'] != 'emergmesh.voice_permissions.v1'
+        if (not isinstance(document, dict) or set(document) != expected or document['schema'] != 'emergmesh.voice_permissions.v1'
                 or document['identity_required'] is not True):
             raise ValueError('invalid private voice permission store')
         _identifier(document['test_id'], 'active test identifier')
         self.identity_required = True
-        self.reference_root = Path(document['reference_root'])
-        self.revocations_path = Path(document['revocations_path'])
-        for directory in (self.reference_root, self.revocations_path.parent):
-            if (not directory.is_absolute() or directory.is_symlink() or directory.resolve() != directory
-                    or not directory.is_dir() or stat.S_IMODE(directory.stat().st_mode) & 0o077):
-                raise ValueError('voice authority directories must already be private absolute directories')
+        self.reference_root = _document_path(document['reference_root'])
+        self.revocations_path = _document_path(document['revocations_path'])
+        _private_directory_identity(self.reference_root)
+        self._ledger_directory_identity = _private_directory_identity(self.revocations_path.parent)
         if self.revocations_path.is_symlink() or self.revocations_path.resolve() != self.revocations_path:
             raise ValueError('revocation ledger must not redirect')
         self.target_seconds = document['target_seconds']
@@ -64,23 +127,26 @@ class OperatorVoicePermissions:
             raise ValueError('bounded preauthorized speaker mapping required')
         self._speakers = {}
         self._pending_revocations = set()
+        self._observed_revocations = set()
         for speaker_id, value in speakers.items():
             _identifier(speaker_id, 'speaker identifier')
             if (not isinstance(value, dict) or set(value) != {'directions', 'single_speaker_route', 'scope',
                                                             'evidence_path', 'evidence_sha256', 'permission_ref'}
                     or value['single_speaker_route'] is not True or value['scope'] != 'current_test_only'
                     or not isinstance(value['directions'], list) or not value['directions']
+                    or any(not isinstance(direction, str) for direction in value['directions'])
                     or len(value['directions']) != len(set(value['directions']))
                     or set(value['directions']) - {'incoming', 'outgoing'}
                     or not isinstance(value['evidence_sha256'], str)
                     or not re.fullmatch(r'[a-f0-9]{64}', value['evidence_sha256'])):
                 raise ValueError('invalid preauthorized single-speaker route')
-            raw = _private_file(value['evidence_path'])
+            raw = _private_file(_document_path(value['evidence_path']))
             if hashlib.sha256(raw).hexdigest() != value['evidence_sha256']:
                 raise ValueError('permission evidence integrity failed')
-            evidence = json.loads(raw)
-            if (evidence.get('voice_identity_allowed') is not True or evidence.get('basis') not in ALLOWED_BASES
-                    or evidence.get('permission_for_unrelated_voices_or_future_tasks_inferred') is True):
+            evidence = _strict_json(raw)
+            if (not isinstance(evidence, dict) or evidence.get('voice_identity_allowed') is not True
+                    or not isinstance(evidence.get('basis'), str) or evidence['basis'] not in ALLOWED_BASES
+                    or evidence.get('permission_for_unrelated_voices_or_future_tasks_inferred') is not False):
                 raise ConsentRequired('operator record does not permit this identity-transfer test')
             # Validate the private reference without creating a real grant.
             ConsentGrant(VoiceBinding('validation-only', speaker_id, value['directions'][0], 0),
@@ -94,7 +160,7 @@ class OperatorVoicePermissions:
             return None
         if not isinstance(config, dict) or set(config) != {'permission_store'}:
             raise ValueError('voice_identity requires only an operator permission_store path')
-        return cls(config['permission_store'])
+        return cls(_document_path(config['permission_store']))
 
     def __repr__(self):
         return '<OperatorVoicePermissions private>'
@@ -113,9 +179,16 @@ class OperatorVoicePermissions:
         record = self._record(speaker_id, direction)
         return hashlib.sha256((speaker_id+'\0'+direction+'\0'+record['evidence_sha256']).encode()).hexdigest()
 
+    def _check_ledger_directory(self):
+        # An absent ledger is valid only in the private directory provisioned
+        # for this authority. A substituted directory must not erase revocations.
+        if _private_directory_identity(self.revocations_path.parent) != self._ledger_directory_identity:
+            raise ValueError('revocation ledger directory identity changed')
+
     @contextmanager
     def _locked(self):
         import fcntl
+        self._check_ledger_directory()
         path = self.revocations_path.with_name(self.revocations_path.name+'.lock')
         if path.is_symlink():
             raise ValueError('revocation lock must not redirect')
@@ -134,24 +207,54 @@ class OperatorVoicePermissions:
                     if remaining <= 0:
                         raise TimeoutError('voice authority lock deadline exceeded') from None
                     time.sleep(min(.01, remaining))
-            yield
+            def revalidate():
+                self._check_ledger_directory()
+                # A lock on a replaced inode no longer serializes the ledger.
+                opened = os.fstat(stream.fileno())
+                named = path.lstat()
+                if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(named.st_mode)
+                        or (stat.S_IMODE(opened.st_mode) | stat.S_IMODE(named.st_mode)) & 0o077
+                        or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)):
+                    raise ValueError('revocation lock identity or privacy changed')
+            revalidate()
+            yield revalidate
 
     def _read_ledger(self):
-        if not self.revocations_path.exists():
+        # exists() follows symlinks and treats a dangling redirect as an
+        # absent ledger, which could silently reauthorize a revoked grant.
+        try:
+            self.revocations_path.lstat()
+        except FileNotFoundError:
             return set()
-        value = json.loads(_private_file(self.revocations_path, 524288))
-        if (set(value) != {'schema', 'revoked'} or value['schema'] != 'emergmesh.voice_revocations.v1'
+        value = _strict_json(_private_file(self.revocations_path, 524288))
+        if (not isinstance(value, dict) or set(value) != {'schema', 'revoked'}
+                or value['schema'] != 'emergmesh.voice_revocations.v1'
                 or not isinstance(value['revoked'], list) or len(value['revoked']) > 4096
                 or any(not isinstance(x, str) or not re.fullmatch(r'[a-f0-9]{64}', x) for x in value['revoked'])):
             raise ValueError('invalid durable revocation ledger')
         return set(value['revoked'])
 
     def _ledger(self, *, read_only=False, add=None):
-        with self._locked():
+        with self._locked() as revalidate:
             values = self._read_ledger()
+            # Reject stale snapshots if the lock or directory changed while reading.
+            revalidate()
+            # Revocations are append-only for this authority. A valid-looking
+            # older snapshot (or deletion) must not undo observed withdrawals.
+            if not self._observed_revocations.issubset(values):
+                # A divergent snapshot may still contain new withdrawals.
+                # Fence known routes conservatively, without accumulating
+                # arbitrary hashes from repeatedly corrupted snapshots.
+                known_keys = {self._key(speaker, direction)
+                              for speaker, record in self._speakers.items()
+                              for direction in record['directions']}
+                self._observed_revocations.update(values & known_keys)
+                raise ValueError('durable revocation ledger regressed')
+            self._observed_revocations.update(values)
             if add is not None and add not in values:
                 if len(values) >= 4096:
                     raise ValueError('durable revocation ledger budget exhausted')
+                previous = values.copy()
                 values.add(add)
                 fd, temporary = tempfile.mkstemp(prefix='.voice-revoke-', dir=self.revocations_path.parent)
                 try:
@@ -159,15 +262,34 @@ class OperatorVoicePermissions:
                         json.dump({'schema': 'emergmesh.voice_revocations.v1', 'revoked': sorted(values)}, stream)
                         stream.flush()
                         os.fsync(stream.fileno())
+                    revalidate()
+                    # Refuse to overwrite a changed ledger even if a writer
+                    # outside the lock protocol left the lock inode intact.
+                    if self._read_ledger() != previous:
+                        raise ValueError('durable revocation ledger changed before publish')
+                    revalidate()
                     os.replace(temporary, self.revocations_path)
-                    directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
-                    try:
-                        os.fsync(directory_fd)
-                    finally:
-                        os.close(directory_fd)
                 finally:
                     if os.path.exists(temporary):
                         os.unlink(temporary)
+            if add is not None:
+                # A previous replace may have succeeded before directory fsync
+                # failed. Even an idempotent retry must confirm durability.
+                revalidate()
+                directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+                try:
+                    metadata = os.fstat(directory_fd)
+                    if (metadata.st_dev, metadata.st_ino) != self._ledger_directory_identity:
+                        raise ValueError('revocation ledger directory identity changed')
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+                # Do not acknowledge a withdrawal if the published ledger
+                # was replaced or rolled back during directory synchronization.
+                if self._read_ledger() != values:
+                    raise ValueError('durable revocation ledger changed during sync')
+            revalidate()
+            self._observed_revocations.update(values)
             return values
 
     def check(self, grant):
@@ -181,7 +303,18 @@ class OperatorVoicePermissions:
                     or grant.lifetime_seconds > self.grant_seconds):
                 return 'unavailable'
             key = self._key(grant.binding.speaker_id, grant.binding.direction)
-            if key in self._pending_revocations or key in self._ledger(read_only=True):
+            if key in self._pending_revocations or key in self._observed_revocations:
+                return 'revoked'
+            try:
+                values = self._ledger(read_only=True)
+            except (ValueError, OSError):
+                # A confirmed local or previously observed durable withdrawal
+                # remains a withdrawal when private storage becomes unavailable.
+                return ('revoked' if key in self._pending_revocations or key in self._observed_revocations
+                        else 'unavailable')
+            # A local withdrawal or a newer durable observation may arrive
+            # after this snapshot was read. Recheck both process-local fences.
+            if key in values or key in self._pending_revocations or key in self._observed_revocations:
                 return 'revoked'
             return 'authorized'
         except (ConsentRequired, ValueError, OSError):
@@ -192,6 +325,11 @@ class OperatorVoicePermissions:
 
     def make_grant(self, binding, grant_id, boundary, rate, channels, *, lifetime_seconds=None):
         record = self._record(binding.speaker_id, binding.direction)
+        # Reject invalid requests before min() can hide NaN or infinity.
+        if lifetime_seconds is not None and (
+                type(lifetime_seconds) not in (int, float)
+                or not 1 <= lifetime_seconds < float('inf')):
+            raise ValueError('requested consent lifetime must be finite and at least one second')
         lifetime = self.grant_seconds if lifetime_seconds is None else min(self.grant_seconds, lifetime_seconds)
         grant = ConsentGrant(binding, grant_id, record['evidence_sha256'], record['permission_ref'],
                              boundary, rate, channels, lifetime)
