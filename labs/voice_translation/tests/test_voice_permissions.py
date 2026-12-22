@@ -60,6 +60,22 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual((self.root / 'revocations.json').stat().st_mode & 0o777, 0o600)
         self.assertNotIn('operator', json.dumps(ledger))
 
+    def test_redirected_ledger_is_unavailable_not_empty(self):
+        # Another worker must not interpret an invalid ledger as no withdrawals.
+        grant = self.grant()
+        self.policy.revoke('operator', 'outgoing')
+        observer = OperatorVoicePermissions(self.path)
+        ledger = self.root / 'revocations.json'
+        self.assertEqual(observer.check(grant), 'revoked')
+        ledger.rename(self.root / 'saved-ledger.json')
+        ledger.symlink_to(self.root / 'missing-ledger.json')
+        self.assertEqual(observer.check(grant), 'unavailable')
+        with self.assertRaises(ConsentRequired):
+            self.grant(observer)
+        ledger.unlink()
+        (self.root / 'saved-ledger.json').rename(ledger)
+        self.assertEqual(observer.check(grant), 'revoked')
+
     def test_failed_persistence_never_reenables_in_process_permission(self):
         with mock.patch.object(self.policy, '_ledger', side_effect=OSError('synthetic disk failure')):
             with self.assertRaises(OSError):

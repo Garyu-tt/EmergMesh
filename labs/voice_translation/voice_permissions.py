@@ -137,6 +137,9 @@ class OperatorVoicePermissions:
             yield
 
     def _read_ledger(self):
+        # A dangling symlink is not an absent ledger: exists() follows links.
+        if self.revocations_path.is_symlink():
+            raise ValueError('revocation ledger must not redirect')
         if not self.revocations_path.exists():
             return set()
         value = json.loads(_private_file(self.revocations_path, 524288))
