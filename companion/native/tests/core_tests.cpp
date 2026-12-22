@@ -832,6 +832,31 @@ int main() {
                     "current consent still replays without mutation");
             require(detail::dispatch(model, Role::Employee, revoke, 1008, noRead).ok, "fresh revocation remains available");
         });
+        test("active session ID stop survives counter exhaustion", [] {
+            auto model = detail::demoModel();
+            Command req; req.action = "session.request"; req.target = "ws-anna";
+            auto pending = detail::dispatch(model, Role::Employee, req, 1000, noRead);
+            require(pending.ok, "pending session");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            auto active = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(active.ok && byId(active.snapshot.sessions, pending.sessionId).status == "active", "active before limit");
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            for (int index = 0; index < 256; ++index) {
+                read.requestId = "active-limit-" + std::to_string(index);
+                require(detail::dispatch(model, Role::Admin, read, 1001, noRead).ok, "fill receipts before active stop");
+            }
+            require(model.receipts.size() == 256, "receipt capacity exhausted");
+            auto max = std::numeric_limits<std::uint64_t>::max();
+            model.generations["ws-anna"] = max; model.state.sessions.back().generation = max;
+            model.state.revision = max; model.sequence = max;
+            Command stop; stop.action = "session.stop"; stop.target = pending.sessionId; stop.requestId = "max-active-stop";
+            auto result = detail::dispatch(model, Role::Employee, stop, 1002, noRead);
+            require(result.ok && result.resourceId == "ws-anna" && byId(result.snapshot.sessions, pending.sessionId).status == "stopped", "active authority revoked");
+            require(model.state.revision == max && model.sequence == max && model.generations["ws-anna"] == max, "no counter wrap");
+            require(model.receipts.size() == 256, "emergency stop cannot grow full receipt store");
+            require(!detail::dispatch(model, Role::Employee, req, 1003, noRead).ok, "no reconnect");
+        });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "session before exhaustion");
