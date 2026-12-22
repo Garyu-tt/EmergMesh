@@ -317,6 +317,28 @@ int main() {
             require(accepted.ok && byId(accepted.snapshot.sessions, pending.sessionId).expiresAt == max, "exact active boundary");
             const auto stillActive = detail::project(exact, Role::Employee, max - 1);
             require(byId(stillActive.sessions, pending.sessionId).status == "active", "active survives until maximum deadline");
+            Command repeat = request;
+            repeat.requestId = "active-at-limit";
+            const auto reusedActive = detail::dispatch(exact, Role::Employee, repeat, max - 1, noRead);
+            require(reusedActive.ok && reusedActive.sessionId == pending.sessionId &&
+                    byId(reusedActive.snapshot.sessions, pending.sessionId).status == "active" &&
+                    byId(reusedActive.snapshot.sessions, pending.sessionId).expiresAt == max,
+                    "active session reuse cannot extend deadline");
+            const auto replay = detail::dispatch(exact, Role::Employee, repeat, max - 1, noRead);
+            require(replay.ok && replay.replayed && replay.sessionId == pending.sessionId,
+                    "receipt can replay before maximum deadline");
+            const auto stale = detail::dispatch(exact, Role::Employee, repeat, max, noRead);
+            require(!stale.ok && !stale.replayed && stale.error == "conflict",
+                    "receipt cannot restore expired active session");
+            repeat.requestId = "new-at-limit";
+            const auto revisionAtExpiry = exact.state.revision;
+            const auto sequenceAtExpiry = exact.sequence;
+            const auto receiptsAtExpiry = exact.receipts.size();
+            const auto fresh = detail::dispatch(exact, Role::Employee, repeat, max, noRead);
+            require(!fresh.ok && fresh.error == "exhausted" &&
+                    exact.state.revision == revisionAtExpiry && exact.sequence == sequenceAtExpiry &&
+                    exact.receipts.size() == receiptsAtExpiry,
+                    "new request at maximum time cannot mutate expired model");
             const auto expired = detail::project(exact, Role::Employee, max);
             require(byId(expired.sessions, pending.sessionId).status == "stopped", "expires at maximum timestamp");
         });
