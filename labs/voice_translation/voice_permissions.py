@@ -36,7 +36,8 @@ def _private_directory_identity(path):
     try:
         if not path.is_absolute() or path.is_symlink() or path.resolve() != path:
             raise ValueError('voice authority directory must not redirect')
-        metadata = path.stat()
+        # Do not follow a final-component redirect installed after resolve().
+        metadata = path.lstat()
     except RuntimeError as exc:
         raise ValueError('voice authority directory must not redirect') from exc
     if not stat.S_ISDIR(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) & 0o077:
