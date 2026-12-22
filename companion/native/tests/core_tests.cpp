@@ -296,6 +296,12 @@ int main() {
             auto pendingBoundary = detail::demoModel();
             const auto boundary = detail::dispatch(pendingBoundary, Role::Employee, request, max - pendingMs, noRead);
             require(boundary.ok, "pending boundary request");
+            Command duplicate = request;
+            duplicate.requestId = "pending-at-limit";
+            const auto reused = detail::dispatch(pendingBoundary, Role::Employee, duplicate, max - 1, noRead);
+            require(reused.ok && reused.sessionId == boundary.sessionId &&
+                    byId(reused.snapshot.sessions, boundary.sessionId).expiresAt == max,
+                    "existing pending request does not extend deadline or overflow");
             const auto beforeExpiry = detail::project(pendingBoundary, Role::Employee, max - 1);
             require(byId(beforeExpiry.sessions, boundary.sessionId).status == "pending", "pending survives until maximum deadline");
             const auto atExpiry = detail::project(pendingBoundary, Role::Employee, max);
