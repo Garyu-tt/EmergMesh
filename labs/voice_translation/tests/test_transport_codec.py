@@ -731,6 +731,42 @@ class OptionalTransportTests(unittest.TestCase):
                         tx.reset(direction, 2)
                         old.close.assert_called_once()
 
+    def test_rendered_output_exact_budget_roundtrips_across_final_drain(self):
+        # The cap is inclusive and counts useful samples, not codec padding.
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    encoder, decoder, resampler = mock.Mock(), mock.Mock(), mock.Mock()
+                    encoder.lookahead_samples = 312
+                    encoder.encode.return_value = b"\x01"
+                    decoder.decode.return_value = bytes(960 * channels * 2)
+                    def zeros(n):
+                        return np.zeros((n,) if channels == 1 else (n, channels),
+                                        dtype=np.float32)
+                    resampler.resample_chunk.side_effect = [zeros(47900), zeros(100)]
+                    with mock.patch.object(tc, "MAX_SEGMENT_SECONDS", 1), \
+                            mock.patch.object(tc, "OpusEncoder", return_value=encoder), \
+                            mock.patch.object(tc, "OpusDecoder", return_value=decoder), \
+                            mock.patch.object(tc, "_resampler", return_value=resampler), \
+                            tc.WireCodec("opus") as tx, tc.WireCodec("opus") as rx:
+                        source = packet(tone(480, 24000, channels), rate=24000,
+                                        channels=channels, direction=direction,
+                                        rendered=True, source_frames=24000)
+                        initial = tx.encode(source)
+                        tail = tx.flush(direction, 1)
+                        self.assertTrue(initial and tail)
+                        wire = initial + tail
+                        decoded = [rx.decode(w) for w in wire]
+                        self.assertEqual(sum(p.frame.frames for p in decoded), 48000)
+                        self.assertEqual([p.frame.sequence for p in decoded],
+                                         list(range(len(wire))))
+                        self.assertEqual(sum(tc.WireCodec._opus_metadata(w)[2] for w in wire), 312)
+                        self.assertTrue(all(p.direction == direction and p.epoch == 1
+                                            and p.source_frames == 24000 for p in decoded))
+                        self.assertEqual(tx.flush(direction, 1), [])
+                        self.assertEqual(decoder.decode.call_count, len(wire))
+                        encoder.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
