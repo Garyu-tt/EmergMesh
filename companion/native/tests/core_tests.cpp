@@ -734,6 +734,33 @@ int main() {
             require(model.receipts.size() == 256, "safety stop does not grow receipt store");
             require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "empty id cannot bypass exhausted reconnect gate");
         });
+        test("evicted session receipts cannot acknowledge new sessions", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "evicted-request";
+            const auto original = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(original.ok, "initial request recorded");
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "evicted-stop";
+            require(detail::dispatch(model, Role::Employee, stop, 1001, noRead).ok, "initial session revoked");
+            Command churn = request; churn.requestId.clear();
+            Command revoke = stop; revoke.requestId.clear();
+            for (int i = 0; i < 128; ++i) {
+                require(detail::dispatch(model, Role::Employee, churn, 1002, noRead).ok, "new bounded session");
+                require(detail::dispatch(model, Role::Employee, revoke, 1003, noRead).ok, "revoke bounded session");
+            }
+            require(std::none_of(model.state.sessions.begin(), model.state.sessions.end(),
+                    [&](const Session& s) { return s.id == original.sessionId; }), "original session evicted");
+            require(model.receipts.size() == 2, "original receipts retained");
+            const auto fresh = detail::dispatch(model, Role::Employee, churn, 1004, noRead);
+            require(fresh.ok && fresh.sessionId != original.sessionId, "new generation pending");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto staleRequest = detail::dispatch(model, Role::Employee, request, 1005, noRead);
+            const auto staleStop = detail::dispatch(model, Role::Employee, stop, 1005, noRead);
+            require(!staleRequest.ok && !staleRequest.replayed && staleRequest.error == "conflict", "evicted request refused");
+            require(!staleStop.ok && !staleStop.replayed && staleStop.error == "conflict", "historical stop refused");
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == 2 &&
+                    byId(model.state.sessions, fresh.sessionId).status == "pending", "new session unaffected");
+            require(detail::dispatch(model, Role::Employee, revoke, 1006, noRead).ok, "fresh revocation remains available");
+        });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "session before exhaustion");
