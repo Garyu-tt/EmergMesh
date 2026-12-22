@@ -184,6 +184,24 @@ int main() {
             require(secondReplay.ok && secondReplay.replayed && secondReplay.sessionId == second.sessionId,
                     "second principal replays only own receipt");
         });
+        test("colliding legacy stop keys cannot suppress a fresh revocation", [] {
+            auto model = detail::demoModel();
+            model.principals.at(Role::Admin).id = "tenant:anna";
+            model.principals.at(Role::Employee).id = "tenant";
+            Command admin; admin.action = "session.stop"; admin.target = "ws-anna"; admin.requestId = "stop";
+            const auto first = detail::dispatch(model, Role::Admin, admin, 1000, noRead);
+            require(first.ok && !first.replayed, "first principal stops device");
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "new-session";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1001, noRead);
+            require(pending.ok && byId(pending.snapshot.sessions, pending.sessionId).status == "pending", "fresh pending session");
+            auto employee = admin; employee.requestId = "anna:stop";
+            const auto before = model.generations.at("ws-anna");
+            const auto revoked = detail::dispatch(model, Role::Employee, employee, 1002, noRead);
+            require(revoked.ok && !revoked.replayed && byId(revoked.snapshot.sessions, pending.sessionId).status == "stopped", "independent stop must revoke fresh session");
+            require(model.generations.at("ws-anna") == before + 1 && model.receipts.size() == 3, "independent stop recorded exactly once");
+            const auto replay = detail::dispatch(model, Role::Employee, employee, 1003, noRead);
+            require(replay.ok && replay.replayed && model.generations.at("ws-anna") == before + 1, "own stop replays without changing generation");
+        });
         test("explicit remote consent and stop generation", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = command(core, "session.request", "ws-anna", {}, "session-request"); const auto pending = core.execute(request); require(pending.ok, "request accepted");
