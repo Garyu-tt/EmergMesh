@@ -80,12 +80,14 @@ def _private_file(path, limit=131072):
         # traverses the filesystem and can overlap a ledger publication.
         if path.resolve() != path:
             raise ValueError('private permission file changed during read')
-        final = os.fstat(stream.fileno())
-        named = path.lstat()
         # A same-inode redirect through an ancestor can evade the file
         # identity comparison even if the final component is not a link.
         if any(not stat.S_ISDIR(parent.lstat().st_mode) for parent in path.parents):
             raise ValueError('private permission file changed during read')
+        # Sample the opened and named file after the ancestor traversal, which
+        # may itself overlap a permission change or replacement.
+        final = os.fstat(stream.fileno())
+        named = path.lstat()
         def identity(metadata):
             return (metadata.st_dev, metadata.st_ino, metadata.st_mode,
                     metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)

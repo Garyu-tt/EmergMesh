@@ -47,6 +47,33 @@ class PermissionTests(unittest.TestCase):
         path.chmod(0o600)
         self.assertEqual(_private_file(path, 16), b'{}')
 
+    def test_private_file_rejects_mode_change_during_ancestor_checks(self):
+        from labs.voice_translation.voice_permissions import _private_file
+        parent = self.root / 'private-file-parent'
+        parent.mkdir(mode=0o700)
+        path = parent / 'authority.json'
+        path.write_bytes(b'{}')
+        path.chmod(0o600)
+        original = Path.lstat
+        changed = False
+
+        def expose_during_ancestor_sample(candidate, *args, **kwargs):
+            nonlocal changed
+            result = original(candidate, *args, **kwargs)
+            if candidate == parent and not changed:
+                path.chmod(0o644)
+                changed = True
+            return result
+
+        try:
+            with mock.patch.object(Path, 'lstat', expose_during_ancestor_sample):
+                with self.assertRaises(ValueError):
+                    _private_file(path)
+            self.assertTrue(changed)
+        finally:
+            path.chmod(0o600)
+        self.assertEqual(_private_file(path), b'{}')
+
     def test_private_directory_rejects_mode_change_during_ancestor_checks(self):
         from labs.voice_translation.voice_permissions import _private_directory_identity
         parent = self.root / 'private-parent'
