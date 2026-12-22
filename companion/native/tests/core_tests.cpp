@@ -348,6 +348,37 @@ int main() {
             require(model.receipts.size() == 256, "safety stop does not grow receipt store");
             require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "empty id cannot bypass exhausted reconnect gate");
         });
+        test("stale stop at capacity cannot mask or prevent revocation", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            require(detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "first request");
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "old-capacity-stop";
+            require(detail::dispatch(model, Role::Employee, stop, 1000, noRead).ok, "historical stop");
+            const auto second = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(second.ok, "new session");
+            Command consent; consent.action = "session.consent"; consent.target = second.sessionId;
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            require(detail::dispatch(model, Role::Employee, consent, 1000, noRead).ok, "explicit consent");
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            for (int i = 0; i < 255; ++i) {
+                read.requestId = "capacity-" + std::to_string(i);
+                require(detail::dispatch(model, Role::Admin, read, 1000, noRead).ok, "fill receipts");
+            }
+            require(model.receipts.size() == 256, "full store");
+            const auto rev = model.state.revision;
+            const auto gen = model.generations.at("ws-anna");
+            const auto stale = detail::dispatch(model, Role::Employee, stop, 1000, noRead);
+            require(!stale.ok && stale.error == "conflict", "stale receipt refused");
+            require(model.state.revision == rev && model.generations.at("ws-anna") == gen &&
+                    byId(stale.snapshot.sessions, second.sessionId).status == "active", "live session unchanged");
+            stop.requestId = "new-capacity-stop";
+            const auto fresh = detail::dispatch(model, Role::Employee, stop, 1000, noRead);
+            require(fresh.ok && !fresh.replayed && byId(fresh.snapshot.sessions, second.sessionId).status == "stopped", "fresh revocation");
+            require(model.receipts.size() == 256 && model.generations.at("ws-anna") == gen + 1, "bounded store");
+            stop.requestId = "old-capacity-stop";
+            require(detail::dispatch(model, Role::Employee, stop, 1000, noRead).replayed, "historical receipt retained");
+            require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "reconnect gated");
+        });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "session before exhaustion");
