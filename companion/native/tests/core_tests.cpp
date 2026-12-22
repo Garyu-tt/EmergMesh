@@ -270,6 +270,36 @@ int main() {
             require(detail::dispatch(model, Role::Employee, stop, 1000, noRead).ok, "offline does not gate local stop");
             require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "offline prevents new request");
         });
+        test("evicted session target cannot acknowledge or stop a newer session", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            auto first = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(first.ok, "first session created");
+            Command oldStop; oldStop.action = "session.stop"; oldStop.target = first.sessionId;
+            oldStop.requestId = "evicted-stop";
+            require(detail::dispatch(model, Role::Employee, oldStop, 1000, noRead).ok, "first stop");
+            require(detail::dispatch(model, Role::Employee, oldStop, 1000, noRead).replayed, "initial exact replay");
+            Command deviceStop; deviceStop.action = "session.stop"; deviceStop.target = "ws-anna";
+            for (int i = 0; i < 127; ++i) {
+                require(detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "fill history");
+                require(detail::dispatch(model, Role::Employee, deviceStop, 1000, noRead).ok, "stop history session");
+            }
+            require(model.state.sessions.size() == 128, "history at limit");
+            const auto fresh = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(fresh.ok && fresh.sessionId != first.sessionId, "new session after eviction");
+            require(model.state.sessions.size() == 128 &&
+                    std::none_of(model.state.sessions.begin(), model.state.sessions.end(),
+                        [&](const Session& item) { return item.id == first.sessionId; }), "old target evicted");
+            require(model.receipts.size() == 1, "old receipt retained");
+            const auto generation = model.generations.at("ws-anna");
+            const auto revision = model.state.revision;
+            const auto refused = detail::dispatch(model, Role::Employee, oldStop, 1000, noRead);
+            require(!refused.ok && refused.error == "denied" && !refused.replayed, "evicted target denied before replay");
+            require(model.generations.at("ws-anna") == generation && model.state.revision == revision &&
+                    byId(refused.snapshot.sessions, fresh.sessionId).status == "pending", "new session unchanged");
+            const auto stopped = detail::dispatch(model, Role::Employee, deviceStop, 1000, noRead);
+            require(stopped.ok && byId(stopped.snapshot.sessions, fresh.sessionId).status == "stopped", "fresh device stop works");
+        });
         test("session deadlines refuse unrepresentable timestamps atomically", [] {
             const auto max = std::numeric_limits<std::int64_t>::max();
             constexpr std::int64_t pendingMs = 300000, activeMs = 3600000;
