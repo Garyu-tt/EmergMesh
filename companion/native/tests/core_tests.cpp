@@ -163,6 +163,38 @@ int main() {
             require(fresh.ok && !fresh.replayed &&
                     byId(fresh.snapshot.sessions, second.sessionId).status == "stopped", "fresh stop revokes new generation");
         });
+        test("stop receipt resolves endpoint even when addressed by session", [] {
+            std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "target-first"));
+            require(first.ok, "first session");
+            auto stop = command(core, "session.stop", first.sessionId, {{"local", "true"}}, "target-stop");
+            const auto stopped = core.execute(stop);
+            require(stopped.ok && stopped.resourceId == "ws-anna", "session target resolves to endpoint");
+            const auto peer = core.execute(command(core, "session.request", "vm-anna", {}, "peer-request"));
+            require(peer.ok, "independent endpoint pending");
+            const auto peerConsent = core.execute(command(core, "session.consent", peer.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "peer-consent"));
+            require(peerConsent.ok, "independent endpoint active");
+            const auto peerRevision = core.snapshot().revision;
+            const auto replay = core.execute(stop);
+            require(replay.ok && replay.replayed && replay.snapshot.revision == peerRevision,
+                    "other endpoint does not fence exact stop replay");
+            require(byId(replay.snapshot.sessions, peer.sessionId).status == "active", "peer remains active");
+            const auto next = core.execute(command(core, "session.request", "ws-anna", {}, "target-next"));
+            require(next.ok && next.sessionId != first.sessionId, "fresh endpoint generation");
+            const auto pendingRevision = core.snapshot().revision;
+            const auto stale = core.execute(stop);
+            require(!stale.ok && stale.error == "conflict" && stale.snapshot.revision == pendingRevision,
+                    "session-addressed receipt cannot acknowledge new pending session");
+            require(byId(stale.snapshot.sessions, next.sessionId).status == "pending", "new request unchanged");
+            now += 300001;
+            const auto expired = core.snapshot();
+            require(byId(expired.sessions, next.sessionId).status == "stopped", "new pending session expires");
+            const auto safeReplay = core.execute(stop);
+            require(safeReplay.ok && safeReplay.replayed && safeReplay.snapshot.revision == expired.revision,
+                    "safe replay after endpoint expiry");
+            require(byId(safeReplay.snapshot.sessions, peer.sessionId).status == "active", "peer remains active after expiry");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
