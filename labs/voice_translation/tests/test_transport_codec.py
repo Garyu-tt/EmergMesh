@@ -633,6 +633,45 @@ class OptionalTransportTests(unittest.TestCase):
                             tx.reset(direction, 2)
                             encoder.close.assert_called_once()
 
+    def test_wrong_epoch_flush_cannot_drain_or_allocate(self):
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    encoder = mock.Mock()
+                    encoder.lookahead_samples = 312
+                    encoder.encode.return_value = b"\x01"
+                    other = "outgoing" if direction == "incoming" else "incoming"
+                    with mock.patch.object(tc, "OpusEncoder", return_value=encoder) as factory, \
+                            tc.WireCodec("opus") as tx:
+                        self.assertEqual(tx.flush(other, 7), [])
+                        self.assertEqual(tx._directions, {})
+                        factory.assert_not_called()
+                        source = packet(tone(100, channels=channels), channels=channels,
+                                        direction=direction, epoch=7, rendered=True,
+                                        source_frames=100)
+                        self.assertEqual(tx.encode(source), [])
+                        state = tx._directions[direction]
+                        segment = state.segment
+                        pending = bytes(segment.pending)
+                        for epoch in (6, 8, 6):
+                            self.assertEqual(tx.flush(direction, epoch), [])
+                            self.assertIs(tx._directions[direction], state)
+                            self.assertIs(state.segment, segment)
+                            self.assertEqual(bytes(segment.pending), pending)
+                            self.assertEqual(state.next_wire_sequence, 0)
+                        self.assertEqual(tx.flush(other, 7), [])
+                        self.assertNotIn(other, tx._directions)
+                        encoder.encode.assert_not_called()
+                        encoder.close.assert_not_called()
+                        wires = tx.flush(direction, 7)
+                        self.assertEqual(len(wires), 1)
+                        metadata, valid, pre_skip = tc.WireCodec._opus_metadata(wires[0])
+                        self.assertEqual((metadata.epoch, metadata.frame.sequence,
+                                          valid, pre_skip), (7, 0, 100, 312))
+                        self.assertEqual(tx.flush(direction, 7), [])
+                        encoder.close.assert_called_once()
+                        factory.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
