@@ -211,6 +211,24 @@ int main() {
             require(expired.ok && expired.replayed, "historical stop may replay after active expiry");
             require(byId(expired.snapshot.sessions, second.sessionId).status == "stopped", "expired active session stays stopped");
         });
+        test("session-target stop receipt resolves to device", [] {
+            Core core(Mode::Demo, Role::Employee);
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "first-target"));
+            require(first.ok, "first pending");
+            auto stop = command(core, "session.stop", first.sessionId, {{"local", "true"}}, "target-stop");
+            const auto stopped = core.execute(stop);
+            require(stopped.ok && stopped.resourceId == "ws-anna", "canonical device ID");
+            const auto replay = core.execute(stop);
+            require(replay.ok && replay.replayed && replay.snapshot.revision == stopped.snapshot.revision, "exact replay");
+            const auto next = core.execute(command(core, "session.request", "ws-anna", {}, "next-target"));
+            require(next.ok && next.sessionId != first.sessionId, "new generation");
+            const auto stale = core.execute(stop);
+            require(!stale.ok && !stale.replayed && stale.error == "conflict", "old session target cannot acknowledge stop");
+            require(stale.snapshot.revision == next.snapshot.revision &&
+                    byId(stale.snapshot.sessions, next.sessionId).status == "pending", "new session unchanged");
+            const auto fresh = core.execute(command(core, "session.stop", next.sessionId, {{"local", "true"}}, "fresh-target"));
+            require(fresh.ok && !fresh.replayed && byId(fresh.snapshot.sessions, next.sessionId).status == "stopped", "fresh stop works");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
