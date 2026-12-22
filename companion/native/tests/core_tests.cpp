@@ -262,6 +262,35 @@ int main() {
             core.setRole(Role::Employee); const auto stop = core.execute(command(core, "session.stop", "ws-anna")); require(stop.ok, "owner stops all endpoint sessions");
             for (const auto& session : stop.snapshot.sessions) if (session.deviceId == "ws-anna") require(session.status == "stopped", "all sessions stopped");
         });
+        test("stop receipt and generation remain isolated across endpoints", [] {
+            std::int64_t now = 100000; Core core(Mode::Demo, Role::Admin, [&] { return now; });
+            const auto a = core.execute(command(core, "session.request", "ws-anna", {}, "endpoint-a"));
+            const auto b = core.execute(command(core, "session.request", "ws-daniel", {}, "endpoint-b"));
+            require(a.ok && b.ok && a.sessionId != b.sessionId, "independent requests");
+            const auto consent = command(core, "session.consent", b.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "endpoint-b-consent");
+            const auto accepted = core.execute(consent);
+            require(accepted.ok, "other endpoint accepts explicit consent");
+            const auto original = byId(accepted.snapshot.sessions, b.sessionId);
+            const auto stop = command(core, "session.stop", a.sessionId, {{"local", "true"}}, "endpoint-a-stop");
+            const auto stopped = core.execute(stop);
+            require(stopped.ok && stopped.resourceId == "ws-anna", "canonical endpoint stop");
+            require(byId(stopped.snapshot.sessions, a.sessionId).status == "stopped", "target revoked");
+            const auto replay = core.execute(stop);
+            require(replay.ok && replay.replayed && replay.snapshot.revision == stopped.snapshot.revision,
+                    "active unrelated endpoint does not invalidate stop receipt");
+            const auto other = byId(replay.snapshot.sessions, b.sessionId);
+            require(other.status == "active" && other.generation == original.generation &&
+                    other.expiresAt == original.expiresAt, "other endpoint lease intact");
+            require(core.execute(consent).replayed, "other consent receipt remains valid");
+            const auto fresh = core.execute(command(core, "session.request", "ws-anna", {}, "endpoint-a-fresh"));
+            require(fresh.ok && fresh.sessionId != a.sessionId, "fresh request on stopped endpoint");
+            const auto refused = core.execute(stop);
+            require(!refused.ok && refused.error == "conflict" &&
+                    refused.snapshot.revision == fresh.snapshot.revision, "old stop cannot acknowledge new request");
+            require(byId(refused.snapshot.sessions, fresh.sessionId).status == "pending" &&
+                    byId(refused.snapshot.sessions, b.sessionId).status == "active", "both independent sessions intact");
+        });
         test("local stop independent of endpoint online status", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(result.ok, "initial request");
