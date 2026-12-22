@@ -229,6 +229,38 @@ int main() {
             const auto fresh = core.execute(command(core, "session.stop", next.sessionId, {{"local", "true"}}, "fresh-target"));
             require(fresh.ok && !fresh.replayed && byId(fresh.snapshot.sessions, next.sessionId).status == "stopped", "fresh stop works");
         });
+        test("same receipt ID is isolated across authenticated principals", [] {
+            Core core(Mode::Demo, Role::Employee);
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "shared-request"));
+            require(first.ok, "employee pending session");
+            const auto employeeStop = command(core, "session.stop", "ws-anna", {}, "shared-stop");
+            require(core.execute(employeeStop).ok, "employee stops first session");
+
+            core.setRole(Role::Admin);
+            const auto second = core.execute(command(core, "session.request", "ws-anna", {}, "shared-request"));
+            require(second.ok && !second.replayed && second.sessionId != first.sessionId,
+                    "same request ID is fresh for admin");
+            const auto active = core.execute(command(core, "session.consent", second.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "admin-consent"));
+            require(active.ok && byId(active.snapshot.sessions, second.sessionId).status == "active",
+                    "admin session explicitly authorized");
+            core.setRole(Role::Employee);
+            const auto stale = core.execute(employeeStop);
+            require(!stale.ok && !stale.replayed && stale.error == "conflict",
+                    "employee receipt cannot acknowledge admin session");
+            require(stale.snapshot.revision == active.snapshot.revision &&
+                    byId(stale.snapshot.sessions, second.sessionId).status == "active",
+                    "stale employee receipt leaves admin session untouched");
+            core.setRole(Role::Admin);
+            const auto adminStop = command(core, "session.stop", "ws-anna", {}, "shared-stop");
+            const auto stopped = core.execute(adminStop);
+            require(stopped.ok && !stopped.replayed &&
+                    byId(stopped.snapshot.sessions, second.sessionId).status == "stopped",
+                    "admin can use same stop ID as a fresh intentional stop");
+            const auto replay = core.execute(adminStop);
+            require(replay.ok && replay.replayed && replay.snapshot.revision == stopped.snapshot.revision,
+                    "admin receipt is independently replayable");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
