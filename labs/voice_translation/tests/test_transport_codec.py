@@ -633,6 +633,56 @@ class OptionalTransportTests(unittest.TestCase):
                             tx.reset(direction, 2)
                             encoder.close.assert_called_once()
 
+    def test_buffered_resampler_first_output_on_implicit_drain(self):
+        # A streaming resampler may buffer the entire first chunk.
+        # No padding-only wire packet should be emitted before real output.
+        for direction in ("incoming", "outgoing"):
+            for channels in (1, 2):
+                with self.subTest(direction=direction, channels=channels):
+                    shape = lambda n: (n,) if channels == 1 else (n, channels)
+                    first, second = mock.Mock(), mock.Mock()
+                    first.resample_chunk.side_effect = [
+                        np.zeros(shape(0), dtype=np.float32),
+                        np.zeros(shape(100), dtype=np.float32)]
+                    second.resample_chunk.side_effect = [
+                        np.zeros(shape(200), dtype=np.float32),
+                        np.zeros(shape(0), dtype=np.float32)]
+                    encoders = [mock.Mock(), mock.Mock()]
+                    decoders = [mock.Mock(), mock.Mock()]
+                    for enc in encoders:
+                        enc.lookahead_samples = 312
+                        enc.encode.return_value = b"\x00"
+                    for dec in decoders:
+                        dec.decode.return_value = bytes(960 * channels * 2)
+                    with mock.patch.object(tc, "_resampler", side_effect=[first, second]), \
+                         mock.patch.object(tc, "OpusEncoder", side_effect=encoders), \
+                         mock.patch.object(tc, "OpusDecoder", side_effect=decoders), \
+                         tc.WireCodec("opus") as sender, tc.WireCodec("opus") as receiver:
+                        def source(n, seq, start, span):
+                            return packet(tone(n, 24000, channels), rate=24000,
+                                          channels=channels, seq=seq, start=start,
+                                          rendered=True, source_frames=span,
+                                          direction=direction)
+
+                        self.assertEqual(sender.encode(source(50, 0, 4800, 1200)), [])
+                        encoders[0].encode.assert_not_called()
+                        wire = sender.encode(source(100, 1, 9600, 2400))
+                        self.assertEqual(len(wire), 1)
+                        wire += sender.flush(direction, 1)
+                        self.assertEqual(len(wire), 2)
+                        self.assertEqual([receiver.duration(w) for w in wire],
+                                         [100 / 48000, 200 / 48000])
+                        decoded, pcm = decoded_stream(receiver, wire)
+                        self.assertEqual(len(pcm), 300 * channels * 2)
+                        self.assertEqual([p.frame.sequence for p in decoded], [0, 1])
+                        self.assertEqual([p.frame.source_start_frame for p in decoded],
+                                         [4800, 9600])
+                        self.assertEqual([p.source_frames for p in decoded], [1200, 2400])
+                        self.assertEqual(sender.flush(direction, 1), [])
+                        for enc in encoders:
+                            enc.encode.assert_called_once()
+                            enc.close.assert_called_once()
+
     def test_invalid_codec_and_closed_state(self):
         with self.assertRaises(ValueError):
             tc.WireCodec("mp3")
