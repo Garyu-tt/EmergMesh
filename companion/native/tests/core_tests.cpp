@@ -165,6 +165,25 @@ int main() {
                     byId(staleRequest.snapshot.sessions, pending.sessionId).status == "stopped",
                     "original deadline and stopped state retained");
         });
+        test("receipt identities are unambiguous across principals", [] {
+            auto model = detail::demoModel();
+            model.principals.at(Role::Admin).id = "tenant:anna";
+            model.principals.at(Role::Employee).id = "tenant";
+            Command admin; admin.action = "session.request"; admin.target = "ws-anna"; admin.requestId = "op";
+            Command employee = admin; employee.requestId = "anna:op";
+            const auto first = detail::dispatch(model, Role::Admin, admin, 1000, noRead);
+            require(first.ok && !first.replayed, "first principal creates receipt");
+            const auto second = detail::dispatch(model, Role::Employee, employee, 1001, noRead);
+            require(second.ok && !second.replayed && second.sessionId != first.sessionId,
+                    "distinct principal/request pairs cannot share a receipt");
+            require(model.receipts.size() == 2, "both receipts retained");
+            const auto firstReplay = detail::dispatch(model, Role::Admin, admin, 1002, noRead);
+            const auto secondReplay = detail::dispatch(model, Role::Employee, employee, 1002, noRead);
+            require(firstReplay.ok && firstReplay.replayed && firstReplay.sessionId == first.sessionId,
+                    "first principal replays only own receipt");
+            require(secondReplay.ok && secondReplay.replayed && secondReplay.sessionId == second.sessionId,
+                    "second principal replays only own receipt");
+        });
         test("explicit remote consent and stop generation", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = command(core, "session.request", "ws-anna", {}, "session-request"); const auto pending = core.execute(request); require(pending.ok, "request accepted");
@@ -450,6 +469,38 @@ int main() {
             consent.input["approved"] = "true";
             const auto stale = detail::dispatch(model, Role::Employee, consent, max - 1, noRead);
             require(!stale.ok && !stale.replayed && byId(stale.snapshot.sessions, pending.sessionId).status == "stopped", "late approval cannot reopen refused session");
+        });
+        test("active consent receipt cannot renew maximum deadline", [] {
+            const auto max = std::numeric_limits<std::int64_t>::max();
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto pending = detail::dispatch(model, Role::Employee, request, max - 3600000, noRead);
+            require(pending.ok, "pending session exists");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "max-active-consent";
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto first = detail::dispatch(model, Role::Employee, consent, max - 3600000, noRead);
+            require(first.ok && byId(first.snapshot.sessions, pending.sessionId).expiresAt == max, "maximum active deadline");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto replay = detail::dispatch(model, Role::Employee, consent, max - 1, noRead);
+            require(replay.ok && replay.replayed && replay.sessionId == pending.sessionId, "authorized active receipt replays");
+            require(byId(replay.snapshot.sessions, pending.sessionId).expiresAt == max, "replay does not renew active deadline");
+            auto fresh = consent; fresh.requestId = "fresh-active-consent";
+            const auto refused = detail::dispatch(model, Role::Employee, fresh, max - 1, noRead);
+            require(!refused.ok && refused.error == "conflict", "fresh consent cannot renew active session");
+            require(model.state.revision == revision && model.sequence == sequence &&
+                    model.receipts.size() == receipts, "replay and refusal leave counters and journal intact");
+            const auto expired = detail::dispatch(model, Role::Employee, consent, max, noRead);
+            require(!expired.ok && !expired.replayed &&
+                    byId(expired.snapshot.sessions, pending.sessionId).status == "stopped", "expired active receipt cannot revive session");
+            require(model.state.revision == revision + 1 && model.sequence == sequence &&
+                    model.receipts.size() == receipts, "only expiry mutates revision");
+            const auto again = detail::dispatch(model, Role::Employee, consent, max, noRead);
+            require(!again.ok && !again.replayed &&
+                    byId(again.snapshot.sessions, pending.sessionId).status == "stopped", "repeated expired consent still refused");
+            require(model.state.revision == revision + 1 && model.sequence == sequence &&
+                    model.receipts.size() == receipts, "repeated expiry cannot mutate counters");
         });
         test("generation exhaustion forbids new connections", [] {
             auto model = detail::demoModel(); model.generations["ws-anna"] = std::numeric_limits<std::uint64_t>::max();
