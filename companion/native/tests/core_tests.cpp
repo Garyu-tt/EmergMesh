@@ -163,6 +163,28 @@ int main() {
             require(fresh.ok && !fresh.replayed &&
                     byId(fresh.snapshot.sessions, second.sessionId).status == "stopped", "fresh stop revokes new generation");
         });
+        test("stop receipts isolate identical keys across principals", [] {
+            Core core(Mode::Demo, Role::Employee);
+            const auto first = core.execute(command(core, "session.request", "ws-anna"));
+            require(first.ok, "employee request");
+            const auto employeeStop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "shared-stop-key");
+            const auto stopped = core.execute(employeeStop);
+            require(stopped.ok && !stopped.replayed, "employee fresh stop");
+            const auto second = core.execute(command(core, "session.request", "ws-anna"));
+            require(second.ok && second.sessionId != first.sessionId, "new pending generation");
+            core.setRole(Role::Admin);
+            const auto adminStop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "shared-stop-key");
+            const auto adminResult = core.execute(adminStop);
+            require(adminResult.ok && !adminResult.replayed, "other principal owns a fresh receipt");
+            require(byId(adminResult.snapshot.sessions, second.sessionId).status == "stopped", "admin stop revokes new pending session");
+            const auto revision = adminResult.snapshot.revision;
+            require(core.execute(adminStop).replayed, "admin exact replay");
+            require(core.snapshot().revision == revision, "admin replay does not mutate");
+            core.setRole(Role::Employee);
+            const auto employeeReplay = core.execute(employeeStop);
+            require(employeeReplay.ok && employeeReplay.replayed, "employee receipt remains independently replayable");
+            require(byId(employeeReplay.snapshot.sessions, second.sessionId).status == "stopped", "replay cannot revive session");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
