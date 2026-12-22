@@ -71,7 +71,13 @@ def main(args):
                 os._exit(1)
     threading.Thread(target=reader, daemon=True).start()
     try:
-        runtime = endpoint.Endpoint(endpoint.EndpointConfig.from_dict(profile), backend=BufferBackend())
+        module_path = Path(__file__).resolve().parent / "phrase_finalize.py"
+        fspec = importlib.util.spec_from_file_location("emergmesh_phrase_finalize", module_path)
+        finalizer = importlib.util.module_from_spec(fspec)
+        sys.modules[fspec.name] = finalizer
+        fspec.loader.exec_module(finalizer)
+        runtime = finalizer.make_phrase_endpoint(endpoint)(
+            endpoint.EndpointConfig.from_dict(profile), backend=BufferBackend())
         runtime.start()
         last = None
         while True:

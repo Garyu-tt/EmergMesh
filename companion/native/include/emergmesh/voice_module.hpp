@@ -96,6 +96,17 @@ public:
     VoiceModule()=default;VoiceModule(const VoiceModule&)=delete;VoiceModule& operator=(const VoiceModule&)=delete;
     ~VoiceModule(){stop();}
     bool running() const noexcept{return process_!=nullptr;}
+#ifdef EM_VOICE_MODULE_TEST
+    // Only a bounded QA probe; never enables capture or playback.
+    bool startMutedForTest(){
+        if(running())return false;
+        requested_={};
+        if(!launch())return false;
+        if(!send())return fail("backend_error");
+        return true;
+    }
+#endif
+
     bool previewAvailable(bool translated) const {
         std::error_code ec;
         return std::filesystem::is_regular_file(executableDir()/(translated?L"demo-ru-virtual-output.wav":L"demo-en-input.wav"),ec);
