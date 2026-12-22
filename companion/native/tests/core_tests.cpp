@@ -448,6 +448,26 @@ int main() {
             require(byId(core.snapshot().sessions, request.sessionId).status == "stopped", "expired pending is projected stopped");
             require(!core.execute(command(core, "session.consent", request.sessionId, {{"approved", "true"}, {"demoOwnerConsent", "true"}})).ok, "expired consent refused");
         });
+        test("request receipt cannot change negotiated media options", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "media-receipt";
+            request.input = {{"quality", "performance"}, {"audio", "true"}};
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "initial media request");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto deadline = byId(pending.snapshot.sessions, pending.sessionId).expiresAt;
+            auto changed = request; changed.input["audio"] = "false";
+            const auto conflict = detail::dispatch(model, Role::Employee, changed, 1001, noRead);
+            require(!conflict.ok && !conflict.replayed && conflict.error == "conflict", "changed audio cannot reuse request receipt");
+            const auto replay = detail::dispatch(model, Role::Employee, request, 1002, noRead);
+            require(replay.ok && replay.replayed && replay.sessionId == pending.sessionId, "original media receipt remains valid");
+            const auto& session = byId(replay.snapshot.sessions, pending.sessionId);
+            require(session.status == "pending" && session.audio && session.quality == "performance" && session.expiresAt == deadline,
+                    "receipt retains original media options and deadline without consent");
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts,
+                    "conflict and replay preserve model counters");
+        });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
             const auto first = core.execute(command(core, "session.request", "ws-anna"));
