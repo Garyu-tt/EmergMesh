@@ -84,7 +84,7 @@ class LocalAgreementContext:
     def __init__(self, direction='incoming', epoch=0, *, max_context_seconds=8.,
                  min_decode_seconds=1., min_update_seconds=.25,
                  endpoint_silence_seconds=.18, right_context_seconds=.20,
-                 timestamp_tolerance_seconds=.45, min_commit_words=3):
+                 timestamp_tolerance_seconds=.45, min_commit_words=3, phrase_wait_seconds=0.):
         if direction not in ('incoming', 'outgoing') or type(epoch) is not int or epoch < 0:
             raise ValueError('invalid ASR context identity')
         numbers = (max_context_seconds, min_decode_seconds, min_update_seconds,
@@ -95,6 +95,14 @@ class LocalAgreementContext:
                 or not .1 <= right_context_seconds <= 1 or not .1 <= timestamp_tolerance_seconds <= 1
                 or type(min_commit_words) is not int or not 1 <= min_commit_words <= 8):
             raise ValueError('ASR streaming settings outside bounded budget')
+        if (type(phrase_wait_seconds) not in (int, float)
+                or not math.isfinite(phrase_wait_seconds)
+                or not (phrase_wait_seconds == 0 or
+                        1.0 <= phrase_wait_seconds <= min(4.0, max_context_seconds - 1.5))):
+            raise ValueError('phrase wait outside bounded ASR context')
+        self.phrase_wait_seconds = float(phrase_wait_seconds)
+        self._phrase_prefix_mode = False
+        self._phrase_boundary = None
         self.direction, self.epoch = direction, epoch
         self.max_context_seconds = float(max_context_seconds)
         self.min_decode_seconds, self.min_update_seconds = min_decode_seconds, min_update_seconds
@@ -250,7 +258,8 @@ class LocalAgreementContext:
         # A source-clock gap is not newly received audio. Keep this denominator
         # independent of timestamp distance and explicitly inserted zero padding.
         fresh_frames = self._new_audio_frames
-        stats = {'policy': 'local_agreement_2', 'context_seconds': self.buffered_seconds,
+        stats = {'policy': ('phrase_first_local_agreement_2' if self.phrase_wait_seconds
+                            else 'local_agreement_2'), 'context_seconds': self.buffered_seconds,
                  'new_audio_seconds': max(0, fresh_frames)/self.rate,
                  'context_start_frame': self.start, 'context_end_frame': self.end,
                  'dropped_unconfirmed_source_frames': self._dropped_unconfirmed,
@@ -276,6 +285,9 @@ class LocalAgreementContext:
                 raise ValueError('invalid local VAD source interval')
             intervals.append((self.start+round(a*self.rate/16000), self.start+round(b*self.rate/16000)))
         if not intervals or sum(b-a for a,b in intervals) < round(.12*self.rate):
+            self._phrase_prefix_mode = False
+            if self.phrase_wait_seconds:
+                self._phrase_boundary = self.end
             self._previous = []
             self._decode_end = self.end
             self._new_audio_frames = 0
@@ -286,6 +298,41 @@ class LocalAgreementContext:
         trailing = (self.end-intervals[-1][1])/self.rate
         endpoint = final or trailing >= self.endpoint_silence_seconds
         stats['trailing_silence_seconds'] = trailing
+        if self.phrase_wait_seconds:
+            # The rolling buffer includes old, already emitted speech. Waiting
+            # time is measured on the remaining source interval, not on the
+            # entire retained context (which would force permanent prefix mode).
+            last_endpoint = max(self.start, self._phrase_boundary or self.start)
+            # Do not use speech from the last finalized utterance to trigger
+            # the next one or repeatedly decode a silent stream.
+            if not any(b > last_endpoint for _, b in intervals):
+                self._previous = []
+                self._decode_end = self.end
+                self._new_audio_frames = 0
+                self._phrase_prefix_mode = False
+                self._phrase_boundary = self.end
+                if endpoint:
+                    self._finalized_end = self.end
+                stats.update(no_speech=True, asr_model_ms=0., confirmation='no_new_speech')
+                return None
+            boundary = max(last_endpoint, self._committed_end or self.start)
+            remaining = [(max(a, boundary), b) for a, b in intervals if b > boundary]
+            pending_s = ((remaining[-1][1] - remaining[0][0])/self.rate
+                         if remaining else 0.)
+            stats['phrase_wait_seconds'] = self.phrase_wait_seconds
+            stats['uncommitted_speech_span_seconds'] = pending_s
+            if endpoint:
+                self._phrase_prefix_mode = False
+                self._phrase_boundary = self.end
+            elif not self._phrase_prefix_mode:
+                if pending_s < self.phrase_wait_seconds:
+                    # Re-evaluate VAD on the next fresh update. No decoder call
+                    # or irreversible target-audio commit on this partial phrase.
+                    self._new_audio_frames = 0
+                    stats['waiting_for_phrase'] = True
+                    return None
+                self._phrase_prefix_mode = True
+            stats['phrase_prefix_fallback'] = self._phrase_prefix_mode
         begin = time.perf_counter()
         if totals is not None:
             totals['total_asr_decode_count'] += 1

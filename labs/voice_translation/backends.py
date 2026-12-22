@@ -104,10 +104,12 @@ class FasterWhisperASR:
         self.streaming_config = dict(config.get('streaming', {}))
         allowed = {'max_context_seconds', 'min_decode_seconds', 'min_update_seconds',
                    'endpoint_silence_seconds', 'right_context_seconds',
-                   'timestamp_tolerance_seconds', 'min_commit_words'}
+                   'timestamp_tolerance_seconds', 'min_commit_words', 'phrase_wait_seconds'}
         if set(self.streaming_config) - allowed:
             raise ValueError('unsupported incremental ASR setting')
         LocalAgreementContext(**self.streaming_config)  # validate before serving
+        if self.streaming_config.get('phrase_wait_seconds', 0):
+            self.streaming = 'phrase_first_local_agreement_2'
 
     def transcribe(self, frame: PCMFrame, language: str) -> Speech:
         analysis = resample_frame(frame, 16000, mono=True).samples()
