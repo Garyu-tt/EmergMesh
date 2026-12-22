@@ -163,6 +163,29 @@ int main() {
             require(fresh.ok && !fresh.replayed &&
                     byId(fresh.snapshot.sessions, second.sessionId).status == "stopped", "fresh stop revokes new generation");
         });
+        test("historical stop replay is bounded by exact session expiry", [] {
+            std::int64_t now = 100000;
+            Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "expiry-first"));
+            require(first.ok, "first request");
+            auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "expiry-stop");
+            require(core.execute(stop).ok, "initial stop");
+            const auto second = core.execute(command(core, "session.request", "ws-anna", {}, "expiry-second"));
+            require(second.ok, "second request");
+            now += 299999;
+            const auto before = core.execute(stop);
+            require(!before.ok && before.error == "conflict", "live pending generation blocks replay");
+            ++now;
+            const auto expired = core.execute(stop);
+            require(expired.ok && expired.replayed, "replay when no live generation remains");
+            require(byId(expired.snapshot.sessions, second.sessionId).status == "stopped", "expired generation remains stopped");
+            const auto third = core.execute(command(core, "session.request", "ws-anna", {}, "expiry-third"));
+            require(third.ok && third.sessionId != second.sessionId, "fresh request after expiry");
+            const auto stale = core.execute(stop);
+            require(!stale.ok && stale.error == "conflict", "historical stop cannot acknowledge third session");
+            require(stale.snapshot.revision == third.snapshot.revision &&
+                    byId(stale.snapshot.sessions, third.sessionId).status == "pending", "fresh generation unchanged");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
