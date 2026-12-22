@@ -322,7 +322,12 @@ class OperatorVoicePermissions:
                 # A previous replace may have succeeded before directory fsync
                 # failed. Even an idempotent retry must confirm durability.
                 revalidate()
-                directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+                # Reject a final-component redirect at the actual open, even
+                # if it points back to the same directory inode and is removed
+                # before the subsequent pathname revalidation.
+                directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY
+                                       | getattr(os, 'O_DIRECTORY', 0)
+                                       | getattr(os, 'O_NOFOLLOW', 0))
                 try:
                     metadata = os.fstat(directory_fd)
                     if (metadata.st_dev, metadata.st_ino) != self._ledger_directory_identity:

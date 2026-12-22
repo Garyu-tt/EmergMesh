@@ -374,6 +374,38 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(restarted.check(grant), 'revoked')
         self.assertTrue(restarted.verify(other))
 
+    @unittest.skipUnless(hasattr(__import__('os'), 'O_NOFOLLOW'), 'requires no-follow open')
+    def test_directory_sync_refuses_transient_final_symlink(self):
+        import os
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        original_open = os.open
+        saved = self.root.with_name(self.root.name + '-saved')
+        attempted = []
+
+        def redirect_at_open(path, flags, *args, **kwargs):
+            if Path(path) == self.root and flags & os.O_DIRECTORY:
+                attempted.append(True)
+                self.root.rename(saved)
+                self.root.symlink_to(saved, target_is_directory=True)
+                try:
+                    return original_open(path, flags, *args, **kwargs)
+                finally:
+                    self.root.unlink()
+                    saved.rename(self.root)
+            return original_open(path, flags, *args, **kwargs)
+
+        with mock.patch('os.open', side_effect=redirect_at_open):
+            with self.assertRaises(OSError):
+                self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(attempted, [True])
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertTrue(self.policy.verify(other))
+        self.policy.revoke('operator', 'outgoing')
+        restarted = OperatorVoicePermissions(self.path)
+        self.assertEqual(restarted.check(grant), 'revoked')
+        self.assertTrue(restarted.verify(other))
+
     def test_revoke_refuses_ledger_replaced_during_directory_sync(self):
         import os
         import stat
