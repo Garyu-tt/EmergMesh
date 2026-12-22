@@ -139,6 +139,28 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(value.convert('Вітаю').stressed_text, 'Віта́ю')
         self.assertEqual(observed, ['Віта́ю'])
 
+    def test_malformed_token_attributes_are_structured_and_recoverable(self):
+        class BrokenToken:
+            @property
+            def start_char(self):
+                raise RuntimeError('private fixture text')
+        parsed = iter((SimpleNamespace(iter_tokens=lambda: iter([None])),
+                       SimpleNamespace(iter_tokens=lambda: iter([BrokenToken()])),
+                       tokenize('Вітаю')))
+        observed = []
+        value = engine(nlp=lambda text: next(parsed),
+                       phonemizer=lambda text, **kw: observed.append(text) or 'pa!')
+        for error_type in ('AttributeError', 'RuntimeError'):
+            with self.subTest(error_type=error_type):
+                with self.assertRaises(front.FrontendError) as found:
+                    value.convert('Вітаю')
+                self.assertEqual(found.exception.code, 'invalid_token_offsets')
+                self.assertEqual(found.exception.diagnostics['error_type'], error_type)
+                self.assertNotIn('private fixture text', str(found.exception))
+                self.assertEqual(observed, [])
+        self.assertEqual(value.convert('Вітаю').stressed_text, 'Віта́ю')
+        self.assertEqual(observed, ['Віта́ю'])
+
     def test_missing_local_resource_fails_before_network_or_neural_import(self):
         real_import = __import__
         def guarded_import(name, *args, **kwargs):
