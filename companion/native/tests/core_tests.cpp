@@ -328,6 +328,37 @@ int main() {
             require(next.ok && session.audio && session.quality == "performance", "next session stores requested quality and audio");
             require(session.status == "pending", "media options never imply consent");
         });
+        test("existing consent never silently accepts different media options", [] {
+            for (const bool approved : {false, true}) {
+                std::int64_t now = 100000;
+                Core core(Mode::Demo, Role::Employee, [&] { return now; });
+                const auto first = core.execute(command(core, "session.request", "ws-anna",
+                    {{"audio", "true"}, {"quality", "performance"}}, "media-first"));
+                require(first.ok, "initial request");
+                if (approved) {
+                    const auto consent = core.execute(command(core, "session.consent", first.sessionId,
+                        {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "media-consent"));
+                    require(consent.ok, "explicit consent");
+                }
+                const auto before = core.snapshot();
+                const auto expiry = byId(before.sessions, first.sessionId).expiresAt;
+                for (const auto& options : {std::map<std::string, std::string>{{"audio", "false"}, {"quality", "performance"}},
+                                            std::map<std::string, std::string>{{"audio", "true"}, {"quality", "balanced"}}}) {
+                    const auto refused = core.execute(command(core, "session.request", "ws-anna", options, "media-changed"));
+                    require(!refused.ok && !refused.replayed && refused.error == "conflict", "changed media requires a new consent");
+                    const auto& retained = byId(refused.snapshot.sessions, first.sessionId);
+                    require(retained.audio && retained.quality == "performance" && retained.expiresAt == expiry &&
+                            retained.status == (approved ? "active" : "pending"), "existing consent remains unchanged");
+                    require(refused.snapshot.revision == before.revision, "refusal is atomic");
+                }
+                require(core.execute(command(core, "session.stop", "ws-anna")).ok, "stop prior consent");
+                const auto replacement = core.execute(command(core, "session.request", "ws-anna",
+                    {{"audio", "false"}, {"quality", "balanced"}}, "media-changed"));
+                require(replacement.ok && replacement.sessionId != first.sessionId, "refused key is not consumed");
+                const auto& fresh = byId(replacement.snapshot.sessions, replacement.sessionId);
+                require(!fresh.audio && fresh.quality == "balanced" && fresh.status == "pending", "new media needs explicit consent");
+            }
+        });
         test("session actions are scoped to requester and endpoint owner", [] {
             Core core(Mode::Demo, Role::Employee); const auto pending = core.execute(command(core, "session.request", "ws-anna"));
             core.setRole(Role::Admin); const auto view = core.snapshot(); const auto& foreign = byId(view.sessions, pending.sessionId);
