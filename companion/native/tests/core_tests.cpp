@@ -211,6 +211,41 @@ int main() {
             require(expired.ok && expired.replayed, "historical stop may replay after active expiry");
             require(byId(expired.snapshot.sessions, second.sessionId).status == "stopped", "expired active session stays stopped");
         });
+        test("historical stop waits for every requester on the endpoint to expire", [] {
+            std::int64_t now = 100000;
+            Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto first = core.execute(command(core, "session.request", "ws-anna", {}, "multi-first"));
+            require(first.ok, "first request");
+            auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "multi-stop");
+            require(core.execute(stop).ok, "initial stop");
+            const auto pending = core.execute(command(core, "session.request", "ws-anna", {}, "multi-employee"));
+            require(pending.ok, "employee pending");
+            const auto deadline = byId(pending.snapshot.sessions, pending.sessionId).expiresAt;
+            core.setRole(Role::Admin);
+            now += 1000;
+            const auto other = core.execute(command(core, "session.request", "ws-anna", {}, "multi-admin"));
+            require(other.ok && other.sessionId != pending.sessionId, "second requester on same endpoint");
+            const auto granted = core.execute(command(core, "session.consent", other.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "multi-consent"));
+            require(granted.ok, "second requester granted explicit consent");
+            const auto activeDeadline = byId(granted.snapshot.sessions, other.sessionId).expiresAt;
+            require(activeDeadline > deadline, "staggered expiry");
+            core.setRole(Role::Employee);
+            now = deadline;
+            const auto refused = core.execute(stop);
+            require(!refused.ok && refused.error == "conflict", "expired first requester cannot hide active second requester");
+            require(byId(refused.snapshot.sessions, pending.sessionId).status == "stopped", "pending expired");
+            require(byId(refused.snapshot.sessions, other.sessionId).status == "active", "other requester preserved");
+            now = activeDeadline - 1;
+            const auto stillRefused = core.execute(stop);
+            require(!stillRefused.ok && stillRefused.error == "conflict" &&
+                stillRefused.snapshot.revision == refused.snapshot.revision, "repeat refusal does not mutate live session");
+            ++now;
+            const auto replay = core.execute(stop);
+            require(replay.ok && replay.replayed, "receipt replay only when all endpoint sessions stopped");
+            require(byId(replay.snapshot.sessions, other.sessionId).status == "stopped", "last session expired");
+            require(core.execute(stop).snapshot.revision == replay.snapshot.revision, "repeat replay is idempotent");
+        });
         test("decline and expiry fail closed", [] {
             std::int64_t now = 100000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
             auto request = core.execute(command(core, "session.request", "ws-anna"));
