@@ -477,6 +477,39 @@ class PermissionTests(unittest.TestCase):
                 saved.rename(directory)
         self.assertEqual(policy.check(grant), 'authorized')
 
+    def test_ancestor_redirect_during_final_directory_resolution_fails_closed(self):
+        parent = self.root / 'ledger-parent'
+        directory = parent / 'private'
+        parent.mkdir(mode=0o700)
+        directory.mkdir(mode=0o700)
+        self.value['revocations_path'] = str(directory / 'revocations.json')
+        self.path.write_text(json.dumps(self.value))
+        policy = OperatorVoicePermissions(self.path)
+        grant = self.grant(policy)
+        saved = parent.with_name('ledger-parent-saved')
+        resolve = Path.resolve
+        samples = 0
+
+        def redirect_after_resolution(path, *args, **kwargs):
+            nonlocal samples
+            result = resolve(path, *args, **kwargs)
+            if path == directory:
+                samples += 1
+                if samples == 4:
+                    parent.rename(saved)
+                    parent.symlink_to(saved, target_is_directory=True)
+            return result
+
+        try:
+            with mock.patch.object(Path, 'resolve', redirect_after_resolution):
+                self.assertEqual(policy.check(grant), 'unavailable')
+            self.assertEqual(samples, 4)
+        finally:
+            if saved.exists():
+                parent.unlink()
+                saved.rename(parent)
+        self.assertEqual(policy.check(grant), 'authorized')
+
     def test_lock_replacement_or_exposure_after_acquisition_fails_closed(self):
         import fcntl
         grant = self.grant()

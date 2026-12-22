@@ -38,6 +38,11 @@ def _private_directory_identity(path):
             raise ValueError('voice authority directory must not redirect')
         # Do not follow a final-component redirect installed after resolve().
         metadata = path.lstat()
+        # lstat() protects only the final component. Recheck ancestors
+        # without following their final components after resolution as well.
+        # This is a point-in-time check, not an atomic directory traversal.
+        if any(not stat.S_ISDIR(parent.lstat().st_mode) for parent in path.parents):
+            raise ValueError('voice authority directory must not redirect')
     except RuntimeError as exc:
         raise ValueError('voice authority directory must not redirect') from exc
     if not stat.S_ISDIR(metadata.st_mode) or stat.S_IMODE(metadata.st_mode) & 0o077:
