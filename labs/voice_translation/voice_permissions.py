@@ -288,9 +288,9 @@ class OperatorVoicePermissions:
                 # remains a withdrawal when private storage becomes unavailable.
                 return ('revoked' if key in self._pending_revocations or key in self._observed_revocations
                         else 'unavailable')
-            # A local withdrawal may arrive while waiting for or reading the
-            # durable ledger. Recheck the immediate process-local fence.
-            if key in values or key in self._pending_revocations:
+            # A local withdrawal or a newer durable observation may arrive
+            # after this snapshot was read. Recheck both process-local fences.
+            if key in values or key in self._pending_revocations or key in self._observed_revocations:
                 return 'revoked'
             return 'authorized'
         except (ConsentRequired, ValueError, OSError):

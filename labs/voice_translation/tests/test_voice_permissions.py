@@ -165,6 +165,26 @@ class PermissionTests(unittest.TestCase):
             self.assertEqual(self.policy.check(other), 'unavailable')
         self.assertEqual(self.policy.check(other), 'authorized')
 
+    def test_concurrent_observation_fences_older_successful_snapshot(self):
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        writer = OperatorVoicePermissions(self.path)
+        ledger = self.policy._ledger
+
+        def interleaved_read(**kwargs):
+            snapshot = ledger(**kwargs)
+            writer.revoke('operator', 'outgoing')
+            # A concurrent check on this authority has read the newer ledger.
+            self.assertIn(self.policy._key('operator', 'outgoing'),
+                          ledger(read_only=True))
+            return snapshot
+
+        with mock.patch.object(self.policy, '_ledger', side_effect=interleaved_read):
+            self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(self.policy.check(other), 'authorized')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+
     def test_in_process_deny_during_ledger_read_fences_current_check(self):
         grant = self.grant()
         other = self.grant(speaker='other', direction='incoming')
