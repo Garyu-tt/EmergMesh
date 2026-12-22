@@ -549,9 +549,11 @@ class QualityGateTests(unittest.TestCase):
                 self.manifest.write_bytes(b"changed on disk after snapshot")
             return parse(content)
         with patch.object(gate, "parse_json", side_effect=mutate_manifest_after_snapshot):
-            result = self.evaluate(mode="stable")
-        self.assertEqual(result["manifest_sha256"], hashlib.sha256(original).hexdigest())
+            with self.assertRaisesRegex(gate.GateError, "Candidate input changed"):
+                self.evaluate(mode="stable")
         self.manifest.write_bytes(original)
+        result = self.evaluate(mode="stable")
+        self.assertEqual(result["manifest_sha256"], hashlib.sha256(original).hexdigest())
         receipt = self.manifest.parent / "build_receipt.json"
         digest = gate.sha
         def mutate_receipt_after_hash(path, expected_bytes=None, **kwargs):
@@ -578,6 +580,28 @@ class QualityGateTests(unittest.TestCase):
                     with self.assertRaisesRegex(gate.GateError, "Candidate input changed"):
                         gate.unreviewed(self.application, self.lock)
         self.assertEqual(gate.unreviewed(self.application, self.lock)["status"], "NOT_RUN")
+
+    def test_gate_manifest_changed_during_evidence_check_is_refused(self):
+        original = gate.checkpoint
+        for mode in ("candidate", "stable"):
+            with self.subTest(mode=mode):
+                content = self.manifest.read_bytes()
+                changed = False
+                def checkpoint(*args, **kwargs):
+                    nonlocal changed
+                    if not changed:
+                        replacement = self.manifest.with_suffix(".new")
+                        replacement.write_bytes(content + b" ")
+                        replacement.replace(self.manifest)
+                        changed = True
+                    return original(*args, **kwargs)
+                try:
+                    with patch.object(gate, "checkpoint", side_effect=checkpoint):
+                        with self.assertRaisesRegex(gate.GateError, "Candidate input changed"):
+                            self.evaluate(mode=mode)
+                finally:
+                    self.manifest.write_bytes(content)
+                self.assertEqual(self.evaluate(mode=mode)["status"], "PASS")
 
     def test_candidate_inputs_replaced_during_evidence_check_are_refused(self):
         original = gate.sha

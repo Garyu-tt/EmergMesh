@@ -282,7 +282,11 @@ def unreviewed(application: Path, exoui_lock: Path, mode: str = "candidate") -> 
 def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_lock: Path,
              *, version: str, mode: str = "candidate", packaged_sources: dict[str, bytes] | None = None) -> dict:
     need(mode in ("candidate", "stable"), "Release mode must be candidate or stable")
-    manifest_bytes = json_bytes(manifest_path)
+    try:
+        manifest_metadata = manifest_path.lstat()
+    except OSError as error:
+        raise GateError(f"JSON input must be a regular non-symlink file: {manifest_path}") from error
+    manifest_bytes = json_bytes(manifest_path, expected_metadata=manifest_metadata)
     document = parse_json(manifest_bytes)
     exact(document, ("schema", "candidate_id", "version", "candidate", "authors", "evidence", "build_evidence", "source_evidence", "categories", "known_issues", "review", "owner_ux_acceptance"), "UX gate")
     need(type(document["schema"]) is int and document["schema"] == 1, "Unsupported UX gate schema")
@@ -458,9 +462,9 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
             raise GateError(f"{identity} changed after evidence verification") from error
         need(path == files[identity] and file_signature(final) == file_signature(verified_metadata[identity]),
              f"{identity} changed after evidence verification")
-    # The EXE and lock were read before the evidence checks. Detect late
-    # replacement of either input before issuing a candidate decision.
-    verify_candidate_inputs(((application, application_metadata), (exoui_lock, lock_metadata)))
+    # Bind all three inputs through the evidence checks.
+    verify_candidate_inputs(((manifest_path, manifest_metadata),
+                             (application, application_metadata), (exoui_lock, lock_metadata)))
     status = combined([*categories.values(), *issue_states, review_status, acceptance_status, source_binding["status"]])
     result = {"schema": 1, "release_mode": mode, "candidate_id": document["candidate_id"],
               "status": status, "stable_eligible": status == "PASS", "categories": categories,
