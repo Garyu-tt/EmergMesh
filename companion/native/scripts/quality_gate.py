@@ -310,9 +310,11 @@ def evaluate(manifest_path: Path, evidence_root: Path, application: Path, exoui_
     need(len(authors) == len(set(authors)), "Duplicate author identity")
     for author in authors:
         text(author, "Author identity", 128)
-    need(evidence_root.is_dir(), "EvidenceRoot must be an existing directory")
-    root = evidence_root.resolve()
-    root_metadata = root.stat()
+    try:
+        root = evidence_root.resolve(strict=True)
+        root_metadata = root.stat()
+    except (OSError, RuntimeError) as error:
+        raise GateError("EvidenceRoot must be an existing directory") from error
     need(stat.S_ISDIR(root_metadata.st_mode), "EvidenceRoot must be an existing directory")
     entries = document["evidence"]
     need(type(entries) is list and 0 < len(entries) <= 256, "Expected 1..256 evidence records")

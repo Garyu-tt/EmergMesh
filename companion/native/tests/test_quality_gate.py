@@ -581,6 +581,20 @@ class QualityGateTests(unittest.TestCase):
                         gate.unreviewed(self.application, self.lock)
         self.assertEqual(gate.unreviewed(self.application, self.lock)["status"], "NOT_RUN")
 
+    def test_initial_evidence_root_resolution_failure_is_gate_error(self):
+        original = Path.resolve
+        for mode in ("candidate", "stable"):
+            for error in (RuntimeError("symlink loop"), FileNotFoundError("root disappeared")):
+                with self.subTest(mode=mode, error=type(error).__name__):
+                    def fail_root(path, *args, **kwargs):
+                        if path == self.manifest.parent:
+                            raise error
+                        return original(path, *args, **kwargs)
+                    with patch.object(Path, "resolve", fail_root):
+                        with self.assertRaisesRegex(gate.GateError, "EvidenceRoot"):
+                            self.evaluate(mode=mode)
+        self.assertEqual(self.evaluate()["status"], "PASS")
+
     def test_evidence_root_retargeted_during_check_is_refused(self):
         alias = self.root / "evidence-alias"
         other = self.root / "other-evidence"
