@@ -145,6 +145,24 @@ int main() {
             Result ra, rb; std::thread ta([&] { ra = core.execute(a); }); std::thread tb([&] { rb = core.execute(b); }); ta.join(); tb.join();
             require(ra.ok != rb.ok, "one CAS winner");
             require(byId(core.snapshot().devices, "ws-anna").version == 2, "single increment");
+            const auto winner = ra.ok ? a : b;
+            auto loser = ra.ok ? b : a;
+            const auto won = core.snapshot();
+            require(byId(won.devices, "ws-anna").name == winner.input.at("name"), "winner payload committed");
+            loser.expectedVersion = byId(won.devices, "ws-anna").version;
+            const auto retried = core.execute(loser);
+            require(retried.ok && !retried.replayed, "losing CAS ID remains available for corrected retry");
+            require(byId(retried.snapshot.devices, "ws-anna").version == 3 &&
+                    byId(retried.snapshot.devices, "ws-anna").name == loser.input.at("name"),
+                    "corrected retry commits exactly once");
+            const auto repeated = core.execute(loser);
+            const auto historical = core.execute(winner);
+            require(repeated.ok && repeated.replayed && historical.ok && historical.replayed,
+                    "both successful receipts replay");
+            require(historical.snapshot.revision == retried.snapshot.revision &&
+                    byId(historical.snapshot.devices, "ws-anna").version == 3 &&
+                    byId(historical.snapshot.devices, "ws-anna").name == loser.input.at("name"),
+                    "historical winner does not rewind corrected retry");
         });
         test("authorization checked before replay after grant revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "device.update"; request.target = "ws-anna"; request.input["name"] = "Authorized"; request.requestId = "grant-replay"; request.expectedVersion = 1;
