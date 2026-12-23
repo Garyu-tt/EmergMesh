@@ -130,6 +130,18 @@ int main() {
                     byId(after.devices, "ws-anna").version == 3 &&
                     byId(after.devices, "ws-anna").name == "Second name",
                     "replays and refusals preserve latest mutation");
+            auto third = command(core, "device.update", "ws-anna", {{"name", "Third name"}}, "rename-history-3");
+            const auto latest = core.execute(third);
+            require(latest.ok && !latest.replayed, "fresh current-version mutation after conflict");
+            require(byId(latest.snapshot.devices, "ws-anna").version == 4, "third mutation increments version once");
+            for (const auto& previous : {first, second, third}) {
+                const auto historical = core.execute(previous);
+                require(historical.ok && historical.replayed, "each original receipt remains replayable");
+                require(historical.snapshot.revision == latest.snapshot.revision &&
+                        byId(historical.snapshot.devices, "ws-anna").version == 4 &&
+                        byId(historical.snapshot.devices, "ws-anna").name == "Third name",
+                        "replay cannot rewind third mutation");
+            }
         });
         test("mutation requires version and invalid text is atomic", [] {
             Core core; auto request = command(core, "device.update", "ws-anna", {{"name", "Valid name"}});
@@ -145,6 +157,55 @@ int main() {
             Result ra, rb; std::thread ta([&] { ra = core.execute(a); }); std::thread tb([&] { rb = core.execute(b); }); ta.join(); tb.join();
             require(ra.ok != rb.ok, "one CAS winner");
             require(byId(core.snapshot().devices, "ws-anna").version == 2, "single increment");
+            const auto winner = ra.ok ? a : b;
+            auto loser = ra.ok ? b : a;
+            const auto won = core.snapshot();
+            require(byId(won.devices, "ws-anna").name == winner.input.at("name"), "winner payload committed");
+            loser.expectedVersion = byId(won.devices, "ws-anna").version;
+            const auto retried = core.execute(loser);
+            require(retried.ok && !retried.replayed, "losing CAS ID remains available for corrected retry");
+            require(byId(retried.snapshot.devices, "ws-anna").version == 3 &&
+                    byId(retried.snapshot.devices, "ws-anna").name == loser.input.at("name"),
+                    "corrected retry commits exactly once");
+            const auto repeated = core.execute(loser);
+            const auto historical = core.execute(winner);
+            require(repeated.ok && repeated.replayed && historical.ok && historical.replayed,
+                    "both successful receipts replay");
+            require(historical.snapshot.revision == retried.snapshot.revision &&
+                    byId(historical.snapshot.devices, "ws-anna").version == 3 &&
+                    byId(historical.snapshot.devices, "ws-anna").name == loser.input.at("name"),
+                    "historical winner does not rewind corrected retry");
+        });
+        test("concurrent conflicting receipt ID binds exactly one payload", [] {
+            Core core;
+            const auto before = core.snapshot();
+            auto a = command(core, "device.update", "ws-anna", {{"name", "Receipt A"}}, "concurrent-shared");
+            auto b = a; b.input["name"] = "Receipt B";
+            Result ra, rb;
+            std::thread ta([&] { ra = core.execute(a); });
+            std::thread tb([&] { rb = core.execute(b); });
+            ta.join(); tb.join();
+            require(ra.ok != rb.ok && !ra.replayed && !rb.replayed, "one shared-ID payload wins");
+            const auto& winner = ra.ok ? a : b;
+            auto loser = ra.ok ? b : a;
+            require((ra.ok ? rb : ra).error == "conflict", "conflicting ID refused");
+            const auto committed = core.snapshot();
+            require(committed.revision == before.revision + 1 &&
+                    byId(committed.devices, "ws-anna").version == 2 &&
+                    byId(committed.devices, "ws-anna").name == winner.input.at("name"),
+                    "one payload committed");
+            loser.expectedVersion = 2;
+            require(!core.execute(loser).ok, "correct version cannot repurpose committed ID");
+            Result r1, r2;
+            std::thread t1([&] { r1 = core.execute(winner); });
+            std::thread t2([&] { r2 = core.execute(winner); });
+            t1.join(); t2.join();
+            require(r1.ok && r1.replayed && r2.ok && r2.replayed, "concurrent exact replays both acknowledged");
+            const auto after = core.snapshot();
+            require(after.revision == committed.revision &&
+                    byId(after.devices, "ws-anna").version == 2 &&
+                    byId(after.devices, "ws-anna").name == winner.input.at("name"),
+                    "conflict and exact replays cannot mutate committed payload");
         });
         test("authorization checked before replay after grant revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "device.update"; request.target = "ws-anna"; request.input["name"] = "Authorized"; request.requestId = "grant-replay"; request.expectedVersion = 1;
