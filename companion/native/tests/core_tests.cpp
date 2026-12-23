@@ -586,6 +586,23 @@ int main() {
                 require(model.state.revision == expiredRevision && model.sequence == expiredSequence &&
                         model.receipts.size() == expiredReceipts, "expired media receipt refusal is atomic");
             }
+            auto thirdRequest = request;
+            thirdRequest.requestId = "media-receipt-third";
+            const auto third = detail::dispatch(model, Role::Employee, thirdRequest, negotiatedDeadline + 1, noRead);
+            require(third.ok && !third.replayed && third.sessionId != fresh.sessionId &&
+                    third.sessionId != pending.sessionId, "new media generation after expiry");
+            const auto thirdDeadline = byId(third.snapshot.sessions, third.sessionId).expiresAt;
+            const auto thirdRevision = model.state.revision, thirdSequence = model.sequence;
+            const auto thirdReceipts = model.receipts.size();
+            for (const auto& old : {request, consent, freshRequest, freshConsent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, negotiatedDeadline + 2, noRead);
+                require(!refused.ok && !refused.replayed, "both prior media generations remain refused");
+                const auto& latest = byId(refused.snapshot.sessions, third.sessionId);
+                require(latest.status == "pending" && latest.audio && latest.quality == "performance" &&
+                        latest.expiresAt == thirdDeadline, "third generation requires its own consent");
+                require(model.state.revision == thirdRevision && model.sequence == thirdSequence &&
+                        model.receipts.size() == thirdReceipts, "historical media refusals preserve new generation");
+            }
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
