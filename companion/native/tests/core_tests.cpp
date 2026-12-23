@@ -889,6 +889,30 @@ int main() {
                             copy.receipts.size() == 256, "neither consent can resurrect authority");
                 }
             }
+            // Conflicting historical payloads must also publish both revocations.
+            {
+                auto copy = model;
+                auto conflict = read;
+                conflict.input["command"] = "hostname";
+                unsigned calls = 0;
+                const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++calls; Result r; r.ok = true; return r;
+                };
+                const auto rejected = detail::dispatch(copy, Role::Admin, conflict, deadline, adapter);
+                require(!rejected.ok && !rejected.replayed && rejected.error == "conflict" &&
+                        calls == 0 && rejected.snapshot.revision == rev + 1 &&
+                        byId(rejected.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                        byId(rejected.snapshot.sessions, vm.sessionId).status == "stopped",
+                        "historical conflict publishes both simultaneous expiries");
+                for (const auto& cmd : {a, b, ca, cb}) {
+                    const auto stale = detail::dispatch(copy, Role::Employee, cmd, deadline + 1, adapter);
+                    require(!stale.ok && !stale.replayed, "neither historical session can resume");
+                }
+                const auto replay = detail::dispatch(copy, Role::Admin, read, deadline + 1, adapter);
+                require(replay.ok && replay.replayed && calls == 0 &&
+                        copy.state.revision == rev + 1 && copy.sequence == seq &&
+                        copy.receipts.size() == 256, "historical conflict retains original receipt");
+            }
             const auto refused = detail::dispatch(model, Role::Admin, overflow, deadline, noRead);
             require(!refused.ok && refused.error == "demo_limit" && model.state.revision == rev + 1 &&
                     byId(refused.snapshot.sessions, ws.sessionId).status == "stopped" &&
