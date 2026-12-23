@@ -1146,6 +1146,36 @@ int main() {
                     byId(end.devices, "ws-anna").version == byId(after.devices, "ws-anna").version &&
                     byId(end.devices, "ws-anna").name == winner.input.at("name"), "refusals and replays preserve final state");
         });
+        test("concurrent identical requests share the final receipt slot", [] {
+            Core core(Mode::Demo, Role::Admin);
+            for (int i = 0; i < 255; ++i) {
+                const auto fill = command(core, "terminal.run", "pve-core", {{"command", "help"}}, "duplicate-fill-" + std::to_string(i));
+                require(core.execute(fill).ok, "fill all but final receipt slot");
+            }
+            const auto before = core.snapshot();
+            const auto mutation = command(core, "device.update", "ws-anna", {{"name", "Final shared"}}, "duplicate-final");
+            Result a, b;
+            std::thread ta([&] { a = core.execute(mutation); });
+            std::thread tb([&] { b = core.execute(mutation); });
+            ta.join(); tb.join();
+            require(a.ok && b.ok && a.replayed != b.replayed, "one original and one replay at capacity");
+            const auto after = core.snapshot();
+            require(after.revision == before.revision + 1 &&
+                    byId(after.devices, "ws-anna").version == byId(before.devices, "ws-anna").version + 1 &&
+                    byId(after.devices, "ws-anna").name == "Final shared", "exactly one state mutation");
+            auto distinct = command(core, "device.update", "ws-anna", {{"name", "Denied"}}, "duplicate-overflow");
+            const auto denied = core.execute(distinct);
+            require(!denied.ok && denied.error == "demo_limit", "distinct request cannot exceed capacity");
+            auto conflict = mutation; conflict.input["name"] = "Conflicting";
+            const auto refused = core.execute(conflict);
+            require(!refused.ok && !refused.replayed && refused.error == "conflict", "conflicting duplicate refused");
+            const auto replay = core.execute(mutation);
+            require(replay.ok && replay.replayed, "identical replay survives refusals");
+            const auto end = core.snapshot();
+            require(end.revision == after.revision &&
+                    byId(end.devices, "ws-anna").version == byId(after.devices, "ws-anna").version &&
+                    byId(end.devices, "ws-anna").name == "Final shared", "full receipt store preserves committed state");
+        });
         test("receipt exhaustion cannot prevent emergency stop or bypass reconnect gate", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "pending before limit");
