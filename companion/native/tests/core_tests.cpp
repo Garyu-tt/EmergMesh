@@ -1159,6 +1159,11 @@ int main() {
             std::thread tb([&] { b = core.execute(mutation); });
             ta.join(); tb.join();
             require(a.ok && b.ok && a.replayed != b.replayed, "one original and one replay at capacity");
+            for (const auto* result : {&a, &b}) {
+                require(result->snapshot.revision == before.revision + 1 &&
+                        byId(result->snapshot.devices, "ws-anna").version == byId(before.devices, "ws-anna").version + 1 &&
+                        byId(result->snapshot.devices, "ws-anna").name == "Final shared", "both callers observe the committed snapshot");
+            }
             const auto after = core.snapshot();
             require(after.revision == before.revision + 1 &&
                     byId(after.devices, "ws-anna").version == byId(before.devices, "ws-anna").version + 1 &&
@@ -1171,6 +1176,10 @@ int main() {
             require(!refused.ok && !refused.replayed && refused.error == "conflict", "conflicting duplicate refused");
             const auto replay = core.execute(mutation);
             require(replay.ok && replay.replayed, "identical replay survives refusals");
+            const auto oldest = command(core, "terminal.run", "pve-core", {{"command", "help"}}, "duplicate-fill-0");
+            const auto oldestReplay = core.execute(oldest);
+            require(oldestReplay.ok && oldestReplay.replayed && oldestReplay.snapshot.revision == after.revision &&
+                    byId(oldestReplay.snapshot.devices, "ws-anna").name == "Final shared", "oldest receipt returns current state at capacity");
             const auto end = core.snapshot();
             require(end.revision == after.revision &&
                     byId(end.devices, "ws-anna").version == byId(after.devices, "ws-anna").version &&
