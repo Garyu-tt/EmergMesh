@@ -68,7 +68,7 @@ def _private_file(path, limit=131072):
     with os.fdopen(fd, 'rb') as stream:
         opened = os.fstat(stream.fileno())
         if (not stat.S_ISREG(opened.st_mode) or stat.S_IMODE(opened.st_mode) & 0o077
-                or opened.st_size > limit):
+                or opened.st_nlink != 1 or opened.st_size > limit):
             raise ValueError('permission data must be a bounded private absolute regular file')
         raw = stream.read(limit + 1)
         if len(raw) > limit:
@@ -90,7 +90,7 @@ def _private_file(path, limit=131072):
         named = path.lstat()
         def identity(metadata):
             return (metadata.st_dev, metadata.st_ino, metadata.st_mode,
-                    metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
+                    metadata.st_nlink, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
         if (identity(opened) != identity(final)
                 or identity(final) != identity(named)):
             raise ValueError('private permission file changed during read')
@@ -239,8 +239,10 @@ class OperatorVoicePermissions:
                          | getattr(os, 'O_NONBLOCK', 0), 0o600,
                          dir_fd=directory_fd)
         with os.fdopen(fd, 'a+') as stream:
-            mode = os.fstat(stream.fileno()).st_mode
-            if not stat.S_ISREG(mode) or stat.S_IMODE(mode) & 0o077:
+            metadata = os.fstat(stream.fileno())
+            mode = metadata.st_mode
+            if (not stat.S_ISREG(mode) or stat.S_IMODE(mode) & 0o077
+                    or metadata.st_nlink != 1):
                 raise ValueError('revocation lock must be a private regular file')
             deadline = time.monotonic() + self.LOCK_TIMEOUT_SECONDS
             while True:
@@ -258,6 +260,7 @@ class OperatorVoicePermissions:
                 opened = os.fstat(stream.fileno())
                 named = path.lstat()
                 if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(named.st_mode)
+                        or opened.st_nlink != 1 or named.st_nlink != 1
                         or (stat.S_IMODE(opened.st_mode) | stat.S_IMODE(named.st_mode)) & 0o077
                         or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)):
                     raise ValueError('revocation lock identity or privacy changed')

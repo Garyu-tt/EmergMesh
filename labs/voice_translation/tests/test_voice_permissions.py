@@ -24,6 +24,29 @@ class PermissionTests(unittest.TestCase):
         return (policy or self.policy).make_grant(VoiceBinding(session, speaker, direction, epoch),
                                                  'nonce', 0, 48000, 2)
 
+    def test_hardlinked_ledger_and_lock_fail_closed(self):
+        import os
+        grant = self.grant()
+        ledger = self.root / 'revocations.json'
+        self.policy.revoke('other', 'incoming')
+        lock = self.root / 'revocations.json.lock'
+        original = ledger.read_bytes()
+        for target in (ledger, lock):
+            with self.subTest(target=target.name):
+                alias = self.root / 'alias'
+                os.link(target, alias)
+                try:
+                    self.assertEqual(self.policy.check(grant), 'unavailable')
+                    with self.assertRaises((ValueError, OSError)):
+                        OperatorVoicePermissions(self.path)
+                    self.assertEqual(ledger.read_bytes(), original)
+                finally:
+                    alias.unlink()
+                self.assertEqual(self.policy.check(grant), 'authorized')
+        restarted = OperatorVoicePermissions(self.path)
+        with self.assertRaises(ConsentRequired):
+            self.grant(restarted, speaker='other', direction='incoming')
+
     def test_private_read_rechecks_opened_file_metadata(self):
         from labs.voice_translation.voice_permissions import _private_file
         path = self.root / 'bounded-read.json'
