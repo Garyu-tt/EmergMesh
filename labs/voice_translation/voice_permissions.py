@@ -330,6 +330,12 @@ class OperatorVoicePermissions:
                     if current != previous:
                         self._observe_known_withdrawals(current)
                         raise ValueError('durable revocation ledger changed before publish')
+                    # The last ledger read can itself overlap a change to
+                    # the unpublished candidate. Reject a stale candidate
+                    # snapshot before replacing the durable ledger.
+                    if _private_file(temporary, 524288) != payload:
+                        raise ValueError('revocation ledger candidate changed before publish')
+                    revalidate()
                     os.replace(temporary, self.revocations_path)
                 finally:
                     if os.path.exists(temporary):

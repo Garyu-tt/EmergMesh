@@ -591,6 +591,39 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(restarted.check(grant), 'revoked')
         self.assertEqual(restarted.check(other), 'revoked')
 
+    def test_candidate_change_during_final_ledger_read_refuses_publish(self):
+        from labs.voice_translation.voice_permissions import _private_file
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        self.policy.revoke('other', 'incoming')
+        ledger = self.policy.revocations_path
+        before = ledger.read_bytes()
+        candidate_checked = False
+
+        def read_then_corrupt(path, *args, **kwargs):
+            nonlocal candidate_checked
+            raw = _private_file(path, *args, **kwargs)
+            if Path(path).name.startswith('.voice-revoke-'):
+                candidate_checked = True
+            elif Path(path) == ledger and candidate_checked:
+                candidates = list(self.root.glob('.voice-revoke-*'))
+                if candidates:
+                    candidates[0].write_bytes(b'{"schema":"emergmesh.voice_revocations.v1","revoked":[]}')
+            return raw
+
+        with mock.patch('labs.voice_translation.voice_permissions._private_file',
+                        side_effect=read_then_corrupt):
+            with self.assertRaisesRegex(ValueError, 'candidate changed'):
+                self.policy.revoke('operator', 'outgoing')
+        self.assertTrue(candidate_checked)
+        self.assertEqual(ledger.read_bytes(), before)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(other), 'revoked')
+        self.policy.revoke('operator', 'outgoing')
+        restarted = OperatorVoicePermissions(self.path)
+        self.assertEqual(restarted.check(grant), 'revoked')
+        self.assertEqual(restarted.check(other), 'revoked')
+
     def test_failed_publish_recheck_retains_new_withdrawal(self):
         import os
         import stat
