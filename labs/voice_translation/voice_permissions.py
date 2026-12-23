@@ -302,8 +302,10 @@ class OperatorVoicePermissions:
                 values.add(add)
                 fd, temporary = tempfile.mkstemp(prefix='.voice-revoke-', dir=self.revocations_path.parent)
                 try:
-                    with os.fdopen(fd, 'w') as stream:
-                        json.dump({'schema': 'emergmesh.voice_revocations.v1', 'revoked': sorted(values)}, stream)
+                    payload = json.dumps({'schema': 'emergmesh.voice_revocations.v1',
+                                          'revoked': sorted(values)}).encode('ascii')
+                    with os.fdopen(fd, 'wb') as stream:
+                        stream.write(payload)
                         stream.flush()
                         os.fsync(stream.fileno())
                     revalidate()
@@ -314,6 +316,11 @@ class OperatorVoicePermissions:
                         self._observe_known_withdrawals(current)
                         raise ValueError('durable revocation ledger changed before publish')
                     revalidate()
+                    # The candidate is not authoritative until publication.
+                    # Refuse a changed or exposed candidate before it can
+                    # overwrite previously durable withdrawals.
+                    if _private_file(temporary, 524288) != payload:
+                        raise ValueError('revocation ledger candidate changed before publish')
                     os.replace(temporary, self.revocations_path)
                 finally:
                     if os.path.exists(temporary):

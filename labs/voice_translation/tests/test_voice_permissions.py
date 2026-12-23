@@ -493,6 +493,37 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(restarted.check(grant), 'revoked')
         self.assertEqual(restarted.check(other), 'revoked')
 
+    def test_candidate_corruption_does_not_replace_durable_withdrawal(self):
+        import os
+        import stat
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        self.policy.revoke('other', 'incoming')
+        ledger = self.policy.revocations_path
+        previous = ledger.read_bytes()
+        real_fsync = os.fsync
+        modified = []
+
+        def corrupt_candidate(fd):
+            real_fsync(fd)
+            if not modified and stat.S_ISREG(os.fstat(fd).st_mode):
+                candidate, = self.root.glob('.voice-revoke-*')
+                candidate.write_text(json.dumps({
+                    'schema': 'emergmesh.voice_revocations.v1', 'revoked': []}))
+                modified.append(True)
+
+        with mock.patch('os.fsync', side_effect=corrupt_candidate):
+            with self.assertRaises(ValueError):
+                self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(modified, [True])
+        self.assertEqual(ledger.read_bytes(), previous)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(other), 'revoked')
+        self.policy.revoke('operator', 'outgoing')
+        restarted = OperatorVoicePermissions(self.path)
+        self.assertEqual(restarted.check(grant), 'revoked')
+        self.assertEqual(restarted.check(other), 'revoked')
+
     def test_failed_publish_recheck_retains_new_withdrawal(self):
         import os
         import stat
