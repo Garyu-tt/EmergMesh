@@ -176,6 +176,29 @@ int main() {
                     byId(historical.snapshot.devices, "ws-anna").name == loser.input.at("name"),
                     "historical winner does not rewind corrected retry");
         });
+        test("concurrent first submission of identical receipt commits once", [] {
+            Core core;
+            const auto before = core.snapshot();
+            const auto cmd = command(core, "device.update", "ws-anna", {{"name", "Shared title"}}, "first-identical");
+            Result a, b;
+            std::thread t1([&] { a = core.execute(cmd); });
+            std::thread t2([&] { b = core.execute(cmd); });
+            t1.join(); t2.join();
+            require(a.ok && b.ok && a.replayed != b.replayed, "one execution and one exact replay");
+            const auto after = core.snapshot();
+            require(after.revision == before.revision + 1 &&
+                    byId(after.devices, "ws-anna").version == byId(before.devices, "ws-anna").version + 1 &&
+                    byId(after.devices, "ws-anna").name == "Shared title", "exactly one committed mutation");
+            for (const auto& result : {a, b}) {
+                require(result.snapshot.revision == after.revision &&
+                        byId(result.snapshot.devices, "ws-anna").name == "Shared title" &&
+                        byId(result.snapshot.devices, "ws-anna").version == byId(after.devices, "ws-anna").version,
+                        "both callers see committed snapshot");
+            }
+            const auto repeated = core.execute(cmd);
+            require(repeated.ok && repeated.replayed && repeated.snapshot.revision == after.revision,
+                    "later exact replay stays idempotent");
+        });
         test("concurrent conflicting receipt ID binds exactly one payload", [] {
             Core core;
             const auto before = core.snapshot();
@@ -212,7 +235,25 @@ int main() {
             require(detail::dispatch(model, Role::Admin, request, 1000, noRead).ok, "initial authorized command");
             const auto grants = model.principals.at(Role::Admin).grants; model.principals.at(Role::Admin).grants.clear();
             const auto denied = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(!denied.ok && denied.error == "denied", "old receipt is not a grant");
-            model.principals.at(Role::Admin).grants = grants; const auto replay = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(replay.ok && replay.replayed, "fresh authority permits exact replay");
+            model.principals.at(Role::Admin).grants = grants;
+            auto later = request; later.requestId = "grant-replay-later";
+            later.expectedVersion = 2; later.input["name"] = "New authorized name";
+            const auto current = detail::dispatch(model, Role::Admin, later, 1001, noRead);
+            require(current.ok && !current.replayed, "later authorized update succeeds");
+            model.principals.at(Role::Admin).grants.clear();
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto deniedAgain = detail::dispatch(model, Role::Admin, request, 1002, noRead);
+            require(!deniedAgain.ok && !deniedAgain.replayed && deniedAgain.error == "denied",
+                    "historical receipt cannot bypass second grant revocation");
+            model.principals.at(Role::Admin).grants = grants;
+            const auto replay = detail::dispatch(model, Role::Admin, request, 1003, noRead);
+            require(replay.ok && replay.replayed, "fresh authority permits exact replay");
+            require(byId(replay.snapshot.devices, "ws-anna").name == "New authorized name" &&
+                    byId(replay.snapshot.devices, "ws-anna").version == 3 &&
+                    replay.snapshot.revision == revision, "restored historical receipt projects latest update");
+            require(model.state.revision == revision && model.sequence == sequence &&
+                    model.receipts.size() == receipts, "revocation and replay leave state and journal intact");
         });
         test("session receipts require current authority and endpoint availability", [] {
             auto model = detail::demoModel();
