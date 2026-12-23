@@ -1181,6 +1181,33 @@ int main() {
                     byId(end.devices, "ws-anna").version == byId(after.devices, "ws-anna").version &&
                     byId(end.devices, "ws-anna").name == "Final shared", "full receipt store preserves committed state");
         });
+        test("concurrent consent replay cannot undo emergency stop at receipt capacity", [] {
+            Core core(Mode::Demo, Role::Employee);
+            const auto request = command(core, "session.request", "ws-anna", {}, "full-race-request");
+            const auto pending = core.execute(request);
+            require(pending.ok, "request before capacity");
+            const auto consent = command(core, "session.consent", pending.sessionId,
+                                         {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "full-race-consent");
+            require(core.execute(consent).ok, "explicit consent before capacity");
+            // Fill using owner-visible diagnostics, without changing the session.
+            for (int i = 0; i < 254; ++i) {
+                const auto fill = command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}}, "full-race-fill-" + std::to_string(i));
+                require(core.execute(fill).ok, "fill receipt capacity");
+            }
+            const auto overflow = command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}}, "full-race-overflow");
+            require(core.execute(overflow).error == "demo_limit", "store is full");
+            const auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "full-race-stop");
+            Result stopped, replay;
+            std::thread revoke([&] { stopped = core.execute(stop); });
+            std::thread duplicate([&] { replay = core.execute(consent); });
+            revoke.join(); duplicate.join();
+            require(stopped.ok, "local stop remains available at capacity");
+            require(!replay.ok || replay.replayed, "concurrent consent cannot make a fresh grant");
+            require(byId(core.snapshot().sessions, pending.sessionId).status == "stopped", "revocation wins final state");
+            require(!core.execute(consent).ok && !core.execute(request).ok, "old authority cannot resurrect stopped session");
+            const auto fresh = command(core, "session.request", "ws-anna", {}, "full-race-fresh");
+            require(!core.execute(fresh).ok, "capacity still prevents a new session");
+        });
         test("receipt exhaustion cannot prevent emergency stop or bypass reconnect gate", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "pending before limit");
