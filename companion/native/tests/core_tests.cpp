@@ -498,6 +498,25 @@ int main() {
             }
             require(model.state.revision == activeRevision && model.sequence == activeSequence &&
                     model.receipts.size() == activeReceipts, "active conflicts and replay preserve counters");
+            Command stop; stop.action = "session.stop"; stop.target = pending.sessionId;
+            stop.requestId = "media-stop";
+            require(detail::dispatch(model, Role::Employee, stop, 1007, noRead).ok, "stop previous media session");
+            auto nextRequest = request; nextRequest.requestId = "media-next";
+            nextRequest.input = {{"quality", "balanced"}, {"audio", "false"}};
+            const auto next = detail::dispatch(model, Role::Employee, nextRequest, 1008, noRead);
+            require(next.ok && next.sessionId != pending.sessionId, "fresh media generation");
+            const auto deadline2 = byId(next.snapshot.sessions, next.sessionId).expiresAt;
+            const auto rev2 = model.state.revision, seq2 = model.sequence;
+            const auto receipts2 = model.receipts.size();
+            for (const auto& old : {request, consent}) {
+                const auto stale = detail::dispatch(model, Role::Employee, old, 1009, noRead);
+                require(!stale.ok && !stale.replayed, "old media authority cannot acknowledge a new generation");
+                const auto& current = byId(stale.snapshot.sessions, next.sessionId);
+                require(current.status == "pending" && !current.audio && current.quality == "balanced" &&
+                        current.expiresAt == deadline2, "new generation retains selected media options");
+                require(model.state.revision == rev2 && model.sequence == seq2 &&
+                        model.receipts.size() == receipts2, "stale media replay leaves new generation intact");
+            }
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
