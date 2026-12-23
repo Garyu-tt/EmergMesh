@@ -1429,6 +1429,14 @@ int main() {
                         copy.state.revision == revision + 1 && copy.sequence == sequence &&
                         copy.receipts.size() == 256,
                         "early validation failure preserves unrelated receipt");
+                for (const auto& cmd : {request, consent}) {
+                    const auto denied = detail::dispatch(copy, Role::Employee, cmd, deadline + 2, noRead);
+                    require(!denied.ok && !denied.replayed && copy.state.revision == revision + 1 &&
+                            copy.sequence == sequence && copy.receipts.size() == 256 &&
+                            byId(copy.state.sessions, pending.sessionId).status == "stopped" &&
+                            byId(denied.snapshot.sessions, pending.sessionId).status == "stopped",
+                            "historical read cannot restore expired request or consent");
+                }
             }
             const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
             require(!expired.ok && !expired.replayed && model.state.revision == revision + 1 &&
