@@ -1234,13 +1234,22 @@ int main() {
                 const auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "full-race-stop");
                 Result stopped, replay;
                 if (order == 0) {
+                    const auto beforeReplay = core.snapshot();
                     replay = core.execute(consent);
                     require(replay.ok && replay.replayed, "active consent receipt replays before stop");
+                    const auto afterReplay = core.snapshot();
+                    require(afterReplay.revision == beforeReplay.revision &&
+                            byId(afterReplay.sessions, pending.sessionId).expiresAt ==
+                                byId(beforeReplay.sessions, pending.sessionId).expiresAt,
+                            "replayed consent changes neither revision nor authority deadline");
                     stopped = core.execute(stop);
                 } else if (order == 1) {
                     stopped = core.execute(stop);
+                    const auto beforeReplay = core.snapshot();
                     replay = core.execute(consent);
-                    require(!replay.ok, "consent replay is rejected after stop");
+                    require(!replay.ok && !replay.replayed, "consent replay is rejected after stop");
+                    require(core.snapshot().revision == beforeReplay.revision,
+                            "rejected consent replay cannot mutate stopped state");
                 } else {
                     std::thread revoke([&] { stopped = core.execute(stop); });
                     std::thread duplicate([&] { replay = core.execute(consent); });
