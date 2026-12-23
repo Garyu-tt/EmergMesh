@@ -1,0 +1,719 @@
+{
+  "schema": 1,
+  "generator": "tools/design/compile_vectors.py",
+  "r01_commit": "cf9ff9b9ada756b3314d289116637a037e3af9f6",
+  "assets": 118,
+  "shapes": 293,
+  "commands": 2658,
+  "header_sha256": "afc44f6e335f329d845eb01dbda647ef4b79c54aac4d084642c0d20fd225cfdc",
+  "sources": [
+    {
+      "id": "home",
+      "source": "design/exoboot-vector-r01/svg/ui/home.svg",
+      "sha256": "d2986a639eb5ede753ba1aaa12b3383681ad5d2c11bf06d21ca569b5db474f54",
+      "shapes": 4
+    },
+    {
+      "id": "boot",
+      "source": "design/exoboot-vector-r01/svg/ui/boot.svg",
+      "sha256": "865a26e161b3a602ea96596647b0cf8285953c1a2716d30894e3178421f00880",
+      "shapes": 3
+    },
+    {
+      "id": "device",
+      "source": "design/exoboot-vector-r01/svg/ui/device.svg",
+      "sha256": "370a854e3a7c9b423ae29f6a83a86f3ba9e50322f73562114bff962340753120",
+      "shapes": 5
+    },
+    {
+      "id": "connections",
+      "source": "design/exoboot-vector-r01/svg/ui/connections.svg",
+      "sha256": "0698747d9f0e84d8812a48f5808a0116b6326c308117d40dff20cdab4e4a4d35",
+      "shapes": 5
+    },
+    {
+      "id": "settings",
+      "source": "design/exoboot-vector-r01/svg/ui/settings.svg",
+      "sha256": "8e42d6ef8ebe9db6808eb9ec2dc85947e74aa93e0975e983b2a41fa26614a046",
+      "shapes": 4
+    },
+    {
+      "id": "back",
+      "source": "design/exoboot-vector-r01/svg/ui/back.svg",
+      "sha256": "4228b247dfc57c0a65ff2a24758672a45fbd35339bf9325fd5a97e59c9de62b5",
+      "shapes": 2
+    },
+    {
+      "id": "exit",
+      "source": "design/exoboot-vector-r01/svg/ui/exit.svg",
+      "sha256": "8957b5e92a42e11c476485b2628c46b29741c7a8cc89eb7f42eed5b54f60ec60",
+      "shapes": 2
+    },
+    {
+      "id": "folder",
+      "source": "design/exoboot-vector-r01/svg/ui/folder.svg",
+      "sha256": "134605ee53809afde6bd41517be181cee0d424abbb454d5cd2ca15822bf75c73",
+      "shapes": 1
+    },
+    {
+      "id": "chevron-right",
+      "source": "design/exoboot-vector-r01/svg/ui/chevron-right.svg",
+      "sha256": "3fa2ad307bedab77de55c24ac42ec79e67cada22c26c232e894754cbdcdc5ab6",
+      "shapes": 1
+    },
+    {
+      "id": "chevron-down",
+      "source": "design/exoboot-vector-r01/svg/ui/chevron-down.svg",
+      "sha256": "814676c12f310239a124b8776a4e7e44106152cecdb9019eeda6353520053f25",
+      "shapes": 1
+    },
+    {
+      "id": "chevron-up",
+      "source": "design/exoboot-vector-r01/svg/ui/chevron-up.svg",
+      "sha256": "23927d65d70b065ce9b1783ab037e378177875809c08d3105b23c828f19b336a",
+      "shapes": 1
+    },
+    {
+      "id": "close",
+      "source": "design/exoboot-vector-r01/svg/ui/close.svg",
+      "sha256": "dfafae1d6bbcce86e113f41b70d047d146078e6e3ece5ffcdc159ad70b751724",
+      "shapes": 1
+    },
+    {
+      "id": "about",
+      "source": "design/exoboot-vector-r01/svg/ui/about.svg",
+      "sha256": "c06e01be0a63a9cd72cb4420a61b9e0e78c4fb2120a852c6df9e9a93665046d5",
+      "shapes": 3
+    },
+    {
+      "id": "boot-manager",
+      "source": "design/exoboot-vector-r01/svg/ui/boot-manager.svg",
+      "sha256": "e0a0e3b23f653a1022a2197eb242329dc1609ee97864484fc1d6d73e04553eda",
+      "shapes": 2
+    },
+    {
+      "id": "storage",
+      "source": "design/exoboot-vector-r01/svg/ui/storage.svg",
+      "sha256": "bf6e5c746542f2cccd738cd79c30b4d00106bd77a2d161bdf3cdb43cc229c788",
+      "shapes": 5
+    },
+    {
+      "id": "hardware",
+      "source": "design/exoboot-vector-r01/svg/ui/hardware.svg",
+      "sha256": "6b991d603b0990051cb5a1afaf4ac27eca5d9bbd3341c9746dd40802a2dc82db",
+      "shapes": 3
+    },
+    {
+      "id": "setup",
+      "source": "design/exoboot-vector-r01/svg/ui/setup.svg",
+      "sha256": "8f00bd9ea92e766878b4f5bba0bf2943682341c164d7d1260b6c74735daaa071",
+      "shapes": 4
+    },
+    {
+      "id": "virtual",
+      "source": "design/exoboot-vector-r01/svg/ui/virtual.svg",
+      "sha256": "f7f385c8f62c2aee5aab9624ca6c7d3da64d1d32fefba5d9365209ec2d27e98c",
+      "shapes": 2
+    },
+    {
+      "id": "usb",
+      "source": "design/exoboot-vector-r01/svg/ui/usb.svg",
+      "sha256": "dfc885630d7a91b2c542c64166e7ccc528262ebe3d6158400f05aea84a2d46bc",
+      "shapes": 4
+    },
+    {
+      "id": "remote",
+      "source": "design/exoboot-vector-r01/svg/ui/remote.svg",
+      "sha256": "512a4defe3d0c42e99fa196bf75b152d819d038e664edbfc891d1e62b6c078a1",
+      "shapes": 4
+    },
+    {
+      "id": "maintenance",
+      "source": "design/exoboot-vector-r01/svg/ui/maintenance.svg",
+      "sha256": "d3a02e4835aeda65a6d175b62970755eecc8883f2987959daf0f01821cf33210",
+      "shapes": 2
+    },
+    {
+      "id": "diagnostics",
+      "source": "design/exoboot-vector-r01/svg/ui/diagnostics.svg",
+      "sha256": "ed0c44895d789797fcfe3fe97f9418bb73f30d05d1e86019acd8ee345edfd9de",
+      "shapes": 2
+    },
+    {
+      "id": "security",
+      "source": "design/exoboot-vector-r01/svg/ui/security.svg",
+      "sha256": "b0082c31c40f3dcc8c7d4f9a74235d20ba82f27f2fe2b8357cf095d0c6f095a5",
+      "shapes": 2
+    },
+    {
+      "id": "power",
+      "source": "design/exoboot-vector-r01/svg/ui/power.svg",
+      "sha256": "8c55f5c851de5ec7efc71c5e9e6320cfb2861bb652d52e3f939bfb9608cd0339",
+      "shapes": 2
+    },
+    {
+      "id": "payload",
+      "source": "design/exoboot-vector-r01/svg/ui/payload.svg",
+      "sha256": "0eb9b3eff63a9ae27ee48f4ef7e300602b5dd1a156feae42f596c2e5952dec82",
+      "shapes": 2
+    },
+    {
+      "id": "iso",
+      "source": "design/exoboot-vector-r01/svg/ui/iso.svg",
+      "sha256": "b7c4a7836f168851fa2287301cacafcf45b81daedd54d3737bfd4f794cb3577f",
+      "shapes": 3
+    },
+    {
+      "id": "efi",
+      "source": "design/exoboot-vector-r01/svg/ui/efi.svg",
+      "sha256": "c9cc1874d04f53214011ae6fbb18c20d98bb10ee6f5c90a6991eddbdf7a87895",
+      "shapes": 3
+    },
+    {
+      "id": "machine",
+      "source": "design/exoboot-vector-r01/svg/ui/machine.svg",
+      "sha256": "4d6149cd26b9b0171fa9771c88aee6a8285cfc64484136b363ed0bff18d33e68",
+      "shapes": 2
+    },
+    {
+      "id": "slot-a",
+      "source": "design/exoboot-vector-r01/svg/ui/slot-a.svg",
+      "sha256": "a1b945eccc79ca8234f10aa342815008874be1dae4145902b65582ce853f2d75",
+      "shapes": 2
+    },
+    {
+      "id": "slot-b",
+      "source": "design/exoboot-vector-r01/svg/ui/slot-b.svg",
+      "sha256": "3d1b75211ad987c5dac09df2f2bce34e771d048237e4315e4d6fb25c7b97f289",
+      "shapes": 2
+    },
+    {
+      "id": "update",
+      "source": "design/exoboot-vector-r01/svg/ui/update.svg",
+      "sha256": "5bdabc2139bd0f7192ea767a85905337f4452e72739c690b8d59d6f1f1f80c06",
+      "shapes": 2
+    },
+    {
+      "id": "recovery",
+      "source": "design/exoboot-vector-r01/svg/ui/recovery.svg",
+      "sha256": "e533728f98111ee12d2cb0f1335f0be364a2dc870574102ba0141f717acb6334",
+      "shapes": 2
+    },
+    {
+      "id": "snapshot",
+      "source": "design/exoboot-vector-r01/svg/ui/snapshot.svg",
+      "sha256": "d33a2d0f9eaf335368264a7030fa39b3e08990f928f7f4fcfe393adfd68acb32",
+      "shapes": 4
+    },
+    {
+      "id": "backup",
+      "source": "design/exoboot-vector-r01/svg/ui/backup.svg",
+      "sha256": "1d321a99d0f2ad9902f70dc3446b99d2872fd4f9f8f137ab84ca4f8c01378daa",
+      "shapes": 3
+    },
+    {
+      "id": "restore",
+      "source": "design/exoboot-vector-r01/svg/ui/restore.svg",
+      "sha256": "4635dab4daafc7bf246705fedaf6cb2cdf5f3e370c3e300b930b5e3e562e3068",
+      "shapes": 3
+    },
+    {
+      "id": "terminal",
+      "source": "design/exoboot-vector-r01/svg/ui/terminal.svg",
+      "sha256": "2358d78f5639ae98f8e1c719fcf905f84a0d99fc81cf772ed1df40dfc27b74d5",
+      "shapes": 2
+    },
+    {
+      "id": "cpu",
+      "source": "design/exoboot-vector-r01/svg/ui/cpu.svg",
+      "sha256": "d50762f8c55d1fe4ef37f4311cbeb14379a8722bba04313496383e36cb68b67d",
+      "shapes": 3
+    },
+    {
+      "id": "gpu",
+      "source": "design/exoboot-vector-r01/svg/ui/gpu.svg",
+      "sha256": "c0af1eea1d9ba921f0a06815717b0c69e984b632d5172cb3e9219fa1a68b0de9",
+      "shapes": 4
+    },
+    {
+      "id": "ram",
+      "source": "design/exoboot-vector-r01/svg/ui/ram.svg",
+      "sha256": "235530e051955062dc2d896089b1274850ff6a456df7a93fd8394252349ccf61",
+      "shapes": 5
+    },
+    {
+      "id": "sd-card",
+      "source": "design/exoboot-vector-r01/svg/ui/sd-card.svg",
+      "sha256": "06a6814383f6be8a5ed3b5c3e4c31ba31d5afbf9672cf41050ae0f0ad802651d",
+      "shapes": 2
+    },
+    {
+      "id": "emmc",
+      "source": "design/exoboot-vector-r01/svg/ui/emmc.svg",
+      "sha256": "49e041b19bd1371bd3a4ffa69718f48485fd3e868238e0fd4e76e2e38a3e5b1e",
+      "shapes": 3
+    },
+    {
+      "id": "disk",
+      "source": "design/exoboot-vector-r01/svg/ui/disk.svg",
+      "sha256": "2434a63980bbfd33630a615972620d5a357b0327006c0f4b683dfe07ed161ae4",
+      "shapes": 3
+    },
+    {
+      "id": "battery",
+      "source": "design/exoboot-vector-r01/svg/ui/battery.svg",
+      "sha256": "a758ee54d90420261ea2df6da41256e81926d1b61d20be28f0edcfe0a6d80abe",
+      "shapes": 2
+    },
+    {
+      "id": "charging",
+      "source": "design/exoboot-vector-r01/svg/ui/charging.svg",
+      "sha256": "16a0211c2b137eaf6f2efec47af8bb5625286e4b9090f34c9452205d6e7da54c",
+      "shapes": 2
+    },
+    {
+      "id": "temperature",
+      "source": "design/exoboot-vector-r01/svg/ui/temperature.svg",
+      "sha256": "a8222d71728c6aa8740125706cb253f24e67a1b8c6eb75115e1e4d8089f15c61",
+      "shapes": 4
+    },
+    {
+      "id": "fan",
+      "source": "design/exoboot-vector-r01/svg/ui/fan.svg",
+      "sha256": "0458f6c6153f62d5e317c520eb1bf39e21e66084a8834027734b9a74e6604514",
+      "shapes": 2
+    },
+    {
+      "id": "performance",
+      "source": "design/exoboot-vector-r01/svg/ui/performance.svg",
+      "sha256": "81c9e6649dbd935ac39de454219a8bef31329ed9df533121b5fb180ba6a41acb",
+      "shapes": 3
+    },
+    {
+      "id": "clock",
+      "source": "design/exoboot-vector-r01/svg/ui/clock.svg",
+      "sha256": "928dadc21d4a48984c955f767cebb449414dd653769245f28d916bcab21fce4a",
+      "shapes": 2
+    },
+    {
+      "id": "graph",
+      "source": "design/exoboot-vector-r01/svg/ui/graph.svg",
+      "sha256": "403b149bd481f255b3eeb5cee4c719355de0d2c48b6e70c99128b9a6fc9f3709",
+      "shapes": 5
+    },
+    {
+      "id": "display",
+      "source": "design/exoboot-vector-r01/svg/ui/display.svg",
+      "sha256": "1ccdf1c95853847bc9aef55ef47497c40821883a9ffc0acac02fbd9b1297f8be",
+      "shapes": 3
+    },
+    {
+      "id": "audio",
+      "source": "design/exoboot-vector-r01/svg/ui/audio.svg",
+      "sha256": "d97ea85f3ed5f9d3567360db0ffe6ba0ce67c90125c8b6c51e0d516db0a73852",
+      "shapes": 1
+    },
+    {
+      "id": "volume-mute",
+      "source": "design/exoboot-vector-r01/svg/ui/volume-mute.svg",
+      "sha256": "631e885ff8e724434abf4e63315d202b78c276d5ea5696aabf02cdae967ac303",
+      "shapes": 1
+    },
+    {
+      "id": "brightness",
+      "source": "design/exoboot-vector-r01/svg/ui/brightness.svg",
+      "sha256": "9f9cce7c95b38fabbf7ebb95bce9f157fbcb60f1c1b7464d0a25a1e2753ff8c4",
+      "shapes": 2
+    },
+    {
+      "id": "controller",
+      "source": "design/exoboot-vector-r01/svg/ui/controller.svg",
+      "sha256": "ac60a4be6c1f0793a02ce308b37c66a260ce270ae8f088e5d359d43763a7c1ae",
+      "shapes": 4
+    },
+    {
+      "id": "wifi",
+      "source": "design/exoboot-vector-r01/svg/ui/wifi.svg",
+      "sha256": "ed48e484d223eb37766bc3c6593b274985ceb603b9737e16e7d2bb7c5cd69f0f",
+      "shapes": 4
+    },
+    {
+      "id": "wifi-off",
+      "source": "design/exoboot-vector-r01/svg/ui/wifi-off.svg",
+      "sha256": "6cfdb5809ea0335a5d43b1127df0e54d42c99ee5379fa648ccfdaa814315811e",
+      "shapes": 5
+    },
+    {
+      "id": "bluetooth",
+      "source": "design/exoboot-vector-r01/svg/ui/bluetooth.svg",
+      "sha256": "8135728e0a1a6b0ad455328e361530eb28156a7cc308040f40a0d3a13e54a6fa",
+      "shapes": 1
+    },
+    {
+      "id": "ethernet",
+      "source": "design/exoboot-vector-r01/svg/ui/ethernet.svg",
+      "sha256": "b5f2bab9d11b6c9d5010afeceaf64f63c281ed63f19cf01a4330b78c8b49f317",
+      "shapes": 1
+    },
+    {
+      "id": "type-c",
+      "source": "design/exoboot-vector-r01/svg/ui/type-c.svg",
+      "sha256": "b48fda442366f35911a0baa2f5ebcd1c961256a4af2454f8cd2ae98a485a4d37",
+      "shapes": 2
+    },
+    {
+      "id": "link",
+      "source": "design/exoboot-vector-r01/svg/ui/link.svg",
+      "sha256": "d11b535fced1f0dcf94790f47e5381084e733bc88085fd1b2dc231c6d5b6bada",
+      "shapes": 2
+    },
+    {
+      "id": "unlink",
+      "source": "design/exoboot-vector-r01/svg/ui/unlink.svg",
+      "sha256": "f581e880addf6edba21404ed5acc8316662dad871b1ac509d9cdbc507b026bc7",
+      "shapes": 1
+    },
+    {
+      "id": "meapi",
+      "source": "design/exoboot-vector-r01/svg/ui/meapi.svg",
+      "sha256": "e79607fa9189c784f870a00d432b91f583b6dfe01cbd135f9a0b15eb110982a5",
+      "shapes": 3
+    },
+    {
+      "id": "ipmi",
+      "source": "design/exoboot-vector-r01/svg/ui/ipmi.svg",
+      "sha256": "829d6e245a96016643dcd45f082ef6047e415fda46597d014c3cf2a310663f1e",
+      "shapes": 5
+    },
+    {
+      "id": "companion-devices",
+      "source": "design/exoboot-vector-r01/svg/ui/companion-devices.svg",
+      "sha256": "522f6f5280011400ad47c011a3de927d8dcdc5b8e0928c058709d354a84ae5e5",
+      "shapes": 4
+    },
+    {
+      "id": "desktop",
+      "source": "design/exoboot-vector-r01/svg/ui/desktop.svg",
+      "sha256": "2307c8f0d1c7c6afc000d223ab09766d4b89b7d1658a905635a568d6c53955ed",
+      "shapes": 2
+    },
+    {
+      "id": "phone",
+      "source": "design/exoboot-vector-r01/svg/ui/phone.svg",
+      "sha256": "61b072d4f780f13b0cab24cbaed27ca888cf01c074a91ecbae9d7e0699e4ed3f",
+      "shapes": 3
+    },
+    {
+      "id": "session",
+      "source": "design/exoboot-vector-r01/svg/ui/session.svg",
+      "sha256": "a51b6a48f4eb801d523fc193fc9df9225bc14b92d7b02ad25bce8ef06fb5794e",
+      "shapes": 5
+    },
+    {
+      "id": "kvm",
+      "source": "design/exoboot-vector-r01/svg/ui/kvm.svg",
+      "sha256": "a80f46fe2f0cbb0e03965a89eb7cf0b12a8dabc5b88ad22586ffc7ba4555f360",
+      "shapes": 3
+    },
+    {
+      "id": "files",
+      "source": "design/exoboot-vector-r01/svg/ui/files.svg",
+      "sha256": "fb52a5921b4e2ef547fe46aa7ff5f484bdf79b75e6bca29a3a5d4733c4a219cb",
+      "shapes": 2
+    },
+    {
+      "id": "upload",
+      "source": "design/exoboot-vector-r01/svg/ui/upload.svg",
+      "sha256": "5fce0bb73a08fbb220ba74687d4117cbf49725cf4a170d8c0511c0a1b689799f",
+      "shapes": 1
+    },
+    {
+      "id": "download",
+      "source": "design/exoboot-vector-r01/svg/ui/download.svg",
+      "sha256": "cae132cf8457e528b9434bfd1849c2d5576dc757f3a1a45e618b1981fc0f722a",
+      "shapes": 1
+    },
+    {
+      "id": "sync",
+      "source": "design/exoboot-vector-r01/svg/ui/sync.svg",
+      "sha256": "3e92e8dc4ba2ca71f54bcd691e8ac298313ac8cb38bcc034e5afcd49b393b7ca",
+      "shapes": 1
+    },
+    {
+      "id": "logs",
+      "source": "design/exoboot-vector-r01/svg/ui/logs.svg",
+      "sha256": "71515316595e60dabc6f9c2c7104613ec0d49137498b1e101551ce211304881b",
+      "shapes": 2
+    },
+    {
+      "id": "disconnect",
+      "source": "design/exoboot-vector-r01/svg/ui/disconnect.svg",
+      "sha256": "f08a1d755699002b6b357e45ccd1d13e215c6b1992157f388199f072b955a88e",
+      "shapes": 2
+    },
+    {
+      "id": "asmodeus",
+      "source": "design/exoboot-vector-r01/svg/ui/asmodeus.svg",
+      "sha256": "92a464611949d8399d01deac0512747822c553bc44bede380650bc43f79776d9",
+      "shapes": 2
+    },
+    {
+      "id": "iris",
+      "source": "design/exoboot-vector-r01/svg/ui/iris.svg",
+      "sha256": "b3883a2af7879c1957f96d3ac7f7b647b085eaba663c90d6b1b4648ac481531a",
+      "shapes": 3
+    },
+    {
+      "id": "skrillex",
+      "source": "design/exoboot-vector-r01/svg/ui/skrillex.svg",
+      "sha256": "eaf01a51962c8601015860faf78ec922feb7756ef5538c30c4ebc008987d327e",
+      "shapes": 2
+    },
+    {
+      "id": "exodus",
+      "source": "design/exoboot-vector-r01/svg/ui/exodus.svg",
+      "sha256": "2559230542adeaa453d0bc1f55c539058caa3ea0b723c7e8b3a081ed5c21d180",
+      "shapes": 2
+    },
+    {
+      "id": "memory-fabric",
+      "source": "design/exoboot-vector-r01/svg/ui/memory-fabric.svg",
+      "sha256": "0cdf6f130ba662e9a8aa92966220a7389a13d23f226b964df54703084b8f69f1",
+      "shapes": 5
+    },
+    {
+      "id": "language",
+      "source": "design/exoboot-vector-r01/svg/ui/language.svg",
+      "sha256": "6311ef2f49fd753e0452b64242b4bd0a35ede25e7f36dd66e5b202359f3f5ff3",
+      "shapes": 2
+    },
+    {
+      "id": "theme",
+      "source": "design/exoboot-vector-r01/svg/ui/theme.svg",
+      "sha256": "bfff65f48dfe562132e2014eecb093ae208b16fa9a59fccb1e9365cba056447f",
+      "shapes": 5
+    },
+    {
+      "id": "lock",
+      "source": "design/exoboot-vector-r01/svg/ui/lock.svg",
+      "sha256": "37679f4f4d5c635198922bbe25de2353cb18074ff20e0ea089315175cb842df3",
+      "shapes": 3
+    },
+    {
+      "id": "unlock",
+      "source": "design/exoboot-vector-r01/svg/ui/unlock.svg",
+      "sha256": "529b5b9249042f54463b75fd12f19c62db5c6e5918428e7a06af1f26f3608b4e",
+      "shapes": 3
+    },
+    {
+      "id": "key",
+      "source": "design/exoboot-vector-r01/svg/ui/key.svg",
+      "sha256": "923133d6eeb0f18f48f3bb27753e8a6d814190da1f54a7e50f2eb4346c2d2cc4",
+      "shapes": 2
+    },
+    {
+      "id": "search",
+      "source": "design/exoboot-vector-r01/svg/ui/search.svg",
+      "sha256": "5d999c7aa00676293e3d44ce48346811d2efd0f1cd02857dcb43950d207ea5ec",
+      "shapes": 2
+    },
+    {
+      "id": "add",
+      "source": "design/exoboot-vector-r01/svg/ui/add.svg",
+      "sha256": "54fc24ffa79f21589cd6852b9cf4c629edaafa4f880c0c9f344790b56dba478d",
+      "shapes": 1
+    },
+    {
+      "id": "remove",
+      "source": "design/exoboot-vector-r01/svg/ui/remove.svg",
+      "sha256": "3ceefa0bcaee0445aebe47143f00f3d6ac29dd238643a5a2ee321fc618e6aabb",
+      "shapes": 1
+    },
+    {
+      "id": "edit",
+      "source": "design/exoboot-vector-r01/svg/ui/edit.svg",
+      "sha256": "4fad998e594628890acc27d6a597fe19e26dbb8e5dfbd19539c23752ec6cb269",
+      "shapes": 1
+    },
+    {
+      "id": "save",
+      "source": "design/exoboot-vector-r01/svg/ui/save.svg",
+      "sha256": "de160eea164dabcc0cae77656a8c64163f85ba613c7fb156da64157d9324fbcf",
+      "shapes": 1
+    },
+    {
+      "id": "delete",
+      "source": "design/exoboot-vector-r01/svg/ui/delete.svg",
+      "sha256": "30632e0120cb6ca30e59f43724405ca18e0186f9b303bb2d104fe14b11dd8351",
+      "shapes": 1
+    },
+    {
+      "id": "play",
+      "source": "design/exoboot-vector-r01/svg/ui/play.svg",
+      "sha256": "168e407a0c12ad78276774bb756af07ff6f82bb4a8fcad1afe89510967667711",
+      "shapes": 1
+    },
+    {
+      "id": "pause",
+      "source": "design/exoboot-vector-r01/svg/ui/pause.svg",
+      "sha256": "e250b2724aa6a9dc4167ef314fbe7703c636afbac62ff7931bd507c5916fe971",
+      "shapes": 2
+    },
+    {
+      "id": "stop",
+      "source": "design/exoboot-vector-r01/svg/ui/stop.svg",
+      "sha256": "47f7c617bbb96a2c5243651512f0770cde133e323d8f74c193fbc17e2d7004d6",
+      "shapes": 1
+    },
+    {
+      "id": "restart",
+      "source": "design/exoboot-vector-r01/svg/ui/restart.svg",
+      "sha256": "ea764bebe4713649a7103f5e740afb91db251cccfcc321e226f7b8c29d999541",
+      "shapes": 1
+    },
+    {
+      "id": "check",
+      "source": "design/exoboot-vector-r01/svg/ui/check.svg",
+      "sha256": "15f8f2fe978b5993333929c6d1852591fe2600e173698299d90da96e9e4462a5",
+      "shapes": 2
+    },
+    {
+      "id": "warning",
+      "source": "design/exoboot-vector-r01/svg/ui/warning.svg",
+      "sha256": "080d250637bd4a1dcee841e06b9e945bb7ea095234f4ca1cda75d925701242e6",
+      "shapes": 2
+    },
+    {
+      "id": "error",
+      "source": "design/exoboot-vector-r01/svg/ui/error.svg",
+      "sha256": "8d45b19efaf5a085a658690779c1547d84f1acf9ed401de56fb8faea0499ec50",
+      "shapes": 2
+    },
+    {
+      "id": "info",
+      "source": "design/exoboot-vector-r01/svg/ui/info.svg",
+      "sha256": "a252d8a6148c761485ee5f66da599ef1d3e00e693f2f1033b6d02dd44fe44714",
+      "shapes": 3
+    },
+    {
+      "id": "offline",
+      "source": "design/exoboot-vector-r01/svg/ui/offline.svg",
+      "sha256": "65a65c42ecf8446a54ae3b696f50c75fd49d539f041d52f0c68e61d7cbf52422",
+      "shapes": 2
+    },
+    {
+      "id": "toggle-on",
+      "source": "design/exoboot-vector-r01/svg/ui/toggle-on.svg",
+      "sha256": "116b98f2735b6ee8300f10951ce83c011df5d031334c3ee0d4d3e784a37fc09e",
+      "shapes": 2
+    },
+    {
+      "id": "toggle-off",
+      "source": "design/exoboot-vector-r01/svg/ui/toggle-off.svg",
+      "sha256": "ea4485c6adc3eb3fb68582cfff8b7732915efaadde77bb153ebb028e77c30c43",
+      "shapes": 2
+    },
+    {
+      "id": "slider",
+      "source": "design/exoboot-vector-r01/svg/ui/slider.svg",
+      "sha256": "7abf9c40eb7c8b2f0e8951620067ed8f62a3e719ed6a0159e12cc3c443a64fc7",
+      "shapes": 2
+    },
+    {
+      "id": "selector",
+      "source": "design/exoboot-vector-r01/svg/ui/selector.svg",
+      "sha256": "15caab8839ebabcf4be2bb0135c24e92700a47200c2e387e6262d001b1ce308d",
+      "shapes": 2
+    },
+    {
+      "id": "keyboard",
+      "source": "design/exoboot-vector-r01/svg/ui/keyboard.svg",
+      "sha256": "be2b7157bdd34ee1724f94798a9b846e47f59681faec3128e8a5a974ca49b26c",
+      "shapes": 2
+    },
+    {
+      "id": "mouse",
+      "source": "design/exoboot-vector-r01/svg/ui/mouse.svg",
+      "sha256": "af36378988528c7322a7ced42d5872804b0008202de3185f8956796713183784",
+      "shapes": 2
+    },
+    {
+      "id": "camera",
+      "source": "design/exoboot-vector-r01/svg/ui/camera.svg",
+      "sha256": "84cde0b7818cc108b7212259d34903a49a30408814723c15746f6c630d9ed7f9",
+      "shapes": 2
+    },
+    {
+      "id": "refresh",
+      "source": "design/exoboot-vector-r01/svg/ui/refresh.svg",
+      "sha256": "97d0224e9c1a053883445ec61cae0485bcbcb8d62e331af727782a5cd1df34e7",
+      "shapes": 1
+    },
+    {
+      "id": "brand-exoboot",
+      "source": "design/exoboot-vector-r01/svg/brand/exoboot.svg",
+      "sha256": "e6d58602760c3c0e9b1fe0019cab81ce583dca2f85fdc0e0e599a43bac4a0008",
+      "shapes": 2
+    },
+    {
+      "id": "brand-companion",
+      "source": "design/exoboot-vector-r01/svg/brand/companion.svg",
+      "sha256": "50844e5a1035fe1f2e17b4b6620b45f759d0e7008d001c5527e57a254b2511df",
+      "shapes": 3
+    },
+    {
+      "id": "brand-zephyr",
+      "source": "design/exoboot-vector-r01/svg/brand/zephyr.svg",
+      "sha256": "cdd5dd0ee25d2d64ce2e105226abe40c1276345af542fa99aa7d8475f212e710",
+      "shapes": 3
+    },
+    {
+      "id": "brand-exoboot-app",
+      "source": "design/exoboot-vector-r01/svg/brand/exoboot-app.svg",
+      "sha256": "e13c187e77cf9cdfd11e9fd79be42ba27e0d3ee1a7940528fe9dea86eff3f9c2",
+      "shapes": 2
+    },
+    {
+      "id": "brand-companion-app",
+      "source": "design/exoboot-vector-r01/svg/brand/companion-app.svg",
+      "sha256": "516d4c3d997ed764f9e3df7f7c6daef54e90e5f9d9d5ec1fb566e37d634ef968",
+      "shapes": 3
+    },
+    {
+      "id": "brand-zephyr-app",
+      "source": "design/exoboot-vector-r01/svg/brand/zephyr-app.svg",
+      "sha256": "a2f9f7d93e1efc88a858149618515e2809649649c61c106f4222ec836cdca31f",
+      "shapes": 3
+    },
+    {
+      "id": "brand-connect-app",
+      "source": "tools/exoboot/connect/assets/connect.svg",
+      "sha256": "12f9beb0bbcfc44cbe7f60c7310abcbd3e3f1c5c5de376c052bd3801e9713429",
+      "shapes": 5
+    },
+    {
+      "id": "notifications",
+      "source": "design/exoboot-ui-r02/assets/ui/notifications.svg",
+      "sha256": "f6bac00925d3008ee1a39dbb25e7053c4c8eda3e74e1a11f5f3d7a8a47591554",
+      "shapes": 2
+    },
+    {
+      "id": "guest",
+      "source": "design/exoboot-ui-r02/assets/ui/guest.svg",
+      "sha256": "49097a641cf0ae61bef9efc927354dcbe179b2cad493b4f7f90fef76f642dcaf",
+      "shapes": 2
+    },
+    {
+      "id": "rotary",
+      "source": "design/exoboot-ui-r02/assets/ui/rotary.svg",
+      "sha256": "7564c979f1ea166db5b4bee93f0e9c4eea9adef11e82b17951bff7486225d379",
+      "shapes": 3
+    },
+    {
+      "id": "drawer",
+      "source": "design/exoboot-ui-r02/assets/ui/drawer.svg",
+      "sha256": "7720355c1b3b048b842504fe507377f8380f7f8caff3eaa6a1e07b8887963b3d",
+      "shapes": 2
+    }
+  ]
+}

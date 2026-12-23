@@ -1,0 +1,146 @@
+{
+  "schema": 1,
+  "legacyDetails": {
+    "EXO_ROOT_HOME": {
+      "en": "Observe the console without starting an operation. Missing measurements remain unavailable.",
+      "ru": "Состояние консоли без запуска операций. Неполученные измерения остаются недоступными.",
+      "ruShort": "Обзор консоли и текущего сеанса"
+    },
+    "EXO_ROOT_BOOT": {
+      "en": "Inspect available boot profiles and execution providers. Selecting a row never starts a system.",
+      "ru": "Просмотр загрузочных профилей и доступных сред. Выбор строки не запускает систему.",
+      "ruShort": "Профили и источники загрузки"
+    },
+    "EXO_ROOT_DEVICE": {
+      "en": "Inspect hardware, storage and diagnostics using the connected provider.",
+      "ru": "Сведения об оборудовании, накопителях и диагностике от подключённого поставщика.",
+      "ruShort": "Оборудование, накопители, диагностика"
+    },
+    "EXO_ROOT_CONNECTIONS": {
+      "en": "Manage the USB or authenticated gateway session. Guest and owner access remain distinct.",
+      "ru": "Управление USB или авторизованным шлюзом. Гостевой доступ отделён от доступа владельца.",
+      "ruShort": "Локальные и удалённые интерфейсы"
+    },
+    "EXO_ROOT_SETTINGS": {
+      "en": "Local preferences and console-owned settings have separate scope. Remote edits use the displayed version.",
+      "ru": "Настройки ПК и консоли имеют разную область действия. Удалённые изменения учитывают показанную версию.",
+      "ruShort": "Интерфейс, безопасность, обслуживание"
+    },
+    "EXO_PAGE_ABOUT": {
+      "en": "View actual application and firmware versions and project information.",
+      "ru": "Версии приложения и прошивки, полученные сведения о проекте."
+    },
+    "EXO_PAGE_BOOT": {
+      "en": "Only advertised profiles are available. Starting a selected profile requires its explicit action and provider support.",
+      "ru": "Доступны только объявленные консолью профили. Запуск требует отдельного действия и поддержки поставщика."
+    },
+    "EXO_PAGE_TOOLS": {
+      "en": "Browse files through the supported storage interface. File changes require explicit actions and current permissions.",
+      "ru": "Файлы доступны через штатный интерфейс накопителя. Изменения требуют отдельного действия и текущих разрешений."
+    },
+    "EXO_PAGE_HARDWARE": {
+      "en": "Read received hardware observations. A missing or stale value is not interpreted as zero.",
+      "ru": "Полученные сведения об оборудовании. Отсутствующее или устаревшее значение не считается нулём."
+    },
+    "EXO_PAGE_SETUP": {
+      "en": "Local appearance and console-owned settings are separate. Console edits use the version actually displayed.",
+      "ru": "Оформление ПК отделено от настроек консоли. Изменения консоли учитывают показанную версию."
+    },
+    "EXO_PAGE_VIRTUAL": {
+      "en": "Virtual media and guest execution require an actual provider. This row does not enable an unavailable capability.",
+      "ru": "Виртуальные носители и запуск гостевой среды требуют реального поставщика. Наличие строки не включает функцию."
+    },
+    "EXO_PAGE_USB": {
+      "en": "Inspect the available connection providers. Each environment retains its supported connection and authentication flow.",
+      "ru": "Доступные поставщики подключений. Каждая среда сохраняет поддерживаемый порядок соединения и авторизации.",
+      "surfaces": {
+        "companion": {
+          "en": "Choose a detected device, then connect explicitly. Offline mode opens no transport; Guest uses public status only.",
+          "ru": "Выберите найденное устройство и подключитесь. Офлайн-режим не открывает транспорт; гостю доступно публичное состояние."
+        }
+      }
+    },
+    "EXO_PAGE_MANAGEMENT": {
+      "en": "Use the existing IPMI gateway and supported queries. Direct USB and the gateway cannot independently own one console session.",
+      "ru": "Штатный шлюз IPMI и поддерживаемые запросы. Прямой USB и шлюз не могут независимо владеть одним сеансом."
+    },
+    "EXO_PAGE_MAINTENANCE": {
+      "en": "Inspect maintenance operations available in this environment. Installation and recovery require their supported provider and explicit user action.",
+      "ru": "Операции обслуживания этой среды. Установка и восстановление требуют штатного поставщика и явного действия пользователя.",
+      "surfaces": {
+        "companion": {
+          "en": "Validate an archive before explicit installation. Manual recovery consent does not guarantee automatic rollback.",
+          "ru": "Сначала проверка архива, затем явная установка. Согласие на ручное восстановление не гарантирует автоматический откат."
+        }
+      }
+    },
+    "EXO_PAGE_DIAGNOSTICS": {
+      "en": "Inspect real samples and operation logs, or export a report. Empty graphs mean measurements have not arrived.",
+      "ru": "Реальные измерения, журналы и экспорт отчёта. Пустой график означает отсутствие полученных данных."
+    },
+    "EXO_PAGE_SECURITY": {
+      "en": "Inspect supported access policies and trust state. Enrollment and credential operations require an advertised provider.",
+      "ru": "Поддерживаемые правила доступа и состояние доверия. Сопряжение и работа с ключами требуют объявленного поставщика.",
+      "surfaces": {
+        "companion": {
+          "en": "Manage the owner key through the authorized interface. Guest never loads, imports or removes owner credentials.",
+          "ru": "Управление ключом через разрешённый интерфейс. Гостевой режим не загружает, не импортирует и не удаляет ключ владельца."
+        }
+      }
+    },
+    "EXO_PAGE_POWER": {
+      "en": "Power operations require a provider and explicit confirmation. Inspecting this row performs no operation.",
+      "ru": "Операции питания требуют поставщика и явного подтверждения. Просмотр строки ничего не выполняет."
+    }
+  },
+  "routes": {
+    "exoboot/system/theme": {
+      "shortEn": "Console appearance",
+      "shortRu": "Оформление консоли",
+      "en": "Preview a versioned theme, then save or cancel. Another editor’s changes never silently replace a pending draft.",
+      "ru": "Просмотр темы с учётом версии, сохранение или отмена. Изменения другого редактора не заменяют черновик без уведомления."
+    },
+    "exoboot/system/companion": {
+      "shortEn": "Preferences on this PC",
+      "shortRu": "Настройки этого компьютера",
+      "en": "Language, local appearance and desktop behavior affect this Companion profile. Console theme synchronization still requires an observed owner session.",
+      "ru": "Язык, оформление и поведение приложения действуют в этом профиле Companion. Синхронизация темы требует подтверждённого сеанса консоли."
+    },
+    "exoboot/system/zephyr": {
+      "shortEn": "Quick settings and widgets",
+      "shortRu": "Быстрые настройки и виджеты",
+      "en": "Open the four-section Zephyr shade over the current view. Closing restores the existing navigation and focus.",
+      "ru": "Шторка Zephyr с четырьмя разделами поверх текущего экрана. Закрытие возвращает прежнюю навигацию и фокус."
+    },
+    "exoboot/connections/remote/meapi": {
+      "shortEn": "Supported management queries",
+      "shortRu": "Поддерживаемые запросы",
+      "en": "Inspect capabilities, storage, slots or telemetry through the existing authenticated boundary.",
+      "ru": "Возможности, накопители, слоты и телеметрия через существующую границу авторизации."
+    },
+    "exoboot/connections/remote/ipmi": {
+      "shortEn": "Embedded remote console",
+      "shortRu": "Встроенная удалённая консоль",
+      "en": "Open the configured loopback gateway inside Companion. Guest access and direct USB ownership remain restricted.",
+      "ru": "Штатный локальный шлюз внутри Companion. Ограничения гостевого доступа и владения USB сохраняются."
+    },
+    "exoboot/settings/maintenance/updates": {
+      "shortEn": "Validate and install an archive",
+      "shortRu": "Проверка и установка архива",
+      "en": "Installation requires a validated compatible archive and separate manual recovery acknowledgement. Selecting or checking never installs.",
+      "ru": "Установка требует проверенного совместимого архива и согласия на ручное восстановление. Выбор и проверка не устанавливают обновление."
+    },
+    "exoboot/settings/maintenance/modules": {
+      "shortEn": "Advertised optional components",
+      "shortRu": "Доступные дополнительные компоненты",
+      "en": "Only components and actions supported by the current provider become available.",
+      "ru": "Доступны только компоненты и действия, поддерживаемые текущим поставщиком."
+    },
+    "exoboot/settings/maintenance/notifications": {
+      "shortEn": "Operation history",
+      "shortRu": "История операций",
+      "en": "Review recorded outcomes, warnings and errors. A selected event does not repeat its operation.",
+      "ru": "Результаты операций, предупреждения и ошибки. Выбор записи не повторяет действие."
+    }
+  }
+}
