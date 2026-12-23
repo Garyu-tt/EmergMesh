@@ -103,6 +103,34 @@ int main() {
             update.input["name"] = "Different"; require(!core.execute(update).ok, "same ID changed payload denied");
             update.requestId = "rename-2"; require(!core.execute(update).ok, "new ID stale version denied");
         });
+        test("historical versioned receipt returns current state without rewinding", [] {
+            Core core;
+            auto first = command(core, "device.update", "ws-anna", {{"name", "First name"}}, "rename-history-1");
+            const auto accepted = core.execute(first);
+            require(accepted.ok && !accepted.replayed, "first rename accepted");
+            auto second = command(core, "device.update", "ws-anna", {{"name", "Second name"}}, "rename-history-2");
+            const auto current = core.execute(second);
+            require(current.ok && !current.replayed, "second rename accepted");
+            require(byId(current.snapshot.devices, "ws-anna").version == 3, "two mutations committed");
+            const auto replay = core.execute(first);
+            require(replay.ok && replay.replayed, "historical receipt acknowledged");
+            require(replay.snapshot.revision == current.snapshot.revision &&
+                    byId(replay.snapshot.devices, "ws-anna").version == 3 &&
+                    byId(replay.snapshot.devices, "ws-anna").name == "Second name",
+                    "historical receipt projects current state");
+            auto changed = first; changed.expectedVersion = 3;
+            const auto conflict = core.execute(changed);
+            require(!conflict.ok && !conflict.replayed && conflict.error == "conflict",
+                    "receipt cannot be repurposed with a current version");
+            require(core.execute(first).replayed, "original receipt retained");
+            auto stale = first; stale.requestId = "rename-history-fresh";
+            require(!core.execute(stale).ok, "new receipt cannot bypass version gate");
+            const auto after = core.snapshot();
+            require(after.revision == current.snapshot.revision &&
+                    byId(after.devices, "ws-anna").version == 3 &&
+                    byId(after.devices, "ws-anna").name == "Second name",
+                    "replays and refusals preserve latest mutation");
+        });
         test("mutation requires version and invalid text is atomic", [] {
             Core core; auto request = command(core, "device.update", "ws-anna", {{"name", "Valid name"}});
             const auto before = core.snapshot(); request.expectedVersion.reset(); require(!core.execute(request).ok, "missing version refused");
