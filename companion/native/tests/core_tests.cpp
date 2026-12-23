@@ -1361,45 +1361,54 @@ int main() {
                     byId(fresh.snapshot.sessions, fresh.sessionId).status == "pending", "fresh consent required");
         });
         test("exact consent expiry remains atomic at receipt capacity", [] {
-            auto model = detail::demoModel();
-            Command request; request.action = "session.request"; request.target = "ws-anna";
-            request.requestId = "capacity-expiry-request";
-            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
-            require(pending.ok, "pending before capacity");
-            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
-            consent.requestId = "capacity-expiry-consent";
-            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
-            const auto accepted = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
-            require(accepted.ok, "authorized before capacity");
-            const auto deadline = byId(accepted.snapshot.sessions, pending.sessionId).expiresAt;
-            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
-            for (int i = 0; i < 254; ++i) {
-                read.requestId = "capacity-expiry-fill-" + std::to_string(i);
-                require(detail::dispatch(model, Role::Admin, read, 1002, noRead).ok, "fill receipts before expiry");
-            }
-            require(model.receipts.size() == 256, "receipt store full");
-            const auto revision = model.state.revision, sequence = model.sequence;
-            const auto before = detail::dispatch(model, Role::Employee, consent, deadline - 1, noRead);
-            require(before.ok && before.replayed && model.state.revision == revision &&
-                    byId(before.snapshot.sessions, pending.sessionId).expiresAt == deadline,
-                    "last valid replay does not extend authority");
-            const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
-            require(!expired.ok && !expired.replayed && model.state.revision == revision + 1 &&
-                    byId(expired.snapshot.sessions, pending.sessionId).status == "stopped",
-                    "exact deadline revokes once despite full store");
-            for (const auto& cmd : {request, consent}) {
-                const auto retry = detail::dispatch(model, Role::Employee, cmd, deadline, noRead);
-                require(!retry.ok && !retry.replayed && model.state.revision == revision + 1 &&
+            for (const bool unrelatedFirst : {false, true}) {
+                auto model = detail::demoModel();
+                Command request; request.action = "session.request"; request.target = "ws-anna";
+                request.requestId = "capacity-expiry-request";
+                const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+                require(pending.ok, "pending before capacity");
+                Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+                consent.requestId = "capacity-expiry-consent";
+                consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+                const auto accepted = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+                require(accepted.ok, "authorized before capacity");
+                const auto deadline = byId(accepted.snapshot.sessions, pending.sessionId).expiresAt;
+                Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+                for (int i = 0; i < 254; ++i) {
+                    read.requestId = "capacity-expiry-fill-" + std::to_string(i);
+                    require(detail::dispatch(model, Role::Admin, read, 1002, noRead).ok, "fill receipts before expiry");
+                }
+                require(model.receipts.size() == 256, "receipt store full");
+                const auto revision = model.state.revision, sequence = model.sequence;
+                const auto before = detail::dispatch(model, Role::Employee, consent, deadline - 1, noRead);
+                require(before.ok && before.replayed && model.state.revision == revision &&
+                        byId(before.snapshot.sessions, pending.sessionId).expiresAt == deadline,
+                        "last valid replay does not extend authority");
+                if (unrelatedFirst) {
+                    const auto trigger = detail::dispatch(model, Role::Admin, read, deadline, noRead);
+                    require(trigger.ok && trigger.replayed && model.state.revision == revision + 1 &&
+                            model.sequence == sequence && model.receipts.size() == 256 &&
+                            byId(model.state.sessions, pending.sessionId).status == "stopped",
+                            "unrelated replay also triggers exact deadline revocation");
+                }
+                const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
+                require(!expired.ok && !expired.replayed && model.state.revision == revision + 1 &&
+                        byId(expired.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "exact deadline revokes once despite full store");
+                for (const auto& cmd : {request, consent}) {
+                    const auto retry = detail::dispatch(model, Role::Employee, cmd, deadline, noRead);
+                    require(!retry.ok && !retry.replayed && model.state.revision == revision + 1 &&
+                            model.sequence == sequence && model.receipts.size() == 256,
+                            "expired historical authority remains refused without mutation");
+                }
+                request.requestId = "capacity-expiry-fresh";
+                require(detail::dispatch(model, Role::Employee, request, deadline, noRead).error == "demo_limit",
+                        "expiry does not free a receipt slot or allow reconnect");
+                const auto historical = detail::dispatch(model, Role::Admin, read, deadline, noRead);
+                require(historical.ok && historical.replayed && model.state.revision == revision + 1 &&
                         model.sequence == sequence && model.receipts.size() == 256,
-                        "expired historical authority remains refused without mutation");
+                        "unrelated historical receipt remains available");
             }
-            request.requestId = "capacity-expiry-fresh";
-            require(detail::dispatch(model, Role::Employee, request, deadline, noRead).error == "demo_limit",
-                    "expiry does not free a receipt slot or allow reconnect");
-            const auto historical = detail::dispatch(model, Role::Admin, read, deadline, noRead);
-            require(historical.ok && historical.replayed && model.state.revision == revision + 1 &&
-                    model.sequence == sequence && model.receipts.size() == 256,
-                    "unrelated historical receipt remains available");
         });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
