@@ -460,7 +460,11 @@ int main() {
             auto changed = request; changed.input["audio"] = "false";
             const auto conflict = detail::dispatch(model, Role::Employee, changed, 1001, noRead);
             require(!conflict.ok && !conflict.replayed && conflict.error == "conflict", "changed audio cannot reuse request receipt");
-            const auto replay = detail::dispatch(model, Role::Employee, request, 1002, noRead);
+            changed = request; changed.input["quality"] = "balanced";
+            const auto qualityConflict = detail::dispatch(model, Role::Employee, changed, 1002, noRead);
+            require(!qualityConflict.ok && !qualityConflict.replayed && qualityConflict.error == "conflict",
+                    "changed quality cannot reuse request receipt");
+            const auto replay = detail::dispatch(model, Role::Employee, request, 1003, noRead);
             require(replay.ok && replay.replayed && replay.sessionId == pending.sessionId, "original media receipt remains valid");
             const auto& session = byId(replay.snapshot.sessions, pending.sessionId);
             require(session.status == "pending" && session.audio && session.quality == "performance" && session.expiresAt == deadline,
