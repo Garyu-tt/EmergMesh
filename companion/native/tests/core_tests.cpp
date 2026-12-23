@@ -1146,6 +1146,32 @@ int main() {
                     byId(end.devices, "ws-anna").version == byId(after.devices, "ws-anna").version &&
                     byId(end.devices, "ws-anna").name == winner.input.at("name"), "refusals and replays preserve final state");
         });
+        test("concurrent identical final receipt is replayed at capacity", [] {
+            Core core(Mode::Demo, Role::Admin);
+            for (int i = 0; i < 255; ++i) {
+                const auto fill = command(core, "terminal.run", "pve-core", {{"command", "help"}}, "same-fill-" + std::to_string(i));
+                require(core.execute(fill).ok, "reserve one receipt slot");
+            }
+            const auto before = core.snapshot();
+            const auto write = command(core, "device.update", "ws-anna", {{"name", "Final identical"}}, "same-final");
+            Result a, b;
+            std::thread ta([&] { a = core.execute(write); });
+            std::thread tb([&] { b = core.execute(write); });
+            ta.join(); tb.join();
+            require(a.ok && b.ok && a.replayed != b.replayed, "one mutation and one replay even at capacity");
+            const auto after = core.snapshot();
+            require(after.revision == before.revision + 1 &&
+                    byId(after.devices, "ws-anna").version == byId(before.devices, "ws-anna").version + 1 &&
+                    byId(after.devices, "ws-anna").name == "Final identical", "identical receipt commits once");
+            require(a.snapshot.revision == after.revision && b.snapshot.revision == after.revision,
+                    "both callers observe committed revision");
+            const auto overflow = command(core, "device.update", "ws-anna", {{"name", "Overflow"}}, "same-overflow");
+            const auto denied = core.execute(overflow);
+            require(!denied.ok && denied.error == "demo_limit", "distinct receipt cannot overfill store");
+            const auto again = core.execute(write);
+            require(again.ok && again.replayed && again.snapshot.revision == after.revision &&
+                    core.snapshot().revision == after.revision, "final receipt survives subsequent refusal");
+        });
         test("receipt exhaustion cannot prevent emergency stop or bypass reconnect gate", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "pending before limit");
