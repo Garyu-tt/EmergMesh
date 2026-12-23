@@ -1232,6 +1232,16 @@ int main() {
                 const auto overflow = command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}}, "full-race-overflow");
                 require(core.execute(overflow).error == "demo_limit", "store is full");
                 const auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "full-race-stop");
+                // A stop must not accidentally replay an unrelated diagnostic receipt.
+                auto collidingStop = stop;
+                collidingStop.requestId = "full-race-fill-0";
+                const auto beforeCollision = core.snapshot();
+                const auto collision = core.execute(collidingStop);
+                require(!collision.ok && !collision.replayed && collision.error == "conflict",
+                        "occupied diagnostic ID cannot acknowledge emergency stop");
+                require(collision.snapshot.revision == beforeCollision.revision &&
+                        byId(collision.snapshot.sessions, pending.sessionId).status == "active",
+                        "colliding stop does not silently mutate active authority");
                 Result stopped, replay;
                 if (order == 0) {
                     const auto beforeReplay = core.snapshot();
