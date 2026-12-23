@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['companion/native/**', '.github/workflows/companion-native.yml']
   push:
-    branches: ['companion/native-win32-20261218', main]
+    branches: ['companion/native-win32-20261218', main, 'qa/*-consolidated']
     paths: ['companion/native/**', '.github/workflows/companion-native.yml']
   workflow_dispatch:
 permissions:
@@ -25,6 +25,7 @@ jobs:
       - name: Verify preferred vector and token sources
         run: python3 companion/native/vendor/exoboot_ui/source/regenerate.py --check
   windows:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/heads/qa/')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
