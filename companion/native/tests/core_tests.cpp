@@ -1231,6 +1231,7 @@ int main() {
                 }
                 const auto overflow = command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}}, "full-race-overflow");
                 require(core.execute(overflow).error == "demo_limit", "store is full");
+                const auto beforeStop = core.snapshot();
                 const auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "full-race-stop");
                 Result stopped, replay;
                 if (order == 0) {
@@ -1248,10 +1249,22 @@ int main() {
                 }
                 require(stopped.ok, "local stop remains available at capacity");
                 require(!replay.ok || replay.replayed, "concurrent consent cannot make a fresh grant");
+                require(byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped" &&
+                        stopped.snapshot.revision == beforeStop.revision + 1, "stop publishes exactly one revocation");
+                const auto& observed = byId(replay.snapshot.sessions, pending.sessionId);
+                require(observed.status == (replay.ok ? "active" : "stopped") &&
+                        replay.snapshot.revision == beforeStop.revision + (replay.ok ? 0 : 1),
+                        "replay snapshot corresponds to its serialized outcome");
                 require(byId(core.snapshot().sessions, pending.sessionId).status == "stopped", "revocation wins final state");
                 require(!core.execute(consent).ok && !core.execute(request).ok, "old authority cannot resurrect stopped session");
                 const auto fresh = command(core, "session.request", "ws-anna", {}, "full-race-fresh");
                 require(!core.execute(fresh).ok, "capacity still prevents a new session");
+                auto anonymous = fresh; anonymous.requestId.clear();
+                const auto denied = core.execute(anonymous);
+                require(!denied.ok && denied.error == "demo_limit", "anonymous request cannot bypass capacity");
+                require(denied.snapshot.revision == stopped.snapshot.revision &&
+                        byId(denied.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "failed replays and reconnect attempts preserve stopped revision");
             }
         });
         test("receipt exhaustion cannot prevent emergency stop or bypass reconnect gate", [] {
