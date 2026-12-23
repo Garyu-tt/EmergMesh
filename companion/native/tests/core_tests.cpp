@@ -130,6 +130,18 @@ int main() {
                     byId(after.devices, "ws-anna").version == 3 &&
                     byId(after.devices, "ws-anna").name == "Second name",
                     "replays and refusals preserve latest mutation");
+            auto third = command(core, "device.update", "ws-anna", {{"name", "Third name"}}, "rename-history-3");
+            const auto latest = core.execute(third);
+            require(latest.ok && !latest.replayed, "fresh current-version mutation after conflict");
+            require(byId(latest.snapshot.devices, "ws-anna").version == 4, "third mutation increments version once");
+            for (const auto& previous : {first, second, third}) {
+                const auto historical = core.execute(previous);
+                require(historical.ok && historical.replayed, "each original receipt remains replayable");
+                require(historical.snapshot.revision == latest.snapshot.revision &&
+                        byId(historical.snapshot.devices, "ws-anna").version == 4 &&
+                        byId(historical.snapshot.devices, "ws-anna").name == "Third name",
+                        "replay cannot rewind third mutation");
+            }
         });
         test("mutation requires version and invalid text is atomic", [] {
             Core core; auto request = command(core, "device.update", "ws-anna", {{"name", "Valid name"}});
