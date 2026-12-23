@@ -1388,7 +1388,18 @@ int main() {
                 auto copy = model;
                 auto trigger = read;
                 if (!replayRead) trigger.requestId = "capacity-expiry-overflow";
-                const auto result = detail::dispatch(copy, Role::Admin, trigger, deadline, noRead);
+                unsigned adapterCalls = 0;
+                const detail::ReadAdapter countRead = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++adapterCalls;
+                    Result result; result.ok = true; return result;
+                };
+                const auto result = detail::dispatch(copy, Role::Admin, trigger, deadline, countRead);
+                require(adapterCalls == 0, "replay or capacity refusal must not run adapter");
+                auto conflicting = read;
+                conflicting.input["command"] = "uptime";
+                const auto conflict = detail::dispatch(copy, Role::Admin, conflicting, deadline, countRead);
+                require(!conflict.ok && !conflict.replayed && conflict.error == "conflict" &&
+                        adapterCalls == 0, "conflicting historical read cannot run adapter at capacity");
                 require(replayRead ? (result.ok && result.replayed) :
                         (!result.ok && result.error == "demo_limit" && !result.replayed),
                         "unrelated command triggers expiry");
