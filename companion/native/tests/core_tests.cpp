@@ -843,6 +843,50 @@ int main() {
             auto last = detail::dispatch(model, Role::Employee, b, late, noRead);
             require(!last.ok && byId(last.snapshot.sessions, vm.sessionId).status == "stopped", "second expired");
         });
+        test("staggered active expiry at receipt capacity preserves peer authority", [] {
+            auto model = detail::demoModel();
+            Command req; req.action = "session.request"; req.target = "ws-anna"; req.requestId = "stagger-ws";
+            const auto ws = detail::dispatch(model, Role::Employee, req, 1000, noRead);
+            req.target = "vm-anna"; req.requestId = "stagger-vm";
+            const auto vm = detail::dispatch(model, Role::Employee, req, 1000, noRead);
+            require(ws.ok && vm.ok, "two pending sessions");
+            Command a; a.action = "session.consent"; a.target = ws.sessionId; a.requestId = "stagger-ca";
+            a.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            auto b = a; b.target = vm.sessionId; b.requestId = "stagger-cb";
+            const auto x = detail::dispatch(model, Role::Employee, a, 1001, noRead);
+            const auto y = detail::dispatch(model, Role::Employee, b, 1002, noRead);
+            require(x.ok && y.ok, "both sessions active");
+            const auto early = byId(y.snapshot.sessions, ws.sessionId).expiresAt;
+            const auto late = byId(y.snapshot.sessions, vm.sessionId).expiresAt;
+            require(early < late, "distinct deadlines");
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            unsigned calls = 0;
+            const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command& cmd, std::int64_t) {
+                ++calls; Result r; r.ok = true; r.output = cmd.requestId; return r;
+            };
+            for (int i = 0; i < 252; ++i) {
+                read.requestId = "stagger-fill-" + std::to_string(i);
+                require(detail::dispatch(model, Role::Admin, read, 1003, adapter).ok, "fill receipt store");
+            }
+            const auto rev = model.state.revision, seq = model.sequence;
+            require(model.receipts.size() == 256 && calls == 252, "full store");
+            const auto peer = detail::dispatch(model, Role::Employee, b, early, adapter);
+            require(peer.ok && peer.replayed && byId(peer.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                    byId(peer.snapshot.sessions, vm.sessionId).status == "active" &&
+                    byId(peer.snapshot.sessions, vm.sessionId).expiresAt == late &&
+                    model.state.revision == rev + 1 && model.sequence == seq, "peer replay expires only first session");
+            const auto stale = detail::dispatch(model, Role::Employee, a, early, adapter);
+            require(!stale.ok && !stale.replayed && model.state.revision == rev + 1, "first authority stays revoked");
+            const auto history = detail::dispatch(model, Role::Admin, read, late, adapter);
+            require(history.ok && history.replayed && history.output == read.requestId && calls == 252 &&
+                    byId(history.snapshot.sessions, vm.sessionId).status == "stopped" &&
+                    model.state.revision == rev + 2 && model.sequence == seq &&
+                    model.receipts.size() == 256, "historical read expires second session without rerun");
+            const auto last = detail::dispatch(model, Role::Employee, b, late, adapter);
+            require(!last.ok && !last.replayed && model.state.revision == rev + 2 &&
+                    model.sequence == seq && model.receipts.size() == 256 && calls == 252,
+                    "second authority stays revoked");
+        });
         test("simultaneous session expiry publishes one revision at receipt capacity", [] {
             auto model = detail::demoModel();
             Command a; a.action = "session.request"; a.target = "ws-anna"; a.requestId = "same-deadline-ws";
