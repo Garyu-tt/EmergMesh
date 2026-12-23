@@ -130,6 +130,18 @@ int main() {
                     byId(after.devices, "ws-anna").version == 3 &&
                     byId(after.devices, "ws-anna").name == "Second name",
                     "replays and refusals preserve latest mutation");
+            // A rejected version check must not consume a new request ID.
+            stale.expectedVersion = 3;
+            stale.input["name"] = "Third name";
+            const auto corrected = core.execute(stale);
+            require(corrected.ok && !corrected.replayed &&
+                    byId(corrected.snapshot.devices, "ws-anna").version == 4 &&
+                    byId(corrected.snapshot.devices, "ws-anna").name == "Third name",
+                    "corrected stale request can commit with its original ID");
+            const auto finalReplay = core.execute(stale);
+            require(finalReplay.ok && finalReplay.replayed &&
+                    finalReplay.snapshot.revision == corrected.snapshot.revision,
+                    "corrected receipt replays exactly once");
         });
         test("mutation requires version and invalid text is atomic", [] {
             Core core; auto request = command(core, "device.update", "ws-anna", {{"name", "Valid name"}});
