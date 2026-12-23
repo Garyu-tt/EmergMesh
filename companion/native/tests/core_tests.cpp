@@ -548,6 +548,30 @@ int main() {
             const auto wsAgain = detail::dispatch(model, Role::Employee, stop, deadline, noRead);
             require(wsAgain.ok && wsAgain.replayed && wsAgain.snapshot.revision == next.snapshot.revision, "new peer generation cannot invalidate workstation receipt");
         });
+        test("active sessions expire independently", [] {
+            auto model = detail::demoModel();
+            Command req; req.action = "session.request"; req.target = "ws-anna";
+            auto ws = detail::dispatch(model, Role::Employee, req, 1000, noRead);
+            req.target = "vm-anna";
+            auto vm = detail::dispatch(model, Role::Employee, req, 1000, noRead);
+            require(ws.ok && vm.ok, "two pending sessions");
+            Command a; a.action = "session.consent"; a.target = ws.sessionId; a.requestId = "expiry-a";
+            a.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            auto b = a; b.target = vm.sessionId; b.requestId = "expiry-b";
+            auto x = detail::dispatch(model, Role::Employee, a, 1001, noRead);
+            auto y = detail::dispatch(model, Role::Employee, b, 1002, noRead);
+            require(x.ok && y.ok, "both active");
+            auto early = byId(x.snapshot.sessions, ws.sessionId).expiresAt;
+            auto late = byId(y.snapshot.sessions, vm.sessionId).expiresAt;
+            require(early < late, "distinct deadlines");
+            auto expired = detail::dispatch(model, Role::Employee, a, early, noRead);
+            require(!expired.ok && byId(expired.snapshot.sessions, ws.sessionId).status == "stopped", "first expired");
+            auto rev = model.state.revision;
+            auto peer = detail::dispatch(model, Role::Employee, b, early, noRead);
+            require(peer.ok && peer.replayed && byId(peer.snapshot.sessions, vm.sessionId).expiresAt == late && model.state.revision == rev, "peer unchanged");
+            auto last = detail::dispatch(model, Role::Employee, b, late, noRead);
+            require(!last.ok && byId(last.snapshot.sessions, vm.sessionId).status == "stopped", "second expired");
+        });
         test("local stop independent of endpoint online status", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(result.ok, "initial request");
