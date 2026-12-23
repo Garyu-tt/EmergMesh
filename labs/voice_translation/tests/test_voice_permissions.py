@@ -406,6 +406,36 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(restarted.check(grant), 'revoked')
         self.assertTrue(restarted.verify(other))
 
+    def test_directory_sync_refuses_opened_directory_exposure(self):
+        import os
+        import stat
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        real_fstat = os.fstat
+        exposed = []
+
+        def sample_exposed_directory(fd):
+            metadata = real_fstat(fd)
+            if stat.S_ISDIR(metadata.st_mode):
+                self.root.chmod(0o755)
+                try:
+                    metadata = real_fstat(fd)
+                    exposed.append(stat.S_IMODE(metadata.st_mode))
+                finally:
+                    self.root.chmod(0o700)
+            return metadata
+
+        with mock.patch('os.fstat', side_effect=sample_exposed_directory):
+            with self.assertRaisesRegex(ValueError, 'directory'):
+                self.policy.revoke('operator', 'outgoing')
+        self.assertEqual(exposed, [0o755])
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertTrue(self.policy.verify(other))
+        self.policy.revoke('operator', 'outgoing')
+        restarted = OperatorVoicePermissions(self.path)
+        self.assertEqual(restarted.check(grant), 'revoked')
+        self.assertTrue(restarted.verify(other))
+
     def test_revoke_refuses_ledger_replaced_during_directory_sync(self):
         import os
         import stat

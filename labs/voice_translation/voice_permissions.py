@@ -330,8 +330,10 @@ class OperatorVoicePermissions:
                                        | getattr(os, 'O_NOFOLLOW', 0))
                 try:
                     metadata = os.fstat(directory_fd)
-                    if (metadata.st_dev, metadata.st_ino) != self._ledger_directory_identity:
-                        raise ValueError('revocation ledger directory identity changed')
+                    if (not stat.S_ISDIR(metadata.st_mode)
+                            or stat.S_IMODE(metadata.st_mode) & 0o077
+                            or (metadata.st_dev, metadata.st_ino) != self._ledger_directory_identity):
+                        raise ValueError('revocation ledger directory identity or privacy changed')
                     os.fsync(directory_fd)
                 finally:
                     os.close(directory_fd)
