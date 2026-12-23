@@ -1373,10 +1373,14 @@ int main() {
             require(accepted.ok, "authorized before capacity");
             const auto deadline = byId(accepted.snapshot.sessions, pending.sessionId).expiresAt;
             Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            const detail::ReadAdapter historicalAdapter = [](const Principal&, const Device&, const Command& command, std::int64_t) {
+                Result result; result.ok = true; result.output = "receipt:" + command.requestId; return result;
+            };
             for (int i = 0; i < 254; ++i) {
                 read.requestId = "capacity-expiry-fill-" + std::to_string(i);
-                require(detail::dispatch(model, Role::Admin, read, 1002, noRead).ok, "fill receipts before expiry");
+                require(detail::dispatch(model, Role::Admin, read, 1002, historicalAdapter).ok, "fill receipts before expiry");
             }
+            const auto originalOutput = "receipt:" + read.requestId;
             require(model.receipts.size() == 256, "receipt store full");
             const auto revision = model.state.revision, sequence = model.sequence;
             const auto before = detail::dispatch(model, Role::Employee, consent, deadline - 1, noRead);
@@ -1423,6 +1427,19 @@ int main() {
                     ++adapterCalls;
                     Result result; result.ok = true; return result;
                 };
+                auto earlyCopy = model;
+                const auto early = detail::dispatch(earlyCopy, Role::Admin, collision, deadline - 1, countRead);
+                require(!early.ok && !early.replayed && early.error == "conflict" && adapterCalls == 0 &&
+                        earlyCopy.state.revision == revision && earlyCopy.sequence == sequence && earlyCopy.receipts.size() == 256 &&
+                        byId(early.snapshot.sessions, pending.sessionId).status == "active" &&
+                        byId(early.snapshot.sessions, pending.sessionId).expiresAt == deadline,
+                        "conflict before expiry neither revokes nor extends authority");
+                const auto next = detail::dispatch(earlyCopy, Role::Admin, collision, deadline, countRead);
+                require(!next.ok && !next.replayed && next.error == "conflict" && adapterCalls == 0 &&
+                        earlyCopy.state.revision == revision + 1 && earlyCopy.sequence == sequence &&
+                        earlyCopy.receipts.size() == 256 &&
+                        byId(next.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "identical conflict at deadline revokes authority exactly once");
                 const auto rejected = detail::dispatch(copy, Role::Admin, collision, deadline, countRead);
                 require(!rejected.ok && !rejected.replayed && rejected.error == "conflict" && adapterCalls == 0,
                         "first conflicting historical read cannot invoke adapter");
@@ -1430,8 +1447,17 @@ int main() {
                         copy.receipts.size() == 256 &&
                         byId(rejected.snapshot.sessions, pending.sessionId).status == "stopped",
                         "conflict independently revokes expired authority at capacity");
+                // Both the oldest and newest unrelated read receipts must retain
+                // their own payload, even after a conflict causes revocation.
+                auto oldestRead = read; oldestRead.requestId = "capacity-expiry-fill-0";
+                const auto oldest = detail::dispatch(copy, Role::Admin, oldestRead, deadline + 1, countRead);
+                require(oldest.ok && oldest.replayed && oldest.output == "receipt:capacity-expiry-fill-0" &&
+                        adapterCalls == 0 && oldest.snapshot.revision == revision + 1 &&
+                        byId(oldest.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "oldest receipt retains distinct output and current revision");
                 const auto historical = detail::dispatch(copy, Role::Admin, read, deadline + 1, countRead);
-                require(historical.ok && historical.replayed && adapterCalls == 0 &&
+                require(historical.ok && historical.replayed && historical.output == originalOutput &&
+                        historical.snapshot.revision == revision + 1 && adapterCalls == 0 &&
                         copy.state.revision == revision + 1 && copy.sequence == sequence &&
                         copy.receipts.size() == 256 &&
                         byId(historical.snapshot.sessions, pending.sessionId).status == "stopped",
