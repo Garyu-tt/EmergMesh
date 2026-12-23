@@ -103,6 +103,34 @@ int main() {
             update.input["name"] = "Different"; require(!core.execute(update).ok, "same ID changed payload denied");
             update.requestId = "rename-2"; require(!core.execute(update).ok, "new ID stale version denied");
         });
+        test("historical versioned receipt returns current state without rewinding", [] {
+            Core core;
+            auto first = command(core, "device.update", "ws-anna", {{"name", "First name"}}, "rename-history-1");
+            const auto accepted = core.execute(first);
+            require(accepted.ok && !accepted.replayed, "first rename accepted");
+            auto second = command(core, "device.update", "ws-anna", {{"name", "Second name"}}, "rename-history-2");
+            const auto current = core.execute(second);
+            require(current.ok && !current.replayed, "second rename accepted");
+            require(byId(current.snapshot.devices, "ws-anna").version == 3, "two mutations committed");
+            const auto replay = core.execute(first);
+            require(replay.ok && replay.replayed, "historical receipt acknowledged");
+            require(replay.snapshot.revision == current.snapshot.revision &&
+                    byId(replay.snapshot.devices, "ws-anna").version == 3 &&
+                    byId(replay.snapshot.devices, "ws-anna").name == "Second name",
+                    "historical receipt projects current state");
+            auto changed = first; changed.expectedVersion = 3;
+            const auto conflict = core.execute(changed);
+            require(!conflict.ok && !conflict.replayed && conflict.error == "conflict",
+                    "receipt cannot be repurposed with a current version");
+            require(core.execute(first).replayed, "original receipt retained");
+            auto stale = first; stale.requestId = "rename-history-fresh";
+            require(!core.execute(stale).ok, "new receipt cannot bypass version gate");
+            const auto after = core.snapshot();
+            require(after.revision == current.snapshot.revision &&
+                    byId(after.devices, "ws-anna").version == 3 &&
+                    byId(after.devices, "ws-anna").name == "Second name",
+                    "replays and refusals preserve latest mutation");
+        });
         test("mutation requires version and invalid text is atomic", [] {
             Core core; auto request = command(core, "device.update", "ws-anna", {{"name", "Valid name"}});
             const auto before = core.snapshot(); request.expectedVersion.reset(); require(!core.execute(request).ok, "missing version refused");
@@ -448,6 +476,188 @@ int main() {
             require(byId(core.snapshot().sessions, request.sessionId).status == "stopped", "expired pending is projected stopped");
             require(!core.execute(command(core, "session.consent", request.sessionId, {{"approved", "true"}, {"demoOwnerConsent", "true"}})).ok, "expired consent refused");
         });
+        test("request receipt cannot change negotiated media options", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "media-receipt";
+            request.input = {{"quality", "performance"}, {"audio", "true"}};
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "initial media request");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto deadline = byId(pending.snapshot.sessions, pending.sessionId).expiresAt;
+            auto changed = request; changed.input["audio"] = "false";
+            const auto conflict = detail::dispatch(model, Role::Employee, changed, 1001, noRead);
+            require(!conflict.ok && !conflict.replayed && conflict.error == "conflict", "changed audio cannot reuse request receipt");
+            changed = request; changed.input["quality"] = "balanced";
+            const auto qualityConflict = detail::dispatch(model, Role::Employee, changed, 1002, noRead);
+            require(!qualityConflict.ok && !qualityConflict.replayed && qualityConflict.error == "conflict",
+                    "changed quality cannot reuse request receipt");
+            const auto replay = detail::dispatch(model, Role::Employee, request, 1003, noRead);
+            require(replay.ok && replay.replayed && replay.sessionId == pending.sessionId, "original media receipt remains valid");
+            const auto& session = byId(replay.snapshot.sessions, pending.sessionId);
+            require(session.status == "pending" && session.audio && session.quality == "performance" && session.expiresAt == deadline,
+                    "receipt retains original media options and deadline without consent");
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts,
+                    "conflict and replay preserve model counters");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "media-consent";
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto active = detail::dispatch(model, Role::Employee, consent, 1004, noRead);
+            require(active.ok, "explicit media consent");
+            const auto activeDeadline = byId(active.snapshot.sessions, pending.sessionId).expiresAt;
+            const auto activeRevision = model.state.revision, activeSequence = model.sequence;
+            const auto activeReceipts = model.receipts.size();
+            for (const auto& field : {std::pair{"audio", "false"}, std::pair{"quality", "balanced"}}) {
+                auto altered = request; altered.input[field.first] = field.second;
+                const auto refused = detail::dispatch(model, Role::Employee, altered, 1005, noRead);
+                require(!refused.ok && !refused.replayed && refused.error == "conflict",
+                        "active consent cannot authorize altered media options");
+                const auto& current = byId(refused.snapshot.sessions, pending.sessionId);
+                require(current.status == "active" && current.audio && current.quality == "performance" &&
+                        current.expiresAt == activeDeadline, "active media settings and consent deadline unchanged");
+            }
+            for (const auto& originalCommand : {request, consent}) {
+                const auto original = detail::dispatch(model, Role::Employee, originalCommand, 1006, noRead);
+                require(original.ok && original.replayed && original.sessionId == pending.sessionId,
+                        "original media request and consent remain valid");
+                const auto& current = byId(original.snapshot.sessions, pending.sessionId);
+                require(current.status == "active" && current.audio && current.quality == "performance" &&
+                        current.expiresAt == activeDeadline, "original receipts retain active media and deadline");
+            }
+            require(model.state.revision == activeRevision && model.sequence == activeSequence &&
+                    model.receipts.size() == activeReceipts, "active conflicts and replay preserve counters");
+            Command stop; stop.action = "session.stop"; stop.target = pending.sessionId;
+            stop.requestId = "media-stop";
+            require(detail::dispatch(model, Role::Employee, stop, 1007, noRead).ok,
+                    "stop original media session");
+            auto freshRequest = request;
+            freshRequest.requestId = "media-receipt-next";
+            freshRequest.input["audio"] = "false";
+            freshRequest.input["quality"] = "balanced";
+            const auto fresh = detail::dispatch(model, Role::Employee, freshRequest, 1008, noRead);
+            require(fresh.ok && fresh.sessionId != pending.sessionId, "fresh media generation");
+            const auto freshRevision = model.state.revision, freshSequence = model.sequence;
+            const auto freshReceipts = model.receipts.size();
+            const auto freshDeadline = byId(fresh.snapshot.sessions, fresh.sessionId).expiresAt;
+            for (const auto& old : {request, consent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, 1009, noRead);
+                require(!refused.ok && !refused.replayed, "old media authority cannot replay");
+                const auto& current = byId(refused.snapshot.sessions, fresh.sessionId);
+                require(current.status == "pending" && !current.audio && current.quality == "balanced" &&
+                        current.expiresAt == freshDeadline, "new generation retains its own unapproved media options");
+                require(model.state.revision == freshRevision && model.sequence == freshSequence &&
+                        model.receipts.size() == freshReceipts, "stale media replay is atomic");
+            }
+            auto freshConsent = consent;
+            freshConsent.target = fresh.sessionId;
+            freshConsent.requestId = "media-consent-next";
+            const auto freshActive = detail::dispatch(model, Role::Employee, freshConsent, 1010, noRead);
+            require(freshActive.ok && !freshActive.replayed, "fresh generation requires and accepts its own consent");
+            const auto& negotiated = byId(freshActive.snapshot.sessions, fresh.sessionId);
+            require(negotiated.status == "active" && !negotiated.audio && negotiated.quality == "balanced",
+                    "fresh consent activates only the newly requested options");
+            const auto negotiatedDeadline = negotiated.expiresAt;
+            const auto negotiatedRevision = model.state.revision, negotiatedSequence = model.sequence;
+            const auto negotiatedReceipts = model.receipts.size();
+            for (const auto& old : {request, consent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, 1011, noRead);
+                require(!refused.ok && !refused.replayed, "old receipt cannot affect fresh active media");
+                const auto& current = byId(refused.snapshot.sessions, fresh.sessionId);
+                require(current.status == "active" && !current.audio && current.quality == "balanced" &&
+                        current.expiresAt == negotiatedDeadline, "fresh active negotiation remains intact");
+                require(model.state.revision == negotiatedRevision && model.sequence == negotiatedSequence &&
+                        model.receipts.size() == negotiatedReceipts, "old active replay is atomic");
+            }
+            const auto valid = detail::dispatch(model, Role::Employee, freshConsent, 1012, noRead);
+            require(valid.ok && valid.replayed && valid.sessionId == fresh.sessionId &&
+                    byId(valid.snapshot.sessions, fresh.sessionId).expiresAt == negotiatedDeadline,
+                    "fresh consent remains replayable without extending authority");
+            auto changedConsent = freshConsent;
+            changedConsent.input["approved"] = "false";
+            const auto refusedConsent = detail::dispatch(model, Role::Employee, changedConsent, 1013, noRead);
+            require(!refusedConsent.ok && !refusedConsent.replayed && refusedConsent.error == "conflict",
+                    "fresh consent receipt cannot be reused for a different decision");
+            const auto freshRequestReplay = detail::dispatch(model, Role::Employee, freshRequest, 1014, noRead);
+            require(freshRequestReplay.ok && freshRequestReplay.replayed &&
+                    freshRequestReplay.sessionId == fresh.sessionId, "fresh request receipt survives changed consent refusal");
+            const auto& preserved = byId(freshRequestReplay.snapshot.sessions, fresh.sessionId);
+            require(preserved.status == "active" && !preserved.audio && preserved.quality == "balanced" &&
+                    preserved.expiresAt == negotiatedDeadline, "fresh request replay preserves negotiated media and deadline");
+            require(model.state.revision == negotiatedRevision && model.sequence == negotiatedSequence &&
+                    model.receipts.size() == negotiatedReceipts, "fresh conflicts and valid replays preserve counters");
+            const auto consentAfterConflict = detail::dispatch(model, Role::Employee, freshConsent, 1015, noRead);
+            require(consentAfterConflict.ok && consentAfterConflict.replayed &&
+                    consentAfterConflict.sessionId == fresh.sessionId,
+                    "original consent remains replayable after conflicting consent reuse");
+            const auto& current = byId(consentAfterConflict.snapshot.sessions, fresh.sessionId);
+            require(current.status == "active" && !current.audio && current.quality == "balanced" &&
+                    current.expiresAt == negotiatedDeadline, "consent replay retains negotiated authority");
+            require(model.state.revision == negotiatedRevision && model.sequence == negotiatedSequence &&
+                    model.receipts.size() == negotiatedReceipts, "consent replay after conflict preserves counters");
+            const auto lastValid = detail::dispatch(model, Role::Employee, freshConsent, negotiatedDeadline - 1, noRead);
+            require(lastValid.ok && lastValid.replayed &&
+                    byId(lastValid.snapshot.sessions, fresh.sessionId).expiresAt == negotiatedDeadline,
+                    "fresh media consent replay at last valid tick cannot renew authority");
+            require(model.state.revision == negotiatedRevision && model.sequence == negotiatedSequence &&
+                    model.receipts.size() == negotiatedReceipts, "last valid replay preserves counters");
+            const auto expired = detail::dispatch(model, Role::Employee, freshConsent, negotiatedDeadline, noRead);
+            require(!expired.ok && !expired.replayed && expired.error == "denied" &&
+                    byId(expired.snapshot.sessions, fresh.sessionId).status == "stopped",
+                    "negotiated media consent expires at its original deadline");
+            const auto expiredRevision = model.state.revision, expiredSequence = model.sequence;
+            const auto expiredReceipts = model.receipts.size();
+            for (const auto& old : {freshRequest, freshConsent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, negotiatedDeadline, noRead);
+                require(!refused.ok && !refused.replayed &&
+                        byId(refused.snapshot.sessions, fresh.sessionId).status == "stopped",
+                        "expired negotiated media receipt cannot revive session");
+                require(model.state.revision == expiredRevision && model.sequence == expiredSequence &&
+                        model.receipts.size() == expiredReceipts, "expired media receipt refusal is atomic");
+            }
+            auto thirdRequest = request;
+            thirdRequest.requestId = "media-receipt-third";
+            const auto third = detail::dispatch(model, Role::Employee, thirdRequest, negotiatedDeadline + 1, noRead);
+            require(third.ok && !third.replayed && third.sessionId != fresh.sessionId &&
+                    third.sessionId != pending.sessionId, "new media generation after expiry");
+            const auto thirdDeadline = byId(third.snapshot.sessions, third.sessionId).expiresAt;
+            const auto thirdRevision = model.state.revision, thirdSequence = model.sequence;
+            const auto thirdReceipts = model.receipts.size();
+            for (const auto& old : {request, consent, freshRequest, freshConsent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, negotiatedDeadline + 2, noRead);
+                require(!refused.ok && !refused.replayed, "both prior media generations remain refused");
+                const auto& latest = byId(refused.snapshot.sessions, third.sessionId);
+                require(latest.status == "pending" && latest.audio && latest.quality == "performance" &&
+                        latest.expiresAt == thirdDeadline, "third generation requires its own consent");
+                require(model.state.revision == thirdRevision && model.sequence == thirdSequence &&
+                        model.receipts.size() == thirdReceipts, "historical media refusals preserve new generation");
+            }
+            // A fresh consent is necessary even after both historical generations have expired.
+            auto thirdConsent = consent;
+            thirdConsent.target = third.sessionId;
+            thirdConsent.requestId = "media-consent-third";
+            const auto thirdActive = detail::dispatch(model, Role::Employee, thirdConsent, negotiatedDeadline + 3, noRead);
+            require(thirdActive.ok && !thirdActive.replayed && thirdActive.sessionId == third.sessionId,
+                    "third media generation accepts its own explicit consent");
+            const auto& thirdSession = byId(thirdActive.snapshot.sessions, third.sessionId);
+            require(thirdSession.status == "active" && thirdSession.audio && thirdSession.quality == "performance",
+                    "third consent activates only third-generation media");
+            const auto thirdActiveDeadline = thirdSession.expiresAt;
+            const auto thirdActiveRevision = model.state.revision, thirdActiveSequence = model.sequence;
+            const auto thirdActiveReceipts = model.receipts.size();
+            for (const auto& old : {request, consent, freshRequest, freshConsent}) {
+                const auto rejected = detail::dispatch(model, Role::Employee, old, negotiatedDeadline + 4, noRead);
+                require(!rejected.ok && !rejected.replayed, "old media authority remains denied after third consent");
+                const auto& latest = byId(rejected.snapshot.sessions, third.sessionId);
+                require(latest.status == "active" && latest.audio && latest.quality == "performance" &&
+                        latest.expiresAt == thirdActiveDeadline, "old receipts cannot affect active third media");
+            }
+            const auto thirdReplay = detail::dispatch(model, Role::Employee, thirdConsent, negotiatedDeadline + 5, noRead);
+            require(thirdReplay.ok && thirdReplay.replayed && thirdReplay.sessionId == third.sessionId &&
+                    byId(thirdReplay.snapshot.sessions, third.sessionId).expiresAt == thirdActiveDeadline,
+                    "third consent remains replayable without renewal");
+            require(model.state.revision == thirdActiveRevision && model.sequence == thirdActiveSequence &&
+                    model.receipts.size() == thirdActiveReceipts, "third active receipt checks preserve counters");
+        });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
             const auto first = core.execute(command(core, "session.request", "ws-anna"));
@@ -532,6 +742,45 @@ int main() {
             const auto vmReplay = detail::dispatch(model, Role::Employee, consent, 1003, noRead);
             require(vmReplay.ok && vmReplay.replayed && byId(vmReplay.snapshot.sessions, vm.sessionId).expiresAt == deadline, "other consent receipt survives without renewal");
             require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts, "both replays preserve counters and journal");
+            const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
+            require(!expired.ok && !expired.replayed && byId(expired.snapshot.sessions, vm.sessionId).status == "stopped", "peer consent expires at original deadline");
+            const auto replayAfterExpiry = detail::dispatch(model, Role::Employee, stop, deadline, noRead);
+            require(replayAfterExpiry.ok && replayAfterExpiry.replayed && model.state.revision == revision + 1 &&
+                    model.sequence == sequence && model.receipts.size() == receipts, "peer expiry does not invalidate workstation stop receipt");
+            request.requestId = "isolated-vm-next";
+            const auto next = detail::dispatch(model, Role::Employee, request, deadline, noRead);
+            require(next.ok && next.sessionId != vm.sessionId &&
+                    byId(next.snapshot.sessions, next.sessionId).status == "pending", "peer can start a new generation after expiry");
+            const auto oldConsent = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
+            require(!oldConsent.ok && !oldConsent.replayed &&
+                    oldConsent.snapshot.revision == next.snapshot.revision &&
+                    byId(oldConsent.snapshot.sessions, next.sessionId).status == "pending", "expired peer receipt cannot authorize new generation");
+            const auto wsAgain = detail::dispatch(model, Role::Employee, stop, deadline, noRead);
+            require(wsAgain.ok && wsAgain.replayed && wsAgain.snapshot.revision == next.snapshot.revision, "new peer generation cannot invalidate workstation receipt");
+        });
+        test("active sessions expire independently", [] {
+            auto model = detail::demoModel();
+            Command req; req.action = "session.request"; req.target = "ws-anna";
+            auto ws = detail::dispatch(model, Role::Employee, req, 1000, noRead);
+            req.target = "vm-anna";
+            auto vm = detail::dispatch(model, Role::Employee, req, 1000, noRead);
+            require(ws.ok && vm.ok, "two pending sessions");
+            Command a; a.action = "session.consent"; a.target = ws.sessionId; a.requestId = "expiry-a";
+            a.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            auto b = a; b.target = vm.sessionId; b.requestId = "expiry-b";
+            auto x = detail::dispatch(model, Role::Employee, a, 1001, noRead);
+            auto y = detail::dispatch(model, Role::Employee, b, 1002, noRead);
+            require(x.ok && y.ok, "both active");
+            auto early = byId(x.snapshot.sessions, ws.sessionId).expiresAt;
+            auto late = byId(y.snapshot.sessions, vm.sessionId).expiresAt;
+            require(early < late, "distinct deadlines");
+            auto expired = detail::dispatch(model, Role::Employee, a, early, noRead);
+            require(!expired.ok && byId(expired.snapshot.sessions, ws.sessionId).status == "stopped", "first expired");
+            auto rev = model.state.revision;
+            auto peer = detail::dispatch(model, Role::Employee, b, early, noRead);
+            require(peer.ok && peer.replayed && byId(peer.snapshot.sessions, vm.sessionId).expiresAt == late && model.state.revision == rev, "peer unchanged");
+            auto last = detail::dispatch(model, Role::Employee, b, late, noRead);
+            require(!last.ok && byId(last.snapshot.sessions, vm.sessionId).status == "stopped", "second expired");
         });
         test("local stop independent of endpoint online status", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
@@ -683,6 +932,43 @@ int main() {
             const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(!result.ok && result.error == "exhausted", "no generation wraparound");
             require(model.state.sessions.empty(), "no partial session created");
         });
+        test("endpoint generation exhaustion does not revoke another endpoint", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "vm-anna";
+            request.requestId = "exhaustion-peer-request";
+            const auto peer = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(peer.ok, "peer pending");
+            Command consent; consent.action = "session.consent"; consent.target = peer.sessionId;
+            consent.requestId = "exhaustion-peer-consent";
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto active = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(active.ok && byId(active.snapshot.sessions, peer.sessionId).status == "active", "peer active");
+            const auto deadline = byId(active.snapshot.sessions, peer.sessionId).expiresAt;
+            const auto generation = model.generations.at("vm-anna");
+            const auto max = std::numeric_limits<std::uint64_t>::max();
+            model.generations["ws-anna"] = max;
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            Command blocked = request; blocked.target = "ws-anna"; blocked.requestId = "exhausted-ws";
+            for (unsigned attempt = 0; attempt < 2; ++attempt) {
+                const auto denied = detail::dispatch(model, Role::Employee, blocked, 1002, noRead);
+                require(!denied.ok && !denied.replayed && denied.error == "exhausted", "exhausted endpoint refuses request");
+                require(model.state.revision == revision && model.sequence == sequence &&
+                        model.receipts.size() == receipts && model.generations.at("ws-anna") == max &&
+                        model.generations.at("vm-anna") == generation, "refusal leaves both endpoint generations and counters intact");
+            }
+            const auto replay = detail::dispatch(model, Role::Employee, consent, 1003, noRead);
+            require(replay.ok && replay.replayed && byId(replay.snapshot.sessions, peer.sessionId).status == "active" &&
+                    byId(replay.snapshot.sessions, peer.sessionId).expiresAt == deadline, "peer authority retains original deadline");
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts,
+                    "peer replay does not renew authority");
+            Command stop; stop.action = "session.stop"; stop.target = peer.sessionId;
+            stop.requestId = "exhaustion-peer-stop";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1004, noRead);
+            require(stopped.ok && byId(stopped.snapshot.sessions, peer.sessionId).status == "stopped" &&
+                    model.generations.at("vm-anna") == generation + 1 &&
+                    model.generations.at("ws-anna") == max, "peer remains independently revocable");
+        });
         test("terminal allowlist contains no OS execution", [] {
             Core core(Mode::Demo, Role::Employee);
             auto result = core.execute(command(core, "terminal.run", "vm-anna", {{"command", "whoami"}})); require(result.ok && result.output == "Анна Мельник", "synthetic actor");
@@ -831,6 +1117,33 @@ int main() {
                     model.state.revision == activeRevision && model.sequence == activeSequence,
                     "current consent still replays without mutation");
             require(detail::dispatch(model, Role::Employee, revoke, 1008, noRead).ok, "fresh revocation remains available");
+        });
+        test("dispatch at exact expiry rejects old consent", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "direct-expiry-request";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending before expiry");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "direct-expiry-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto accepted = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(accepted.ok, "active before expiry");
+            const auto deadline = byId(accepted.snapshot.sessions, pending.sessionId).expiresAt;
+            // No polling between acceptance and expiry.
+            const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
+            require(!expired.ok && !expired.replayed && expired.error == "denied", "first expired consent refused");
+            require(byId(expired.snapshot.sessions, pending.sessionId).status == "stopped", "expiry applied by dispatch");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            for (const auto& cmd : {request, consent}) {
+                const auto replay = detail::dispatch(model, Role::Employee, cmd, deadline, noRead);
+                require(!replay.ok && !replay.replayed, "expired receipt cannot replay");
+                require(model.state.revision == revision && model.sequence == sequence &&
+                        model.receipts.size() == receipts, "repeat refusal is atomic");
+            }
+            request.requestId = "direct-expiry-fresh";
+            const auto fresh = detail::dispatch(model, Role::Employee, request, deadline, noRead);
+            require(fresh.ok && fresh.sessionId != pending.sessionId &&
+                    byId(fresh.snapshot.sessions, fresh.sessionId).status == "pending", "fresh consent required");
         });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
