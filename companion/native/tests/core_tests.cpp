@@ -566,6 +566,26 @@ int main() {
                     current.expiresAt == negotiatedDeadline, "consent replay retains negotiated authority");
             require(model.state.revision == negotiatedRevision && model.sequence == negotiatedSequence &&
                     model.receipts.size() == negotiatedReceipts, "consent replay after conflict preserves counters");
+            const auto lastValid = detail::dispatch(model, Role::Employee, freshConsent, negotiatedDeadline - 1, noRead);
+            require(lastValid.ok && lastValid.replayed &&
+                    byId(lastValid.snapshot.sessions, fresh.sessionId).expiresAt == negotiatedDeadline,
+                    "fresh media consent replay at last valid tick cannot renew authority");
+            require(model.state.revision == negotiatedRevision && model.sequence == negotiatedSequence &&
+                    model.receipts.size() == negotiatedReceipts, "last valid replay preserves counters");
+            const auto expired = detail::dispatch(model, Role::Employee, freshConsent, negotiatedDeadline, noRead);
+            require(!expired.ok && !expired.replayed && expired.error == "denied" &&
+                    byId(expired.snapshot.sessions, fresh.sessionId).status == "stopped",
+                    "negotiated media consent expires at its original deadline");
+            const auto expiredRevision = model.state.revision, expiredSequence = model.sequence;
+            const auto expiredReceipts = model.receipts.size();
+            for (const auto& old : {freshRequest, freshConsent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, negotiatedDeadline, noRead);
+                require(!refused.ok && !refused.replayed &&
+                        byId(refused.snapshot.sessions, fresh.sessionId).status == "stopped",
+                        "expired negotiated media receipt cannot revive session");
+                require(model.state.revision == expiredRevision && model.sequence == expiredSequence &&
+                        model.receipts.size() == expiredReceipts, "expired media receipt refusal is atomic");
+            }
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
