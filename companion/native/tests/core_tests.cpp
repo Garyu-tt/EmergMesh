@@ -1401,6 +1401,24 @@ int main() {
                         copy.sequence == sequence && copy.receipts.size() == 256,
                         "subsequent replay cannot resurrect expired authority");
             }
+            // Early validation failures must also publish an expired projection.
+            for (bool wrongInstance : {false, true}) {
+                auto copy = model;
+                auto trigger = read;
+                if (wrongInstance) trigger.expectedInstanceId = "different-demo-instance";
+                else trigger.requestId = "invalid request id";
+                const auto rejected = detail::dispatch(copy, Role::Admin, trigger, deadline, noRead);
+                require(!rejected.ok && !rejected.replayed &&
+                        rejected.error == (wrongInstance ? "conflict" : "invalid_request"),
+                        "early rejection still applies expiry");
+                require(copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(rejected.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "failure snapshot exposes revocation without changing receipts");
+                const auto stale = detail::dispatch(copy, Role::Employee, consent, deadline, noRead);
+                require(!stale.ok && !stale.replayed && copy.state.revision == revision + 1,
+                        "early rejection cannot leave expired consent replayable");
+            }
             const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
             require(!expired.ok && !expired.replayed && model.state.revision == revision + 1 &&
                     byId(expired.snapshot.sessions, pending.sessionId).status == "stopped",
