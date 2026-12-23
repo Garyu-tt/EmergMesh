@@ -498,6 +498,28 @@ int main() {
             }
             require(model.state.revision == activeRevision && model.sequence == activeSequence &&
                     model.receipts.size() == activeReceipts, "active conflicts and replay preserve counters");
+            Command stop; stop.action = "session.stop"; stop.target = pending.sessionId;
+            stop.requestId = "media-stop";
+            require(detail::dispatch(model, Role::Employee, stop, 1007, noRead).ok,
+                    "stop original media session");
+            auto freshRequest = request;
+            freshRequest.requestId = "media-receipt-next";
+            freshRequest.input["audio"] = "false";
+            freshRequest.input["quality"] = "balanced";
+            const auto fresh = detail::dispatch(model, Role::Employee, freshRequest, 1008, noRead);
+            require(fresh.ok && fresh.sessionId != pending.sessionId, "fresh media generation");
+            const auto freshRevision = model.state.revision, freshSequence = model.sequence;
+            const auto freshReceipts = model.receipts.size();
+            const auto freshDeadline = byId(fresh.snapshot.sessions, fresh.sessionId).expiresAt;
+            for (const auto& old : {request, consent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, 1009, noRead);
+                require(!refused.ok && !refused.replayed, "old media authority cannot replay");
+                const auto& current = byId(refused.snapshot.sessions, fresh.sessionId);
+                require(current.status == "pending" && !current.audio && current.quality == "balanced" &&
+                        current.expiresAt == freshDeadline, "new generation retains its own unapproved media options");
+                require(model.state.revision == freshRevision && model.sequence == freshSequence &&
+                        model.receipts.size() == freshReceipts, "stale media replay is atomic");
+            }
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
