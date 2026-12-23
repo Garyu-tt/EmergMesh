@@ -1190,7 +1190,19 @@ int main() {
             const auto stopped = detail::dispatch(model, Role::Employee, stop, 1000, noRead); require(stopped.ok, "revocation survives receipt limit");
             require(byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped", "endpoint visibly stopped");
             require(model.receipts.size() == 256, "safety stop does not grow receipt store");
-            require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "empty id cannot bypass exhausted reconnect gate");
+            const auto stoppedRevision = model.state.revision;
+            const auto stoppedGeneration = model.generations.at("ws-anna");
+            const auto stoppedSequence = model.sequence;
+            const auto reconnect = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(!reconnect.ok && reconnect.error == "demo_limit", "empty id cannot bypass exhausted reconnect gate");
+            read.requestId = "full-0";
+            const auto historical = detail::dispatch(model, Role::Admin, read, 1000, noRead);
+            require(historical.ok && historical.replayed && historical.snapshot.revision == stoppedRevision,
+                    "historical read replays current revision after emergency stop");
+            require(model.state.revision == stoppedRevision && model.sequence == stoppedSequence &&
+                    model.generations.at("ws-anna") == stoppedGeneration && model.receipts.size() == 256 &&
+                    byId(model.state.sessions, pending.sessionId).status == "stopped",
+                    "reconnect refusal and historical replay preserve revocation at capacity");
         });
         test("evicted session receipts cannot acknowledge new sessions", [] {
             auto model = detail::demoModel();
