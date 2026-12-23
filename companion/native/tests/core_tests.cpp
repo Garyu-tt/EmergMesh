@@ -1424,11 +1424,17 @@ int main() {
                         copy.receipts.size() == 256 &&
                         byId(repeated.snapshot.sessions, pending.sessionId).status == "stopped",
                         "repeated early validation failure preserves revocation");
-                const auto historicalRead = detail::dispatch(copy, Role::Admin, read, deadline + 1, noRead);
-                require(historicalRead.ok && historicalRead.replayed &&
+                unsigned adapterCalls = 0;
+                const detail::ReadAdapter countRead = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++adapterCalls;
+                    Result result; result.ok = true; return result;
+                };
+                const auto historicalRead = detail::dispatch(copy, Role::Admin, read, deadline + 1, countRead);
+                require(historicalRead.ok && historicalRead.replayed && adapterCalls == 0 &&
                         copy.state.revision == revision + 1 && copy.sequence == sequence &&
-                        copy.receipts.size() == 256,
-                        "early validation failure preserves unrelated receipt");
+                        copy.receipts.size() == 256 &&
+                        byId(historicalRead.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "historical read does not rerun adapter or expose expired authority");
             }
             const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
             require(!expired.ok && !expired.replayed && model.state.revision == revision + 1 &&
