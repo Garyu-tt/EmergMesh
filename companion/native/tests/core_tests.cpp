@@ -1240,6 +1240,16 @@ int main() {
             require(!core.execute(consent).ok && !core.execute(request).ok, "old authority cannot resurrect stopped session");
             const auto fresh = command(core, "session.request", "ws-anna", {}, "full-race-fresh");
             require(!core.execute(fresh).ok, "capacity still prevents a new session");
+            const auto settled = core.snapshot();
+            const auto firstFill = command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}}, "full-race-fill-0");
+            const auto lastFill = command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}}, "full-race-fill-253");
+            const auto firstReplay = core.execute(firstFill), lastReplay = core.execute(lastFill);
+            require(firstReplay.ok && firstReplay.replayed && lastReplay.ok && lastReplay.replayed,
+                    "emergency stop preserves both boundary diagnostic receipts");
+            const auto finalState = core.snapshot();
+            require(finalState.revision == settled.revision &&
+                    byId(finalState.sessions, pending.sessionId).status == "stopped",
+                    "diagnostic replays do not mutate the revoked session");
         });
         test("receipt exhaustion cannot prevent emergency stop or bypass reconnect gate", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
