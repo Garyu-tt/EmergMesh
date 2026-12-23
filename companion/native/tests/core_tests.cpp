@@ -488,10 +488,14 @@ int main() {
                 require(current.status == "active" && current.audio && current.quality == "performance" &&
                         current.expiresAt == activeDeadline, "active media settings and consent deadline unchanged");
             }
-            const auto original = detail::dispatch(model, Role::Employee, consent, 1006, noRead);
-            require(original.ok && original.replayed &&
-                    byId(original.snapshot.sessions, pending.sessionId).expiresAt == activeDeadline,
-                    "original consent remains valid without renewal");
+            for (const auto& originalCommand : {request, consent}) {
+                const auto original = detail::dispatch(model, Role::Employee, originalCommand, 1006, noRead);
+                require(original.ok && original.replayed && original.sessionId == pending.sessionId,
+                        "original media request and consent remain valid");
+                const auto& current = byId(original.snapshot.sessions, pending.sessionId);
+                require(current.status == "active" && current.audio && current.quality == "performance" &&
+                        current.expiresAt == activeDeadline, "original receipts retain active media and deadline");
+            }
             require(model.state.revision == activeRevision && model.sequence == activeSequence &&
                     model.receipts.size() == activeReceipts, "active conflicts and replay preserve counters");
         });
