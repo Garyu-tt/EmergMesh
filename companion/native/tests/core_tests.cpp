@@ -448,6 +448,52 @@ int main() {
             require(byId(core.snapshot().sessions, request.sessionId).status == "stopped", "expired pending is projected stopped");
             require(!core.execute(command(core, "session.consent", request.sessionId, {{"approved", "true"}, {"demoOwnerConsent", "true"}})).ok, "expired consent refused");
         });
+        test("fresh request IDs cannot renegotiate pending or active media", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "original-options";
+            request.input = {{"quality", "performance"}, {"audio", "true"}};
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "initial request");
+            const auto verify = [&](std::int64_t now, const char* status, std::int64_t deadline) {
+                const auto revision = model.state.revision, sequence = model.sequence;
+                const auto receipts = model.receipts.size();
+                for (const auto& field : {"audio", "quality"}) {
+                    auto changed = request; changed.requestId = std::string("fresh-") + status + field;
+                    changed.input[field] = std::string(field) == "audio" ? "false" : "balanced";
+                    const auto result = detail::dispatch(model, Role::Employee, changed, now, noRead);
+                    require(!result.ok && !result.replayed && result.error == "conflict",
+                            "fresh ID cannot acknowledge different media options");
+                    const auto& session = byId(result.snapshot.sessions, pending.sessionId);
+                    require(session.status == status && session.audio && session.quality == "performance" &&
+                            session.expiresAt == deadline, "original agreement unchanged");
+                    require(model.state.revision == revision && model.sequence == sequence &&
+                            model.receipts.size() == receipts, "conflicting fresh request leaves state intact");
+                }
+            };
+            verify(1001, "pending", byId(pending.snapshot.sessions, pending.sessionId).expiresAt);
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "original-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto active = detail::dispatch(model, Role::Employee, consent, 1002, noRead);
+            require(active.ok, "explicit consent");
+            verify(1003, "active", byId(active.snapshot.sessions, pending.sessionId).expiresAt);
+            auto implicit = request; implicit.requestId = "fresh-default-options"; implicit.input.clear();
+            const auto before = model.state.revision, seq = model.sequence;
+            const auto count = model.receipts.size();
+            const auto refused = detail::dispatch(model, Role::Employee, implicit, 1003, noRead);
+            require(!refused.ok && !refused.replayed && refused.error == "conflict",
+                    "omitted options are defaults, not permission to change an agreement");
+            require(model.state.revision == before && model.sequence == seq &&
+                    model.receipts.size() == count, "default conflict does not reserve request ID");
+            implicit.input = request.input;
+            const auto corrected = detail::dispatch(model, Role::Employee, implicit, 1003, noRead);
+            require(corrected.ok && !corrected.replayed && corrected.sessionId == pending.sessionId &&
+                    byId(corrected.snapshot.sessions, pending.sessionId).expiresAt ==
+                    byId(active.snapshot.sessions, pending.sessionId).expiresAt,
+                    "corrected request can reuse ID without renewing consent");
+            auto same = request; same.requestId = "fresh-same-options";
+            const auto reused = detail::dispatch(model, Role::Employee, same, 1004, noRead);
+            require(reused.ok && reused.sessionId == pending.sessionId, "matching fresh request still reuses session");
+        });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
             const auto first = core.execute(command(core, "session.request", "ws-anna"));
