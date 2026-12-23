@@ -843,6 +843,16 @@ int main() {
             require(stopped.ok && byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped", "all counter limits still permit stop");
             require(model.generations["ws-anna"] == std::numeric_limits<std::uint64_t>::max() && model.state.revision == std::numeric_limits<std::uint64_t>::max(), "counters never wrap");
             require(!detail::dispatch(model, Role::Employee, request, 1000, noRead).ok, "no reconnect after exhausted generation");
+            const auto stoppedCount = model.state.sessions.size();
+            const auto denied = detail::dispatch(model, Role::Employee, request, 1001, noRead);
+            require(!denied.ok && denied.error == "exhausted", "later request still refuses exhausted generation");
+            require(model.state.sessions.size() == stoppedCount &&
+                    byId(model.state.sessions, pending.sessionId).status == "stopped",
+                    "refusal cannot create a session or reactivate the stopped session");
+            require(model.generations["ws-anna"] == std::numeric_limits<std::uint64_t>::max() &&
+                    model.state.revision == std::numeric_limits<std::uint64_t>::max() &&
+                    model.sequence == std::numeric_limits<std::uint64_t>::max(),
+                    "generation, revision and sequence remain saturated after refusal");
         });
         std::cout << "RESULT " << cases << " cases, " << checks << " assertions: PASS\n";
         return EXIT_SUCCESS;
