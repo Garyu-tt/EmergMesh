@@ -1187,6 +1187,16 @@ int main() {
             Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
             for (int index = 0; index < 256; ++index) { read.requestId = "full-" + std::to_string(index); require(detail::dispatch(model, Role::Admin, read, 1000, noRead).ok, "fill bounded receipts"); }
             Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "safety-stop";
+            const auto grants = model.principals.at(Role::Employee).grants;
+            model.principals.at(Role::Employee).grants.clear();
+            const auto revision = model.state.revision;
+            const auto denied = detail::dispatch(model, Role::Employee, stop, 1000, noRead);
+            require(!denied.ok && denied.error == "denied" && !denied.replayed,
+                    "receipt exhaustion does not grant stop authority");
+            require(model.state.revision == revision && model.receipts.size() == 256 &&
+                    byId(model.state.sessions, pending.sessionId).status == "pending",
+                    "unauthorized stop leaves pending session and receipts untouched");
+            model.principals.at(Role::Employee).grants = grants;
             const auto stopped = detail::dispatch(model, Role::Employee, stop, 1000, noRead); require(stopped.ok, "revocation survives receipt limit");
             require(byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped", "endpoint visibly stopped");
             require(model.receipts.size() == 256, "safety stop does not grow receipt store");
