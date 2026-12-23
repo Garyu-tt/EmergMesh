@@ -1396,10 +1396,14 @@ int main() {
                         copy.receipts.size() == 256 &&
                         byId(copy.state.sessions, pending.sessionId).status == "stopped",
                         "unrelated command revokes expired consent once at capacity");
-                const auto stale = detail::dispatch(copy, Role::Employee, consent, deadline, noRead);
-                require(!stale.ok && !stale.replayed && copy.state.revision == revision + 1 &&
-                        copy.sequence == sequence && copy.receipts.size() == 256,
-                        "subsequent replay cannot resurrect expired authority");
+                for (const auto& historicalCommand : {request, consent, request, consent}) {
+                    const auto stale = detail::dispatch(copy, Role::Employee, historicalCommand, deadline, noRead);
+                    require(!stale.ok && !stale.replayed && copy.state.revision == revision + 1 &&
+                            copy.sequence == sequence && copy.receipts.size() == 256 &&
+                            byId(stale.snapshot.sessions, pending.sessionId).status == "stopped" &&
+                            byId(copy.state.sessions, pending.sessionId).status == "stopped",
+                            "neither historical request nor consent can resurrect expired authority");
+                }
             }
             const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
             require(!expired.ok && !expired.replayed && model.state.revision == revision + 1 &&
