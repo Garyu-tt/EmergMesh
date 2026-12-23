@@ -324,6 +324,12 @@ class OperatorVoicePermissions:
                     # Candidate validation traverses the filesystem too.
                     # Check serialization again before publishing its result.
                     revalidate()
+                    # A publisher outside the lock protocol may have changed
+                    # the ledger while the candidate was being validated.
+                    current = read_revalidated()
+                    if current != previous:
+                        self._observe_known_withdrawals(current)
+                        raise ValueError('durable revocation ledger changed before publish')
                     os.replace(temporary, self.revocations_path)
                 finally:
                     if os.path.exists(temporary):

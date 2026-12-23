@@ -561,6 +561,36 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(restarted.check(grant), 'revoked')
         self.assertEqual(restarted.check(other), 'revoked')
 
+    def test_ledger_change_during_candidate_validation_refuses_publish(self):
+        import os
+        from labs.voice_translation.voice_permissions import _private_file
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        ledger = self.policy.revocations_path
+        replacement = ledger.with_name('external-revocations.json')
+        replacement.write_text(json.dumps({
+            'schema': 'emergmesh.voice_revocations.v1',
+            'revoked': [self.policy._key('other', 'incoming')]}))
+        replacement.chmod(0o600)
+
+        def read_then_publish(path, *args, **kwargs):
+            raw = _private_file(path, *args, **kwargs)
+            if Path(path).name.startswith('.voice-revoke-') and replacement.exists():
+                os.replace(replacement, ledger)
+            return raw
+
+        with mock.patch('labs.voice_translation.voice_permissions._private_file',
+                        side_effect=read_then_publish):
+            with self.assertRaisesRegex(ValueError, 'ledger changed'):
+                self.policy.revoke('operator', 'outgoing')
+        self.assertFalse(replacement.exists())
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(other), 'revoked')
+        self.policy.revoke('operator', 'outgoing')
+        restarted = OperatorVoicePermissions(self.path)
+        self.assertEqual(restarted.check(grant), 'revoked')
+        self.assertEqual(restarted.check(other), 'revoked')
+
     def test_failed_publish_recheck_retains_new_withdrawal(self):
         import os
         import stat
