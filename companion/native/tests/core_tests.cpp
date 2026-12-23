@@ -130,6 +130,19 @@ int main() {
                     byId(after.devices, "ws-anna").version == 3 &&
                     byId(after.devices, "ws-anna").name == "Second name",
                     "replays and refusals preserve latest mutation");
+            auto peer = command(core, "device.update", "vm-anna", {{"name", "Peer name"}}, "rename-history-peer");
+            const auto peerUpdate = core.execute(peer);
+            require(peerUpdate.ok && !peerUpdate.replayed, "independent peer mutation accepted");
+            for (const auto& old : {first, second}) {
+                const auto history = core.execute(old);
+                require(history.ok && history.replayed && history.snapshot.revision == peerUpdate.snapshot.revision,
+                        "historical receipt returns latest global revision");
+                require(byId(history.snapshot.devices, "ws-anna").version == 3 &&
+                        byId(history.snapshot.devices, "ws-anna").name == "Second name" &&
+                        byId(history.snapshot.devices, "vm-anna").version == byId(peerUpdate.snapshot.devices, "vm-anna").version &&
+                        byId(history.snapshot.devices, "vm-anna").name == "Peer name",
+                        "historical receipt preserves both device mutations");
+            }
         });
         test("mutation requires version and invalid text is atomic", [] {
             Core core; auto request = command(core, "device.update", "ws-anna", {{"name", "Valid name"}});
