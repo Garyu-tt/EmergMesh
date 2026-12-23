@@ -1435,6 +1435,35 @@ int main() {
                         copy.receipts.size() == 256 &&
                         byId(historicalRead.snapshot.sessions, pending.sessionId).status == "stopped",
                         "historical read does not rerun adapter or expose expired authority");
+                // Preserve the sibling's post-read authority checks, then qualify
+                // the collision and fresh-capacity paths with the same adapter.
+                for (const auto& cmd : {request, consent}) {
+                    const auto denied = detail::dispatch(copy, Role::Employee, cmd, deadline + 2, noRead);
+                    require(!denied.ok && !denied.replayed && copy.state.revision == revision + 1 &&
+                            copy.sequence == sequence && copy.receipts.size() == 256 &&
+                            byId(copy.state.sessions, pending.sessionId).status == "stopped" &&
+                            byId(denied.snapshot.sessions, pending.sessionId).status == "stopped",
+                            "historical read cannot restore expired request or consent");
+                }
+                auto collision = read;
+                collision.input["command"] = "status";
+                auto freshRead = read;
+                freshRead.requestId = "capacity-expiry-fresh-read";
+                for (const auto& cmd : {collision, freshRead}) {
+                    const auto refused = detail::dispatch(copy, Role::Admin, cmd, deadline + 2, countRead);
+                    require(!refused.ok && !refused.replayed && adapterCalls == 0 &&
+                            refused.error == (cmd.requestId == read.requestId ? "conflict" : "demo_limit") &&
+                            copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                            copy.receipts.size() == 256 &&
+                            byId(refused.snapshot.sessions, pending.sessionId).status == "stopped",
+                            "collision or capacity refusal cannot rerun adapter or restore authority");
+                }
+                const auto original = detail::dispatch(copy, Role::Admin, read, deadline + 3, countRead);
+                require(original.ok && original.replayed && adapterCalls == 0 &&
+                        copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(original.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "refusals preserve original receipt and current projection");
             }
             const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
             require(!expired.ok && !expired.replayed && model.state.revision == revision + 1 &&
