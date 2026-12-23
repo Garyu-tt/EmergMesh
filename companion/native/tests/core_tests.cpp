@@ -1109,6 +1109,40 @@ int main() {
             request.requestId = "overflow"; const auto overflow = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(!overflow.ok && overflow.error == "demo_limit", "capacity fail closed");
             request.requestId = "receipt-0"; require(detail::dispatch(model, Role::Admin, request, 1000, noRead).replayed, "oldest receipt retained");
         });
+        test("failed read adapter leaves final receipt slot available for retry", [] {
+            auto model = detail::demoModel();
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            for (int i = 0; i < 255; ++i) {
+                read.requestId = "adapter-fill-" + std::to_string(i);
+                require(detail::dispatch(model, Role::Admin, read, 1000, noRead).ok, "fill all but last receipt");
+            }
+            const auto revision = model.state.revision, sequence = model.sequence;
+            read.requestId = "adapter-retry-final";
+            unsigned calls = 0;
+            const detail::ReadAdapter flaky = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                Result result; ++calls;
+                result.ok = calls == 2;
+                if (result.ok) result.output = "successful retry";
+                else result.error = "unavailable";
+                return result;
+            };
+            const auto failed = detail::dispatch(model, Role::Admin, read, 1001, flaky);
+            require(!failed.ok && !failed.replayed && failed.error == "unavailable" && calls == 1,
+                    "adapter error is not acknowledged");
+            require(model.receipts.size() == 255 && model.state.revision == revision && model.sequence == sequence,
+                    "failed read preserves final slot and counters");
+            const auto success = detail::dispatch(model, Role::Admin, read, 1002, flaky);
+            require(success.ok && !success.replayed && success.output == "successful retry" && calls == 2 &&
+                    model.receipts.size() == 256, "retry claims last slot exactly once");
+            const auto replay = detail::dispatch(model, Role::Admin, read, 1003, flaky);
+            require(replay.ok && replay.replayed && replay.output == success.output && calls == 2,
+                    "historical retry output is preserved without adapter");
+            read.requestId = "adapter-fresh-overflow";
+            const auto full = detail::dispatch(model, Role::Admin, read, 1004, flaky);
+            require(!full.ok && full.error == "demo_limit" && calls == 2 &&
+                    model.receipts.size() == 256 && model.state.revision == revision && model.sequence == sequence,
+                    "capacity refusal does not call adapter or change model");
+        });
         test("concurrent writes contend for the final receipt slot", [] {
             Core core(Mode::Demo, Role::Admin);
             for (int i = 0; i < 255; ++i) {
@@ -1423,6 +1457,19 @@ int main() {
                     ++adapterCalls;
                     Result result; result.ok = true; return result;
                 };
+                auto earlyCopy = model;
+                const auto early = detail::dispatch(earlyCopy, Role::Admin, collision, deadline - 1, countRead);
+                require(!early.ok && !early.replayed && early.error == "conflict" && adapterCalls == 0 &&
+                        earlyCopy.state.revision == revision && earlyCopy.sequence == sequence && earlyCopy.receipts.size() == 256 &&
+                        byId(early.snapshot.sessions, pending.sessionId).status == "active" &&
+                        byId(early.snapshot.sessions, pending.sessionId).expiresAt == deadline,
+                        "conflict before expiry neither revokes nor extends authority");
+                const auto next = detail::dispatch(earlyCopy, Role::Admin, collision, deadline, countRead);
+                require(!next.ok && !next.replayed && next.error == "conflict" && adapterCalls == 0 &&
+                        earlyCopy.state.revision == revision + 1 && earlyCopy.sequence == sequence &&
+                        earlyCopy.receipts.size() == 256 &&
+                        byId(next.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "identical conflict at deadline revokes authority exactly once");
                 const auto rejected = detail::dispatch(copy, Role::Admin, collision, deadline, countRead);
                 require(!rejected.ok && !rejected.replayed && rejected.error == "conflict" && adapterCalls == 0,
                         "first conflicting historical read cannot invoke adapter");
