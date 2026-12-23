@@ -1412,6 +1412,31 @@ int main() {
                         copy.sequence == sequence && copy.receipts.size() == 256,
                         "subsequent replay cannot resurrect expired authority");
             }
+            // A payload collision as the *first* command at the deadline must
+            // revoke independently, not just observe a prior command's expiry.
+            {
+                auto copy = model;
+                auto collision = read;
+                collision.input["command"] = "uptime";
+                unsigned adapterCalls = 0;
+                const detail::ReadAdapter countRead = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++adapterCalls;
+                    Result result; result.ok = true; return result;
+                };
+                const auto rejected = detail::dispatch(copy, Role::Admin, collision, deadline, countRead);
+                require(!rejected.ok && !rejected.replayed && rejected.error == "conflict" && adapterCalls == 0,
+                        "first conflicting historical read cannot invoke adapter");
+                require(copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(rejected.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "conflict independently revokes expired authority at capacity");
+                const auto historical = detail::dispatch(copy, Role::Admin, read, deadline + 1, countRead);
+                require(historical.ok && historical.replayed && adapterCalls == 0 &&
+                        copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(historical.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "conflict preserves the original receipt and stopped projection");
+            }
             // Early validation failures must also publish an expired projection.
             for (bool wrongInstance : {false, true}) {
                 auto copy = model;
