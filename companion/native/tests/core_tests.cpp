@@ -151,7 +151,25 @@ int main() {
             require(detail::dispatch(model, Role::Admin, request, 1000, noRead).ok, "initial authorized command");
             const auto grants = model.principals.at(Role::Admin).grants; model.principals.at(Role::Admin).grants.clear();
             const auto denied = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(!denied.ok && denied.error == "denied", "old receipt is not a grant");
-            model.principals.at(Role::Admin).grants = grants; const auto replay = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(replay.ok && replay.replayed, "fresh authority permits exact replay");
+            model.principals.at(Role::Admin).grants = grants;
+            auto later = request; later.requestId = "grant-replay-later";
+            later.expectedVersion = 2; later.input["name"] = "New authorized name";
+            const auto current = detail::dispatch(model, Role::Admin, later, 1001, noRead);
+            require(current.ok && !current.replayed, "later authorized update succeeds");
+            model.principals.at(Role::Admin).grants.clear();
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto deniedAgain = detail::dispatch(model, Role::Admin, request, 1002, noRead);
+            require(!deniedAgain.ok && !deniedAgain.replayed && deniedAgain.error == "denied",
+                    "historical receipt cannot bypass second grant revocation");
+            model.principals.at(Role::Admin).grants = grants;
+            const auto replay = detail::dispatch(model, Role::Admin, request, 1003, noRead);
+            require(replay.ok && replay.replayed, "fresh authority permits exact replay");
+            require(byId(replay.snapshot.devices, "ws-anna").name == "New authorized name" &&
+                    byId(replay.snapshot.devices, "ws-anna").version == 3 &&
+                    replay.snapshot.revision == revision, "restored historical receipt projects latest update");
+            require(model.state.revision == revision && model.sequence == sequence &&
+                    model.receipts.size() == receipts, "revocation and replay leave state and journal intact");
         });
         test("session receipts require current authority and endpoint availability", [] {
             auto model = detail::demoModel();
