@@ -557,6 +557,15 @@ int main() {
                     preserved.expiresAt == negotiatedDeadline, "fresh request replay preserves negotiated media and deadline");
             require(model.state.revision == negotiatedRevision && model.sequence == negotiatedSequence &&
                     model.receipts.size() == negotiatedReceipts, "fresh conflicts and valid replays preserve counters");
+            const auto consentAfterConflict = detail::dispatch(model, Role::Employee, freshConsent, 1015, noRead);
+            require(consentAfterConflict.ok && consentAfterConflict.replayed &&
+                    consentAfterConflict.sessionId == fresh.sessionId,
+                    "original consent remains replayable after conflicting consent reuse");
+            const auto& current = byId(consentAfterConflict.snapshot.sessions, fresh.sessionId);
+            require(current.status == "active" && !current.audio && current.quality == "balanced" &&
+                    current.expiresAt == negotiatedDeadline, "consent replay retains negotiated authority");
+            require(model.state.revision == negotiatedRevision && model.sequence == negotiatedSequence &&
+                    model.receipts.size() == negotiatedReceipts, "consent replay after conflict preserves counters");
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
