@@ -162,8 +162,18 @@ int main() {
             const auto won = core.snapshot();
             require(byId(won.devices, "ws-anna").name == winner.input.at("name"), "winner payload committed");
             loser.expectedVersion = byId(won.devices, "ws-anna").version;
-            const auto retried = core.execute(loser);
-            require(retried.ok && !retried.replayed, "losing CAS ID remains available for corrected retry");
+            Result retryA, retryB;
+            std::thread firstRetry([&] { retryA = core.execute(loser); });
+            std::thread duplicateRetry([&] { retryB = core.execute(loser); });
+            firstRetry.join(); duplicateRetry.join();
+            require(retryA.ok && retryB.ok && retryA.replayed != retryB.replayed,
+                    "concurrent corrected retries commit once and replay once");
+            const auto& retried = retryA.replayed ? retryB : retryA;
+            const auto& duplicate = retryA.replayed ? retryA : retryB;
+            require(duplicate.snapshot.revision == retried.snapshot.revision &&
+                    byId(duplicate.snapshot.devices, "ws-anna").version == 3 &&
+                    byId(duplicate.snapshot.devices, "ws-anna").name == loser.input.at("name"),
+                    "duplicate retry observes identical committed state");
             require(byId(retried.snapshot.devices, "ws-anna").version == 3 &&
                     byId(retried.snapshot.devices, "ws-anna").name == loser.input.at("name"),
                     "corrected retry commits exactly once");
