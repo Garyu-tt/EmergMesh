@@ -746,6 +746,43 @@ int main() {
             const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(!result.ok && result.error == "exhausted", "no generation wraparound");
             require(model.state.sessions.empty(), "no partial session created");
         });
+        test("endpoint generation exhaustion does not revoke another endpoint", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "vm-anna";
+            request.requestId = "exhaustion-peer-request";
+            const auto peer = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(peer.ok, "peer pending");
+            Command consent; consent.action = "session.consent"; consent.target = peer.sessionId;
+            consent.requestId = "exhaustion-peer-consent";
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto active = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(active.ok && byId(active.snapshot.sessions, peer.sessionId).status == "active", "peer active");
+            const auto deadline = byId(active.snapshot.sessions, peer.sessionId).expiresAt;
+            const auto generation = model.generations.at("vm-anna");
+            const auto max = std::numeric_limits<std::uint64_t>::max();
+            model.generations["ws-anna"] = max;
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            Command blocked = request; blocked.target = "ws-anna"; blocked.requestId = "exhausted-ws";
+            for (unsigned attempt = 0; attempt < 2; ++attempt) {
+                const auto denied = detail::dispatch(model, Role::Employee, blocked, 1002, noRead);
+                require(!denied.ok && !denied.replayed && denied.error == "exhausted", "exhausted endpoint refuses request");
+                require(model.state.revision == revision && model.sequence == sequence &&
+                        model.receipts.size() == receipts && model.generations.at("ws-anna") == max &&
+                        model.generations.at("vm-anna") == generation, "refusal leaves both endpoint generations and counters intact");
+            }
+            const auto replay = detail::dispatch(model, Role::Employee, consent, 1003, noRead);
+            require(replay.ok && replay.replayed && byId(replay.snapshot.sessions, peer.sessionId).status == "active" &&
+                    byId(replay.snapshot.sessions, peer.sessionId).expiresAt == deadline, "peer authority retains original deadline");
+            require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts,
+                    "peer replay does not renew authority");
+            Command stop; stop.action = "session.stop"; stop.target = peer.sessionId;
+            stop.requestId = "exhaustion-peer-stop";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1004, noRead);
+            require(stopped.ok && byId(stopped.snapshot.sessions, peer.sessionId).status == "stopped" &&
+                    model.generations.at("vm-anna") == generation + 1 &&
+                    model.generations.at("ws-anna") == max, "peer remains independently revocable");
+        });
         test("terminal allowlist contains no OS execution", [] {
             Core core(Mode::Demo, Role::Employee);
             auto result = core.execute(command(core, "terminal.run", "vm-anna", {{"command", "whoami"}})); require(result.ok && result.output == "Анна Мельник", "synthetic actor");
