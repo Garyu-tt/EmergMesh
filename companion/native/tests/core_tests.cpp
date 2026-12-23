@@ -868,6 +868,100 @@ int main() {
             auto overflow = read; overflow.requestId = "same-deadline-overflow";
             const auto lastValid = detail::dispatch(model, Role::Employee, cb, deadline - 1, noRead);
             require(lastValid.ok && lastValid.replayed && model.state.revision == rev, "last valid replay");
+            // A successful historical read can itself publish both revocations.
+            {
+                auto copy = model;
+                unsigned calls = 0;
+                const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++calls; Result r; r.ok = true; return r;
+                };
+                const auto replay = detail::dispatch(copy, Role::Admin, read, deadline, adapter);
+                require(replay.ok && replay.replayed && calls == 0 &&
+                        replay.snapshot.revision == rev + 1 && copy.state.revision == rev + 1 &&
+                        copy.sequence == seq && copy.receipts.size() == 256 &&
+                        byId(replay.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                        byId(replay.snapshot.sessions, vm.sessionId).status == "stopped",
+                        "historical read publishes both simultaneous expiries without adapter");
+                for (const auto& cmd : {ca, cb}) {
+                    const auto stale = detail::dispatch(copy, Role::Employee, cmd, deadline + 1, adapter);
+                    require(!stale.ok && !stale.replayed && calls == 0 &&
+                            copy.state.revision == rev + 1 && copy.sequence == seq &&
+                            copy.receipts.size() == 256, "neither consent can resurrect authority");
+                }
+            }
+            // Conflicting historical payloads must also publish both revocations.
+            {
+                auto copy = model;
+                auto conflict = read;
+                conflict.input["command"] = "hostname";
+                unsigned calls = 0;
+                const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++calls; Result r; r.ok = true; return r;
+                };
+                const auto rejected = detail::dispatch(copy, Role::Admin, conflict, deadline, adapter);
+                require(!rejected.ok && !rejected.replayed && rejected.error == "conflict" &&
+                        calls == 0 && rejected.snapshot.revision == rev + 1 &&
+                        byId(rejected.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                        byId(rejected.snapshot.sessions, vm.sessionId).status == "stopped",
+                        "historical conflict publishes both simultaneous expiries");
+                for (const auto& cmd : {a, b, ca, cb}) {
+                    const auto stale = detail::dispatch(copy, Role::Employee, cmd, deadline + 1, adapter);
+                    require(!stale.ok && !stale.replayed, "neither historical session can resume");
+                }
+                const auto replay = detail::dispatch(copy, Role::Admin, read, deadline + 1, adapter);
+                require(replay.ok && replay.replayed && calls == 0 &&
+                        copy.state.revision == rev + 1 && copy.sequence == seq &&
+                        copy.receipts.size() == 256, "historical conflict retains original receipt");
+            }
+            // Revoked diagnostic authority must not delay either expiry.
+            {
+                auto copy = model;
+                const auto grants = copy.principals.at(Role::Admin).grants;
+                copy.principals.at(Role::Admin).grants.clear();
+                unsigned calls = 0;
+                const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++calls; Result r; r.ok = true; return r;
+                };
+                const auto denied = detail::dispatch(copy, Role::Admin, read, deadline, adapter);
+                require(!denied.ok && !denied.replayed && denied.error == "denied" && calls == 0 &&
+                        copy.state.revision == rev + 1 && copy.sequence == seq && copy.receipts.size() == 256 &&
+                        denied.snapshot.sessions.empty() &&
+                        byId(copy.state.sessions, ws.sessionId).status == "stopped" &&
+                        byId(copy.state.sessions, vm.sessionId).status == "stopped",
+                        "revoked read authority still publishes both expiries");
+                copy.principals.at(Role::Admin).grants = grants;
+                const auto restored = detail::dispatch(copy, Role::Admin, read, deadline + 1, adapter);
+                require(restored.ok && restored.replayed && calls == 0 &&
+                        restored.snapshot.revision == rev + 1 && copy.sequence == seq && copy.receipts.size() == 256 &&
+                        byId(restored.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                        byId(restored.snapshot.sessions, vm.sessionId).status == "stopped",
+                        "restored read grants replay receipt but cannot revive either session");
+            }
+            // A historical replay at the deadline while its target is offline
+            // must publish both expiries, without calling the diagnostic adapter.
+            {
+                auto copy = model;
+                for (auto& device : copy.state.devices)
+                    if (device.id == read.target) device.status = "offline";
+                unsigned calls = 0;
+                const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++calls; Result r; r.ok = true; return r;
+                };
+                const auto unavailable = detail::dispatch(copy, Role::Admin, read, deadline, adapter);
+                require(!unavailable.ok && !unavailable.replayed && unavailable.error == "unavailable" && calls == 0 &&
+                        copy.state.revision == rev + 1 && copy.sequence == seq && copy.receipts.size() == 256 &&
+                        byId(unavailable.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                        byId(unavailable.snapshot.sessions, vm.sessionId).status == "stopped",
+                        "offline historical read still publishes both expiries");
+                for (auto& device : copy.state.devices)
+                    if (device.id == read.target) device.status = "online";
+                const auto restored = detail::dispatch(copy, Role::Admin, read, deadline + 1, adapter);
+                require(restored.ok && restored.replayed && calls == 0 &&
+                        restored.snapshot.revision == rev + 1 && copy.sequence == seq && copy.receipts.size() == 256 &&
+                        byId(restored.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                        byId(restored.snapshot.sessions, vm.sessionId).status == "stopped",
+                        "restored endpoint replays receipt but cannot revive either session");
+            }
             const auto refused = detail::dispatch(model, Role::Admin, overflow, deadline, noRead);
             require(!refused.ok && refused.error == "demo_limit" && model.state.revision == rev + 1 &&
                     byId(refused.snapshot.sessions, ws.sessionId).status == "stopped" &&
