@@ -17,11 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure portable libraries
-        run: cmake -S companion/native -B build/native -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S companion/native -B build/native -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
       - name: Build
         run: cmake --build build/native --parallel 2
       - name: Test Core and Shared UI
-        run: ctest --test-dir build/native --output-on-failure
+        run: ctest --test-dir build/native --no-tests=error --output-on-failure
       - name: Verify preferred vector and token sources
         run: python3 companion/native/vendor/exoboot_ui/source/regenerate.py --check
   windows:
@@ -34,7 +34,7 @@ jobs:
       - name: Build
         run: cmake --build build/native --config Release --parallel 2
       - name: Run native library tests
-        run: ctest --test-dir build/native -C Release --output-on-failure
+        run: ctest --test-dir build/native -C Release --no-tests=error --output-on-failure
       - name: Exercise the native window
         shell: pwsh
         run: ./companion/native/tests/run_native_ui.ps1 -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/native-ui-results.json
