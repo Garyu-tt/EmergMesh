@@ -962,6 +962,35 @@ int main() {
                         byId(restored.snapshot.sessions, vm.sessionId).status == "stopped",
                         "restored endpoint replays receipt but cannot revive either session");
             }
+            // Early validation must publish both expiries before rejecting the command.
+            for (bool wrongInstance : {false, true}) {
+                auto copy = model;
+                auto trigger = read;
+                if (wrongInstance) trigger.expectedInstanceId = "different-demo-instance";
+                else trigger.requestId = "invalid request id";
+                unsigned calls = 0;
+                const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++calls; Result r; r.ok = true; return r;
+                };
+                for (int i = 0; i < 2; ++i) {
+                    const auto rejected = detail::dispatch(copy, Role::Admin, trigger, deadline + i, adapter);
+                    require(!rejected.ok && !rejected.replayed && calls == 0 &&
+                            rejected.error == (wrongInstance ? "conflict" : "invalid_request") &&
+                            rejected.snapshot.revision == rev + 1 && copy.state.revision == rev + 1 &&
+                            copy.sequence == seq && copy.receipts.size() == 256 &&
+                            byId(rejected.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                            byId(rejected.snapshot.sessions, vm.sessionId).status == "stopped",
+                            "early validation failure publishes both expiries exactly once");
+                }
+                for (const auto& cmd : {a, b, ca, cb}) {
+                    const auto stale = detail::dispatch(copy, Role::Employee, cmd, deadline + 2, adapter);
+                    require(!stale.ok && !stale.replayed, "neither expired session can resume");
+                }
+                const auto historical = detail::dispatch(copy, Role::Admin, read, deadline + 2, adapter);
+                require(historical.ok && historical.replayed && calls == 0 &&
+                        copy.state.revision == rev + 1 && copy.sequence == seq &&
+                        copy.receipts.size() == 256, "early validation preserves historical read");
+            }
             const auto refused = detail::dispatch(model, Role::Admin, overflow, deadline, noRead);
             require(!refused.ok && refused.error == "demo_limit" && model.state.revision == rev + 1 &&
                     byId(refused.snapshot.sessions, ws.sessionId).status == "stopped" &&
