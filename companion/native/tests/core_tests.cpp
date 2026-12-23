@@ -586,6 +586,25 @@ int main() {
                 require(model.state.revision == expiredRevision && model.sequence == expiredSequence &&
                         model.receipts.size() == expiredReceipts, "expired media receipt refusal is atomic");
             }
+            auto thirdRequest = freshRequest;
+            thirdRequest.requestId = "media-receipt-third";
+            thirdRequest.input["audio"] = "true";
+            thirdRequest.input["quality"] = "performance";
+            const auto third = detail::dispatch(model, Role::Employee, thirdRequest, negotiatedDeadline + 1, noRead);
+            require(third.ok && third.sessionId != fresh.sessionId && third.sessionId != pending.sessionId,
+                    "expired negotiated session permits a distinct third generation");
+            const auto thirdDeadline = byId(third.snapshot.sessions, third.sessionId).expiresAt;
+            const auto thirdRevision = model.state.revision, thirdSequence = model.sequence;
+            const auto thirdReceipts = model.receipts.size();
+            for (const auto& old : {request, consent, freshRequest, freshConsent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, negotiatedDeadline + 2, noRead);
+                const auto& next = byId(refused.snapshot.sessions, third.sessionId);
+                require(!refused.ok && !refused.replayed && next.status == "pending" && next.audio &&
+                        next.quality == "performance" && next.expiresAt == thirdDeadline,
+                        "both earlier generations cannot authorize or change third media negotiation");
+                require(model.state.revision == thirdRevision && model.sequence == thirdSequence &&
+                        model.receipts.size() == thirdReceipts, "third-generation stale receipt refusal is atomic");
+            }
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
