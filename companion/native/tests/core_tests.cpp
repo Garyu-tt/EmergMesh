@@ -1450,10 +1450,14 @@ int main() {
             require(accepted.ok, "authorized before capacity");
             const auto deadline = byId(accepted.snapshot.sessions, pending.sessionId).expiresAt;
             Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            const detail::ReadAdapter historicalAdapter = [](const Principal&, const Device&, const Command& command, std::int64_t) {
+                Result result; result.ok = true; result.output = "receipt:" + command.requestId; return result;
+            };
             for (int i = 0; i < 254; ++i) {
                 read.requestId = "capacity-expiry-fill-" + std::to_string(i);
-                require(detail::dispatch(model, Role::Admin, read, 1002, noRead).ok, "fill receipts before expiry");
+                require(detail::dispatch(model, Role::Admin, read, 1002, historicalAdapter).ok, "fill receipts before expiry");
             }
+            const auto originalOutput = "receipt:" + read.requestId;
             require(model.receipts.size() == 256, "receipt store full");
             const auto revision = model.state.revision, sequence = model.sequence;
             const auto before = detail::dispatch(model, Role::Employee, consent, deadline - 1, noRead);
@@ -1520,12 +1524,53 @@ int main() {
                         copy.receipts.size() == 256 &&
                         byId(rejected.snapshot.sessions, pending.sessionId).status == "stopped",
                         "conflict independently revokes expired authority at capacity");
+                auto oldestRead = read; oldestRead.requestId = "capacity-expiry-fill-0";
+                const auto oldest = detail::dispatch(copy, Role::Admin, oldestRead, deadline + 1, countRead);
+                require(oldest.ok && oldest.replayed && oldest.output == "receipt:capacity-expiry-fill-0" &&
+                        adapterCalls == 0 && oldest.snapshot.revision == revision + 1 &&
+                        byId(oldest.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "oldest receipt retains distinct output and current revision");
                 const auto historical = detail::dispatch(copy, Role::Admin, read, deadline + 1, countRead);
-                require(historical.ok && historical.replayed && adapterCalls == 0 &&
+                require(historical.ok && historical.replayed && historical.output == originalOutput &&
+                        historical.snapshot.revision == revision + 1 && adapterCalls == 0 &&
                         copy.state.revision == revision + 1 && copy.sequence == sequence &&
                         copy.receipts.size() == 256 &&
                         byId(historical.snapshot.sessions, pending.sessionId).status == "stopped",
                         "conflict preserves the original receipt and stopped projection");
+            }
+            // Current read authority and availability take precedence over
+            // stored receipts, even when the same dispatch expires a session.
+            for (bool offline : {false, true}) {
+                auto copy = model;
+                const auto grants = copy.principals.at(Role::Admin).grants;
+                if (offline) {
+                    for (auto& device : copy.state.devices)
+                        if (device.id == read.target) device.status = "offline";
+                } else copy.principals.at(Role::Admin).grants.clear();
+                unsigned adapterCalls = 0;
+                const detail::ReadAdapter countRead = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++adapterCalls;
+                    Result result; result.ok = true; return result;
+                };
+                const auto refused = detail::dispatch(copy, Role::Admin, read, deadline, countRead);
+                require(!refused.ok && !refused.replayed && adapterCalls == 0 &&
+                        refused.error == (offline ? "unavailable" : "denied"),
+                        "current permission and availability precede receipt replay");
+                require(copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(copy.state.sessions, pending.sessionId).status == "stopped",
+                        "refused historical read independently revokes expired consent");
+                if (offline) {
+                    for (auto& device : copy.state.devices)
+                        if (device.id == read.target) device.status = "online";
+                } else copy.principals.at(Role::Admin).grants = grants;
+                const auto restored = detail::dispatch(copy, Role::Admin, read, deadline + 1, countRead);
+                require(restored.ok && restored.replayed && restored.output == originalOutput &&
+                        restored.snapshot.revision == revision + 1 && adapterCalls == 0 &&
+                        copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(restored.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "restored read authority cannot restore expired session authority");
             }
             // Early validation failures must also publish an expired projection.
             for (bool wrongInstance : {false, true}) {
