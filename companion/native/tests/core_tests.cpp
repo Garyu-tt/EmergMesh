@@ -1383,6 +1383,24 @@ int main() {
             require(before.ok && before.replayed && model.state.revision == revision &&
                     byId(before.snapshot.sessions, pending.sessionId).expiresAt == deadline,
                     "last valid replay does not extend authority");
+            // Expiry must not depend on replaying the consent itself.
+            for (bool replayRead : {true, false}) {
+                auto copy = model;
+                auto trigger = read;
+                if (!replayRead) trigger.requestId = "capacity-expiry-overflow";
+                const auto result = detail::dispatch(copy, Role::Admin, trigger, deadline, noRead);
+                require(replayRead ? (result.ok && result.replayed) :
+                        (!result.ok && result.error == "demo_limit" && !result.replayed),
+                        "unrelated command triggers expiry");
+                require(copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(copy.state.sessions, pending.sessionId).status == "stopped",
+                        "unrelated command revokes expired consent once at capacity");
+                const auto stale = detail::dispatch(copy, Role::Employee, consent, deadline, noRead);
+                require(!stale.ok && !stale.replayed && copy.state.revision == revision + 1 &&
+                        copy.sequence == sequence && copy.receipts.size() == 256,
+                        "subsequent replay cannot resurrect expired authority");
+            }
             const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
             require(!expired.ok && !expired.replayed && model.state.revision == revision + 1 &&
                     byId(expired.snapshot.sessions, pending.sessionId).status == "stopped",
