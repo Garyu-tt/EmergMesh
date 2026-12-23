@@ -1171,6 +1171,11 @@ int main() {
             require(!refused.ok && !refused.replayed && refused.error == "conflict", "conflicting duplicate refused");
             const auto replay = core.execute(mutation);
             require(replay.ok && replay.replayed, "identical replay survives refusals");
+            const auto oldest = command(core, "terminal.run", "pve-core", {{"command", "help"}}, "duplicate-fill-0");
+            const auto newest = command(core, "terminal.run", "pve-core", {{"command", "help"}}, "duplicate-fill-254");
+            const auto oldResult = core.execute(oldest), newResult = core.execute(newest);
+            require(oldResult.ok && oldResult.replayed && newResult.ok && newResult.replayed,
+                    "both historical boundary receipts survive duplicate contention");
             const auto end = core.snapshot();
             require(end.revision == after.revision &&
                     byId(end.devices, "ws-anna").version == byId(after.devices, "ws-anna").version &&
