@@ -603,6 +603,32 @@ int main() {
                 require(model.state.revision == thirdRevision && model.sequence == thirdSequence &&
                         model.receipts.size() == thirdReceipts, "historical media refusals preserve new generation");
             }
+            // A fresh consent is necessary even after both historical generations have expired.
+            auto thirdConsent = consent;
+            thirdConsent.target = third.sessionId;
+            thirdConsent.requestId = "media-consent-third";
+            const auto thirdActive = detail::dispatch(model, Role::Employee, thirdConsent, negotiatedDeadline + 3, noRead);
+            require(thirdActive.ok && !thirdActive.replayed && thirdActive.sessionId == third.sessionId,
+                    "third media generation accepts its own explicit consent");
+            const auto& thirdSession = byId(thirdActive.snapshot.sessions, third.sessionId);
+            require(thirdSession.status == "active" && thirdSession.audio && thirdSession.quality == "performance",
+                    "third consent activates only third-generation media");
+            const auto thirdActiveDeadline = thirdSession.expiresAt;
+            const auto thirdActiveRevision = model.state.revision, thirdActiveSequence = model.sequence;
+            const auto thirdActiveReceipts = model.receipts.size();
+            for (const auto& old : {request, consent, freshRequest, freshConsent}) {
+                const auto rejected = detail::dispatch(model, Role::Employee, old, negotiatedDeadline + 4, noRead);
+                require(!rejected.ok && !rejected.replayed, "old media authority remains denied after third consent");
+                const auto& latest = byId(rejected.snapshot.sessions, third.sessionId);
+                require(latest.status == "active" && latest.audio && latest.quality == "performance" &&
+                        latest.expiresAt == thirdActiveDeadline, "old receipts cannot affect active third media");
+            }
+            const auto thirdReplay = detail::dispatch(model, Role::Employee, thirdConsent, negotiatedDeadline + 5, noRead);
+            require(thirdReplay.ok && thirdReplay.replayed && thirdReplay.sessionId == third.sessionId &&
+                    byId(thirdReplay.snapshot.sessions, third.sessionId).expiresAt == thirdActiveDeadline,
+                    "third consent remains replayable without renewal");
+            require(model.state.revision == thirdActiveRevision && model.sequence == thirdActiveSequence &&
+                    model.receipts.size() == thirdActiveReceipts, "third active receipt checks preserve counters");
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
