@@ -1143,6 +1143,49 @@ int main() {
                     model.receipts.size() == 256 && model.state.revision == revision && model.sequence == sequence,
                     "capacity refusal does not call adapter or change model");
         });
+        test("failed final-slot read at consent expiry preserves revocation and retry", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            request.requestId = "adapter-expiry-request";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending before failed read");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "adapter-expiry-consent";
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto accepted = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(accepted.ok, "active before failed read");
+            const auto deadline = byId(accepted.snapshot.sessions, pending.sessionId).expiresAt;
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            for (int i = 0; i < 253; ++i) {
+                read.requestId = "adapter-expiry-fill-" + std::to_string(i);
+                require(detail::dispatch(model, Role::Admin, read, 1002, noRead).ok, "fill before expiry");
+            }
+            require(model.receipts.size() == 255, "one receipt remains");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            read.requestId = "adapter-expiry-final";
+            unsigned calls = 0;
+            const detail::ReadAdapter flaky = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                Result result; result.ok = ++calls == 2;
+                if (result.ok) result.output = "retry after expiry";
+                else result.error = "unavailable";
+                return result;
+            };
+            const auto failed = detail::dispatch(model, Role::Admin, read, deadline, flaky);
+            require(!failed.ok && !failed.replayed && failed.error == "unavailable" && calls == 1 &&
+                    model.receipts.size() == 255 && model.state.revision == revision + 1 &&
+                    model.sequence == sequence && byId(failed.snapshot.sessions, pending.sessionId).status == "stopped",
+                    "adapter failure cannot undo revocation or consume final receipt");
+            const auto success = detail::dispatch(model, Role::Admin, read, deadline + 1, flaky);
+            require(success.ok && !success.replayed && calls == 2 && model.receipts.size() == 256 &&
+                    model.state.revision == revision + 1 && model.sequence == sequence &&
+                    byId(success.snapshot.sessions, pending.sessionId).status == "stopped",
+                    "retry consumes final receipt without another revocation");
+            const auto replay = detail::dispatch(model, Role::Admin, read, deadline + 2, flaky);
+            require(replay.ok && replay.replayed && replay.output == success.output && calls == 2 &&
+                    model.receipts.size() == 256 && model.state.revision == revision + 1 &&
+                    model.sequence == sequence && byId(replay.snapshot.sessions, pending.sessionId).status == "stopped",
+                    "replay preserves output and stopped projection");
+        });
         test("concurrent writes contend for the final receipt slot", [] {
             Core core(Mode::Demo, Role::Admin);
             for (int i = 0; i < 255; ++i) {
