@@ -586,6 +586,31 @@ int main() {
                 require(model.state.revision == expiredRevision && model.sequence == expiredSequence &&
                         model.receipts.size() == expiredReceipts, "expired media receipt refusal is atomic");
             }
+            auto thirdRequest = freshRequest;
+            thirdRequest.requestId = "media-receipt-third";
+            thirdRequest.input = {{"quality", "performance"}, {"audio", "true"}};
+            const auto third = detail::dispatch(model, Role::Employee, thirdRequest, negotiatedDeadline, noRead);
+            require(third.ok && !third.replayed && third.sessionId != fresh.sessionId &&
+                    third.sessionId != pending.sessionId, "new negotiation gets a distinct session after expiry");
+            const auto thirdDeadline = byId(third.snapshot.sessions, third.sessionId).expiresAt;
+            const auto thirdRevision = model.state.revision, thirdSequence = model.sequence;
+            const auto thirdReceipts = model.receipts.size();
+            for (const auto& old : {freshRequest, freshConsent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, negotiatedDeadline + 1, noRead);
+                const auto& replacement = byId(refused.snapshot.sessions, third.sessionId);
+                require(!refused.ok && !refused.replayed && replacement.status == "pending" &&
+                        replacement.audio && replacement.quality == "performance" &&
+                        replacement.expiresAt == thirdDeadline, "expired media authority cannot alter new pending negotiation");
+                require(model.state.revision == thirdRevision && model.sequence == thirdSequence &&
+                        model.receipts.size() == thirdReceipts, "expired receipt cannot mutate replacement");
+            }
+            auto thirdConsent = freshConsent;
+            thirdConsent.target = third.sessionId;
+            thirdConsent.requestId = "media-consent-third";
+            const auto thirdActive = detail::dispatch(model, Role::Employee, thirdConsent, negotiatedDeadline + 2, noRead);
+            const auto& replacement = byId(thirdActive.snapshot.sessions, third.sessionId);
+            require(thirdActive.ok && !thirdActive.replayed && replacement.status == "active" &&
+                    replacement.audio && replacement.quality == "performance", "only new consent activates new media options");
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
