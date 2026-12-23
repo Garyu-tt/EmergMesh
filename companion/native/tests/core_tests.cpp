@@ -1464,6 +1464,34 @@ int main() {
             require(before.ok && before.replayed && model.state.revision == revision &&
                     byId(before.snapshot.sessions, pending.sessionId).expiresAt == deadline,
                     "last valid replay does not extend authority");
+            // Even a saturated revision/sequence must not block expiry or
+            // discard an unrelated historical result.
+            {
+                auto copy = model;
+                const auto limit = std::numeric_limits<std::uint64_t>::max();
+                copy.state.revision = limit;
+                copy.sequence = limit;
+                unsigned adapterCalls = 0;
+                const detail::ReadAdapter countRead = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++adapterCalls;
+                    Result result; result.ok = true; return result;
+                };
+                const auto early = detail::dispatch(copy, Role::Admin, read, deadline - 1, countRead);
+                require(early.ok && early.replayed && early.output == originalOutput &&
+                        byId(early.snapshot.sessions, pending.sessionId).status == "active",
+                        "saturated counters do not prematurely revoke consent");
+                const auto late = detail::dispatch(copy, Role::Admin, read, deadline, countRead);
+                require(late.ok && late.replayed && late.output == originalOutput &&
+                        late.snapshot.revision == limit &&
+                        byId(late.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "historical read expires consent even with saturated revision");
+                const auto stale = detail::dispatch(copy, Role::Employee, consent, deadline, countRead);
+                require(!stale.ok && !stale.replayed && adapterCalls == 0 &&
+                        copy.state.revision == limit && copy.sequence == limit &&
+                        copy.receipts.size() == 256 &&
+                        byId(stale.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "saturated counters never wrap or resurrect consent");
+            }
             // Expiry must not depend on replaying the consent itself.
             for (bool replayRead : {true, false}) {
                 auto copy = model;
