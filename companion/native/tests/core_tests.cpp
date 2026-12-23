@@ -1423,6 +1423,19 @@ int main() {
                     ++adapterCalls;
                     Result result; result.ok = true; return result;
                 };
+                auto earlyCopy = model;
+                const auto early = detail::dispatch(earlyCopy, Role::Admin, collision, deadline - 1, countRead);
+                require(!early.ok && !early.replayed && early.error == "conflict" && adapterCalls == 0 &&
+                        earlyCopy.state.revision == revision && earlyCopy.sequence == sequence && earlyCopy.receipts.size() == 256 &&
+                        byId(early.snapshot.sessions, pending.sessionId).status == "active" &&
+                        byId(early.snapshot.sessions, pending.sessionId).expiresAt == deadline,
+                        "conflict before expiry neither revokes nor extends authority");
+                const auto next = detail::dispatch(earlyCopy, Role::Admin, collision, deadline, countRead);
+                require(!next.ok && !next.replayed && next.error == "conflict" && adapterCalls == 0 &&
+                        earlyCopy.state.revision == revision + 1 && earlyCopy.sequence == sequence &&
+                        earlyCopy.receipts.size() == 256 &&
+                        byId(next.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "identical conflict at deadline revokes authority exactly once");
                 const auto rejected = detail::dispatch(copy, Role::Admin, collision, deadline, countRead);
                 require(!rejected.ok && !rejected.replayed && rejected.error == "conflict" && adapterCalls == 0,
                         "first conflicting historical read cannot invoke adapter");
