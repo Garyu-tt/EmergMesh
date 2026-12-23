@@ -498,6 +498,22 @@ int main() {
             }
             require(model.state.revision == activeRevision && model.sequence == activeSequence &&
                     model.receipts.size() == activeReceipts, "active conflicts and replay preserve counters");
+            // Explicit revocation remains available after conflicting receipts.
+            Command stop; stop.action = "session.stop"; stop.target = pending.sessionId;
+            stop.requestId = "media-stop";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1007, noRead);
+            require(stopped.ok && byId(stopped.snapshot.sessions, pending.sessionId).status == "stopped",
+                    "media receipt conflict cannot prevent revocation");
+            const auto stoppedRevision = model.state.revision, stoppedSequence = model.sequence;
+            const auto stoppedReceipts = model.receipts.size();
+            for (const auto& originalCommand : {request, consent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, originalCommand, 1008, noRead);
+                require(!refused.ok && !refused.replayed &&
+                        byId(refused.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "revoked media receipt cannot reactivate a session");
+            }
+            require(model.state.revision == stoppedRevision && model.sequence == stoppedSequence &&
+                    model.receipts.size() == stoppedReceipts, "revoked receipt refusals preserve counters");
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
