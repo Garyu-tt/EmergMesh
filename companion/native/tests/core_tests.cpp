@@ -843,6 +843,46 @@ int main() {
             auto last = detail::dispatch(model, Role::Employee, b, late, noRead);
             require(!last.ok && byId(last.snapshot.sessions, vm.sessionId).status == "stopped", "second expired");
         });
+        test("simultaneous session expiry publishes one revision at receipt capacity", [] {
+            auto model = detail::demoModel();
+            Command a; a.action = "session.request"; a.target = "ws-anna"; a.requestId = "same-deadline-ws";
+            auto b = a; b.target = "vm-anna"; b.requestId = "same-deadline-vm";
+            const auto ws = detail::dispatch(model, Role::Employee, a, 1000, noRead);
+            const auto vm = detail::dispatch(model, Role::Employee, b, 1000, noRead);
+            require(ws.ok && vm.ok && ws.sessionId != vm.sessionId, "distinct pending sessions");
+            Command ca; ca.action = "session.consent"; ca.target = ws.sessionId; ca.requestId = "same-deadline-ca";
+            ca.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            auto cb = ca; cb.target = vm.sessionId; cb.requestId = "same-deadline-cb";
+            const auto x = detail::dispatch(model, Role::Employee, ca, 1001, noRead);
+            const auto y = detail::dispatch(model, Role::Employee, cb, 1001, noRead);
+            require(x.ok && y.ok, "both sessions active");
+            const auto deadline = byId(y.snapshot.sessions, ws.sessionId).expiresAt;
+            require(deadline == byId(y.snapshot.sessions, vm.sessionId).expiresAt, "identical deadlines");
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            for (int i = 0; i < 252; ++i) {
+                read.requestId = "same-deadline-fill-" + std::to_string(i);
+                require(detail::dispatch(model, Role::Admin, read, 1002, noRead).ok, "fill receipt store");
+            }
+            const auto rev = model.state.revision, seq = model.sequence;
+            require(model.receipts.size() == 256, "receipt capacity");
+            auto overflow = read; overflow.requestId = "same-deadline-overflow";
+            const auto lastValid = detail::dispatch(model, Role::Employee, cb, deadline - 1, noRead);
+            require(lastValid.ok && lastValid.replayed && model.state.revision == rev, "last valid replay");
+            const auto refused = detail::dispatch(model, Role::Admin, overflow, deadline, noRead);
+            require(!refused.ok && refused.error == "demo_limit" && model.state.revision == rev + 1 &&
+                    byId(refused.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                    byId(refused.snapshot.sessions, vm.sessionId).status == "stopped",
+                    "one revision publishes both revocations despite refusal");
+            for (const auto& cmd : {a, b, ca, cb}) {
+                const auto stale = detail::dispatch(model, Role::Employee, cmd, deadline + 1, noRead);
+                require(!stale.ok && !stale.replayed && model.state.revision == rev + 1 &&
+                        model.sequence == seq && model.receipts.size() == 256,
+                        "no historical authority survives simultaneous expiry");
+            }
+            const auto historical = detail::dispatch(model, Role::Admin, read, deadline + 1, noRead);
+            require(historical.ok && historical.replayed && model.state.revision == rev + 1 &&
+                    model.sequence == seq && model.receipts.size() == 256, "historical read remains replayable");
+        });
         test("local stop independent of endpoint online status", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto result = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(result.ok, "initial request");
