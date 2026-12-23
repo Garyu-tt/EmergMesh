@@ -231,7 +231,13 @@ class OperatorVoicePermissions:
         path = self.revocations_path.with_name(self.revocations_path.name+'.lock')
         if path.is_symlink():
             raise ValueError('revocation lock must not redirect')
-        fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        # Create or open the lock relative to the verified directory, never
+        # through a parent pathname that could change at the actual open.
+        with self._open_ledger_directory() as directory_fd:
+            fd = os.open(path.name, os.O_CREAT | os.O_RDWR
+                         | getattr(os, 'O_NOFOLLOW', 0)
+                         | getattr(os, 'O_NONBLOCK', 0), 0o600,
+                         dir_fd=directory_fd)
         with os.fdopen(fd, 'a+') as stream:
             mode = os.fstat(stream.fileno()).st_mode
             if not stat.S_ISREG(mode) or stat.S_IMODE(mode) & 0o077:

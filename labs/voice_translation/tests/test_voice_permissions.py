@@ -423,6 +423,39 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(restarted.check(grant), 'revoked')
         self.assertEqual(restarted.check(other), 'revoked')
 
+    def test_lock_open_does_not_create_file_in_substituted_directory(self):
+        import os
+        directory = self.root / 'ledger-private'
+        directory.mkdir(mode=0o700)
+        self.value['revocations_path'] = str(directory / 'revocations.json')
+        self.path.write_text(json.dumps(self.value))
+        policy = OperatorVoicePermissions(self.path)
+        grant = self.grant(policy)
+        saved = directory.with_name('ledger-saved')
+        alternate = directory.with_name('ledger-alternate')
+        alternate.mkdir(mode=0o700)
+        real_open = os.open
+        attempts = []
+
+        def substitute(path, flags, *args, **kwargs):
+            if Path(path).name == 'revocations.json.lock' and flags & os.O_CREAT:
+                attempts.append(True)
+                directory.rename(saved)
+                alternate.rename(directory)
+                try:
+                    return real_open(path, flags, *args, **kwargs)
+                finally:
+                    directory.rename(alternate)
+                    saved.rename(directory)
+            return real_open(path, flags, *args, **kwargs)
+
+        with mock.patch('os.open', side_effect=substitute):
+            self.assertEqual(policy.check(grant), 'authorized')
+        self.assertEqual(attempts, [True])
+        self.assertEqual(list(alternate.iterdir()), [])
+        policy.revoke('operator', 'outgoing')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(grant), 'revoked')
+
     def test_directory_sync_refuses_transient_final_symlink(self):
         import os
         grant = self.grant()
