@@ -490,6 +490,38 @@ int main() {
             require(model.state.revision == activeRevision && model.sequence == activeSequence &&
                     model.receipts.size() == activeReceipts, "active conflict is atomic");
         });
+        test("fresh request IDs cannot renegotiate pending or active media", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "original-options";
+            request.input = {{"quality", "performance"}, {"audio", "true"}};
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "initial request");
+            const auto verify = [&](std::int64_t now, const char* status, std::int64_t deadline) {
+                const auto revision = model.state.revision, sequence = model.sequence;
+                const auto receipts = model.receipts.size();
+                for (const auto& field : {"audio", "quality"}) {
+                    auto changed = request; changed.requestId = std::string("fresh-") + status + field;
+                    changed.input[field] = std::string(field) == "audio" ? "false" : "balanced";
+                    const auto result = detail::dispatch(model, Role::Employee, changed, now, noRead);
+                    require(!result.ok && !result.replayed && result.error == "conflict",
+                            "fresh ID cannot acknowledge different media options");
+                    const auto& session = byId(result.snapshot.sessions, pending.sessionId);
+                    require(session.status == status && session.audio && session.quality == "performance" &&
+                            session.expiresAt == deadline, "original agreement unchanged");
+                    require(model.state.revision == revision && model.sequence == sequence &&
+                            model.receipts.size() == receipts, "conflicting fresh request leaves state intact");
+                }
+            };
+            verify(1001, "pending", byId(pending.snapshot.sessions, pending.sessionId).expiresAt);
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "original-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto active = detail::dispatch(model, Role::Employee, consent, 1002, noRead);
+            require(active.ok, "explicit consent");
+            verify(1003, "active", byId(active.snapshot.sessions, pending.sessionId).expiresAt);
+            auto same = request; same.requestId = "fresh-same-options";
+            const auto reused = detail::dispatch(model, Role::Employee, same, 1004, noRead);
+            require(reused.ok && reused.sessionId == pending.sessionId, "matching fresh request still reuses session");
+        });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
             const auto first = core.execute(command(core, "session.request", "ws-anna"));
