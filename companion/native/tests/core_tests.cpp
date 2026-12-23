@@ -1181,6 +1181,79 @@ int main() {
                     byId(end.devices, "ws-anna").version == byId(after.devices, "ws-anna").version &&
                     byId(end.devices, "ws-anna").name == "Final shared", "full receipt store preserves committed state");
         });
+        test("conflicting payloads contend for the final shared receipt ID", [] {
+            Core core(Mode::Demo, Role::Admin);
+            for (int i = 0; i < 255; ++i) {
+                const auto fill = command(core, "terminal.run", "pve-core", {{"command", "help"}}, "shared-final-fill-" + std::to_string(i));
+                require(core.execute(fill).ok, "fill all but final receipt slot");
+            }
+            const auto before = core.snapshot();
+            auto a = command(core, "device.update", "ws-anna", {{"name", "Shared final A"}}, "shared-final-id");
+            auto b = a; b.input["name"] = "Shared final B";
+            Result ra, rb;
+            std::thread ta([&] { ra = core.execute(a); });
+            std::thread tb([&] { rb = core.execute(b); });
+            ta.join(); tb.join();
+            require(ra.ok != rb.ok && !ra.replayed && !rb.replayed, "one conflicting payload wins the final slot");
+            require((ra.ok ? rb : ra).error == "conflict", "receipt conflict takes precedence over capacity");
+            const auto& winner = ra.ok ? a : b;
+            const auto& loser = ra.ok ? b : a;
+            const auto committed = core.snapshot();
+            require(committed.revision == before.revision + 1 &&
+                    byId(committed.devices, "ws-anna").version == byId(before.devices, "ws-anna").version + 1 &&
+                    byId(committed.devices, "ws-anna").name == winner.input.at("name"), "exactly one winning mutation");
+            const auto rejected = core.execute(loser);
+            require(!rejected.ok && !rejected.replayed && rejected.error == "conflict", "loser remains a conflict at capacity");
+            const auto replay = core.execute(winner);
+            require(replay.ok && replay.replayed, "winner remains replayable at capacity");
+            const auto overflow = command(core, "terminal.run", "pve-core", {{"command", "help"}}, "shared-final-overflow");
+            const auto denied = core.execute(overflow);
+            require(!denied.ok && denied.error == "demo_limit", "distinct request cannot overfill receipts");
+            const auto after = core.snapshot();
+            require(after.revision == committed.revision &&
+                    byId(after.devices, "ws-anna").version == byId(committed.devices, "ws-anna").version &&
+                    byId(after.devices, "ws-anna").name == winner.input.at("name"), "replays and refusals preserve the winner");
+        });
+        test("concurrent consent replay cannot undo emergency stop at receipt capacity", [] {
+            // Exercise both serialized orders as well as the unconstrained race.
+            for (int order = 0; order < 3; ++order) {
+                Core core(Mode::Demo, Role::Employee);
+                const auto request = command(core, "session.request", "ws-anna", {}, "full-race-request");
+                const auto pending = core.execute(request);
+                require(pending.ok, "request before capacity");
+                const auto consent = command(core, "session.consent", pending.sessionId,
+                                             {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "full-race-consent");
+                require(core.execute(consent).ok, "explicit consent before capacity");
+                // Fill using owner-visible diagnostics, without changing the session.
+                for (int i = 0; i < 254; ++i) {
+                    const auto fill = command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}}, "full-race-fill-" + std::to_string(i));
+                    require(core.execute(fill).ok, "fill receipt capacity");
+                }
+                const auto overflow = command(core, "network.diagnose", "ws-anna", {{"kind", "ping"}}, "full-race-overflow");
+                require(core.execute(overflow).error == "demo_limit", "store is full");
+                const auto stop = command(core, "session.stop", "ws-anna", {{"local", "true"}}, "full-race-stop");
+                Result stopped, replay;
+                if (order == 0) {
+                    replay = core.execute(consent);
+                    require(replay.ok && replay.replayed, "active consent receipt replays before stop");
+                    stopped = core.execute(stop);
+                } else if (order == 1) {
+                    stopped = core.execute(stop);
+                    replay = core.execute(consent);
+                    require(!replay.ok, "consent replay is rejected after stop");
+                } else {
+                    std::thread revoke([&] { stopped = core.execute(stop); });
+                    std::thread duplicate([&] { replay = core.execute(consent); });
+                    revoke.join(); duplicate.join();
+                }
+                require(stopped.ok, "local stop remains available at capacity");
+                require(!replay.ok || replay.replayed, "concurrent consent cannot make a fresh grant");
+                require(byId(core.snapshot().sessions, pending.sessionId).status == "stopped", "revocation wins final state");
+                require(!core.execute(consent).ok && !core.execute(request).ok, "old authority cannot resurrect stopped session");
+                const auto fresh = command(core, "session.request", "ws-anna", {}, "full-race-fresh");
+                require(!core.execute(fresh).ok, "capacity still prevents a new session");
+            }
+        });
         test("receipt exhaustion cannot prevent emergency stop or bypass reconnect gate", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "pending before limit");
