@@ -1419,6 +1419,42 @@ int main() {
                     model.sequence == sequence && model.receipts.size() == 256,
                     "unrelated historical receipt remains available");
         });
+        test("exact consent expiry survives saturated revision and sequence", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            request.requestId = "saturated-expiry-request";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending before saturation");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "saturated-expiry-consent";
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto accepted = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(accepted.ok, "active before saturation");
+            const auto deadline = byId(accepted.snapshot.sessions, pending.sessionId).expiresAt;
+            const auto limit = std::numeric_limits<std::uint64_t>::max();
+            model.state.revision = limit; model.sequence = limit;
+            const auto receipts = model.receipts.size();
+            const auto last = detail::dispatch(model, Role::Employee, consent, deadline - 1, noRead);
+            require(last.ok && last.replayed &&
+                    byId(last.snapshot.sessions, pending.sessionId).expiresAt == deadline,
+                    "historical authority valid only before deadline");
+            for (const auto& historical : {consent, request, consent}) {
+                const auto result = detail::dispatch(model, Role::Employee, historical, deadline, noRead);
+                require(!result.ok && !result.replayed &&
+                        byId(result.snapshot.sessions, pending.sessionId).status == "stopped" &&
+                        byId(model.state.sessions, pending.sessionId).status == "stopped",
+                        "expiry revokes authority even when revision cannot advance");
+                require(model.state.revision == limit && model.sequence == limit &&
+                        model.receipts.size() == receipts, "saturated counters and receipts stay unchanged");
+            }
+            request.requestId = "saturated-expiry-fresh";
+            const auto fresh = detail::dispatch(model, Role::Employee, request, deadline, noRead);
+            require(!fresh.ok && fresh.error == "exhausted" && !fresh.replayed &&
+                    model.state.revision == limit && model.sequence == limit &&
+                    model.receipts.size() == receipts &&
+                    byId(fresh.snapshot.sessions, pending.sessionId).status == "stopped",
+                    "cannot establish fresh authority after expiry at saturation");
+        });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "session before exhaustion");
