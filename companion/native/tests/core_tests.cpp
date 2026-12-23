@@ -471,6 +471,29 @@ int main() {
                     "receipt retains original media options and deadline without consent");
             require(model.state.revision == revision && model.sequence == sequence && model.receipts.size() == receipts,
                     "conflict and replay preserve model counters");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "media-consent";
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto active = detail::dispatch(model, Role::Employee, consent, 1004, noRead);
+            require(active.ok, "explicit media consent");
+            const auto activeDeadline = byId(active.snapshot.sessions, pending.sessionId).expiresAt;
+            const auto activeRevision = model.state.revision, activeSequence = model.sequence;
+            const auto activeReceipts = model.receipts.size();
+            for (const auto& field : {std::pair{"audio", "false"}, std::pair{"quality", "balanced"}}) {
+                auto altered = request; altered.input[field.first] = field.second;
+                const auto refused = detail::dispatch(model, Role::Employee, altered, 1005, noRead);
+                require(!refused.ok && !refused.replayed && refused.error == "conflict",
+                        "active consent cannot authorize altered media options");
+                const auto& current = byId(refused.snapshot.sessions, pending.sessionId);
+                require(current.status == "active" && current.audio && current.quality == "performance" &&
+                        current.expiresAt == activeDeadline, "active media settings and consent deadline unchanged");
+            }
+            const auto original = detail::dispatch(model, Role::Employee, consent, 1006, noRead);
+            require(original.ok && original.replayed &&
+                    byId(original.snapshot.sessions, pending.sessionId).expiresAt == activeDeadline,
+                    "original consent remains valid without renewal");
+            require(model.state.revision == activeRevision && model.sequence == activeSequence &&
+                    model.receipts.size() == activeReceipts, "active conflicts and replay preserve counters");
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
