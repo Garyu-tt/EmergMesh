@@ -1437,6 +1437,39 @@ int main() {
                         byId(historical.snapshot.sessions, pending.sessionId).status == "stopped",
                         "conflict preserves the original receipt and stopped projection");
             }
+            // Current read authority and availability take precedence over
+            // stored receipts, even when the same dispatch expires a session.
+            for (bool offline : {false, true}) {
+                auto copy = model;
+                const auto grants = copy.principals.at(Role::Admin).grants;
+                if (offline) {
+                    for (auto& device : copy.state.devices)
+                        if (device.id == read.target) device.status = "offline";
+                } else copy.principals.at(Role::Admin).grants.clear();
+                unsigned adapterCalls = 0;
+                const detail::ReadAdapter countRead = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++adapterCalls;
+                    Result result; result.ok = true; return result;
+                };
+                const auto refused = detail::dispatch(copy, Role::Admin, read, deadline, countRead);
+                require(!refused.ok && !refused.replayed && adapterCalls == 0 &&
+                        refused.error == (offline ? "unavailable" : "denied"),
+                        "current permission and availability precede receipt replay");
+                require(copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(copy.state.sessions, pending.sessionId).status == "stopped",
+                        "refused historical read independently revokes expired consent");
+                if (offline) {
+                    for (auto& device : copy.state.devices)
+                        if (device.id == read.target) device.status = "online";
+                } else copy.principals.at(Role::Admin).grants = grants;
+                const auto restored = detail::dispatch(copy, Role::Admin, read, deadline + 1, countRead);
+                require(restored.ok && restored.replayed && adapterCalls == 0 &&
+                        copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(restored.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "restored read authority cannot restore expired session authority");
+            }
             // Early validation failures must also publish an expired projection.
             for (bool wrongInstance : {false, true}) {
                 auto copy = model;
