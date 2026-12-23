@@ -375,6 +375,54 @@ class PermissionTests(unittest.TestCase):
         self.assertTrue(restarted.verify(other))
 
     @unittest.skipUnless(hasattr(__import__('os'), 'O_NOFOLLOW'), 'requires no-follow open')
+    def test_publish_does_not_replace_ledger_in_substituted_directory(self):
+        import os
+        directory = self.root / 'ledger-private'
+        directory.mkdir(mode=0o700)
+        self.value['revocations_path'] = str(directory / 'revocations.json')
+        self.path.write_text(json.dumps(self.value))
+        policy = OperatorVoicePermissions(self.path)
+        policy.revoke('other', 'incoming')
+        grant = self.grant(policy)
+        other = self.grant(speaker='other', direction='incoming')
+        ledger = policy.revocations_path
+        original = ledger.read_bytes()
+        saved = directory.with_name('ledger-saved')
+        real_replace = os.replace
+        swapped = False
+
+        def swap_at_publish(source, destination, *args, **kwargs):
+            nonlocal swapped
+            if Path(destination).name == ledger.name and not swapped:
+                directory.rename(saved)
+                directory.mkdir(mode=0o700)
+                ledger.write_bytes(original)
+                ledger.chmod(0o600)
+                candidate = saved / Path(source).name
+                alternate = directory / candidate.name
+                alternate.write_bytes(candidate.read_bytes())
+                alternate.chmod(0o600)
+                swapped = True
+            return real_replace(source, destination, *args, **kwargs)
+
+        try:
+            with mock.patch('os.replace', side_effect=swap_at_publish):
+                with self.assertRaisesRegex(ValueError, 'directory'):
+                    policy.revoke('operator', 'outgoing')
+            self.assertTrue(swapped)
+            self.assertEqual(ledger.read_bytes(), original)
+            self.assertEqual(policy.check(grant), 'revoked')
+        finally:
+            if swapped:
+                for entry in directory.iterdir():
+                    entry.unlink()
+                directory.rmdir()
+                saved.rename(directory)
+        policy.revoke('operator', 'outgoing')
+        restarted = OperatorVoicePermissions(self.path)
+        self.assertEqual(restarted.check(grant), 'revoked')
+        self.assertEqual(restarted.check(other), 'revoked')
+
     def test_directory_sync_refuses_transient_final_symlink(self):
         import os
         grant = self.grant()

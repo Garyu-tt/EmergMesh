@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 import stat
-import tempfile
+import secrets
 import time
 
 from .voice_profiles import ConsentGrant, ConsentRequired, VoiceBinding, _identifier
@@ -208,6 +208,23 @@ class OperatorVoicePermissions:
             raise ValueError('revocation ledger directory identity changed')
 
     @contextmanager
+    def _open_ledger_directory(self):
+        # Anchor namespace operations to the verified directory inode.
+        # A pathname can be replaced even after the final identity check.
+        fd = os.open(self.revocations_path.parent, os.O_RDONLY
+                     | getattr(os, 'O_DIRECTORY', 0)
+                     | getattr(os, 'O_NOFOLLOW', 0))
+        try:
+            metadata = os.fstat(fd)
+            if (not stat.S_ISDIR(metadata.st_mode)
+                    or stat.S_IMODE(metadata.st_mode) & 0o077
+                    or (metadata.st_dev, metadata.st_ino) != self._ledger_directory_identity):
+                raise ValueError('revocation ledger directory identity or privacy changed')
+            yield fd
+        finally:
+            os.close(fd)
+
+    @contextmanager
     def _locked(self):
         import fcntl
         self._check_ledger_directory()
@@ -300,46 +317,55 @@ class OperatorVoicePermissions:
                     raise ValueError('durable revocation ledger budget exhausted')
                 previous = values.copy()
                 values.add(add)
-                fd, temporary = tempfile.mkstemp(prefix='.voice-revoke-', dir=self.revocations_path.parent)
-                try:
-                    payload = json.dumps({'schema': 'emergmesh.voice_revocations.v1',
-                                          'revoked': sorted(values)}).encode('ascii')
-                    with os.fdopen(fd, 'wb') as stream:
-                        stream.write(payload)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    revalidate()
-                    # Refuse to overwrite a changed ledger even if a writer
-                    # outside the lock protocol left the lock inode intact.
-                    current = read_revalidated()
-                    if current != previous:
-                        self._observe_known_withdrawals(current)
-                        raise ValueError('durable revocation ledger changed before publish')
-                    revalidate()
-                    # The candidate is not authoritative until publication.
-                    # Refuse a changed or exposed candidate before it can
-                    # overwrite previously durable withdrawals.
-                    if _private_file(temporary, 524288) != payload:
-                        raise ValueError('revocation ledger candidate changed before publish')
-                    # Candidate validation traverses the filesystem too.
-                    # Check serialization again before publishing its result.
-                    revalidate()
-                    # A publisher outside the lock protocol may have changed
-                    # the ledger while the candidate was being validated.
-                    current = read_revalidated()
-                    if current != previous:
-                        self._observe_known_withdrawals(current)
-                        raise ValueError('durable revocation ledger changed before publish')
-                    # The last ledger read can itself overlap a change to
-                    # the unpublished candidate. Reject a stale candidate
-                    # snapshot before replacing the durable ledger.
-                    if _private_file(temporary, 524288) != payload:
-                        raise ValueError('revocation ledger candidate changed before publish')
-                    revalidate()
-                    os.replace(temporary, self.revocations_path)
-                finally:
-                    if os.path.exists(temporary):
-                        os.unlink(temporary)
+                with self._open_ledger_directory() as directory_fd:
+                    candidate_name = '.voice-revoke-' + secrets.token_hex(16)
+                    temporary = self.revocations_path.parent / candidate_name
+                    fd = os.open(candidate_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                                 | getattr(os, 'O_NOFOLLOW', 0), 0o600,
+                                 dir_fd=directory_fd)
+                    try:
+                        payload = json.dumps({'schema': 'emergmesh.voice_revocations.v1',
+                                              'revoked': sorted(values)}).encode('ascii')
+                        with os.fdopen(fd, 'wb') as stream:
+                            stream.write(payload)
+                            stream.flush()
+                            os.fsync(stream.fileno())
+                        revalidate()
+                        # Refuse to overwrite a changed ledger even if a writer
+                        # outside the lock protocol left the lock inode intact.
+                        current = read_revalidated()
+                        if current != previous:
+                            self._observe_known_withdrawals(current)
+                            raise ValueError('durable revocation ledger changed before publish')
+                        revalidate()
+                        # The candidate is not authoritative until publication.
+                        # Refuse a changed or exposed candidate before it can
+                        # overwrite previously durable withdrawals.
+                        if _private_file(temporary, 524288) != payload:
+                            raise ValueError('revocation ledger candidate changed before publish')
+                        # Candidate validation traverses the filesystem too.
+                        # Check serialization again before publishing its result.
+                        revalidate()
+                        # A publisher outside the lock protocol may have changed
+                        # the ledger while the candidate was being validated.
+                        current = read_revalidated()
+                        if current != previous:
+                            self._observe_known_withdrawals(current)
+                            raise ValueError('durable revocation ledger changed before publish')
+                        # The last ledger read can itself overlap a change to
+                        # the unpublished candidate. Reject a stale candidate
+                        # snapshot before replacing the durable ledger.
+                        if _private_file(temporary, 524288) != payload:
+                            raise ValueError('revocation ledger candidate changed before publish')
+                        revalidate()
+                        os.replace(candidate_name, self.revocations_path.name,
+                                   src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+                    finally:
+                        # Never clean up a file in a substituted directory.
+                        try:
+                            os.unlink(candidate_name, dir_fd=directory_fd)
+                        except FileNotFoundError:
+                            pass
             if add is not None:
                 # A previous replace may have succeeded before directory fsync
                 # failed. Even an idempotent retry must confirm durability.
@@ -347,18 +373,8 @@ class OperatorVoicePermissions:
                 # Reject a final-component redirect at the actual open, even
                 # if it points back to the same directory inode and is removed
                 # before the subsequent pathname revalidation.
-                directory_fd = os.open(self.revocations_path.parent, os.O_RDONLY
-                                       | getattr(os, 'O_DIRECTORY', 0)
-                                       | getattr(os, 'O_NOFOLLOW', 0))
-                try:
-                    metadata = os.fstat(directory_fd)
-                    if (not stat.S_ISDIR(metadata.st_mode)
-                            or stat.S_IMODE(metadata.st_mode) & 0o077
-                            or (metadata.st_dev, metadata.st_ino) != self._ledger_directory_identity):
-                        raise ValueError('revocation ledger directory identity or privacy changed')
+                with self._open_ledger_directory() as directory_fd:
                     os.fsync(directory_fd)
-                finally:
-                    os.close(directory_fd)
                 # Do not acknowledge a withdrawal if the published ledger
                 # was replaced or rolled back during directory synchronization.
                 current = read_revalidated()
