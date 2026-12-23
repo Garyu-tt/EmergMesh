@@ -524,6 +524,43 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(restarted.check(grant), 'revoked')
         self.assertEqual(restarted.check(other), 'revoked')
 
+    def test_lock_change_during_candidate_validation_refuses_publish(self):
+        from labs.voice_translation.voice_permissions import _private_file
+        grant = self.grant()
+        other = self.grant(speaker='other', direction='incoming')
+        ledger = self.policy.revocations_path
+        lock = ledger.with_name(ledger.name + '.lock')
+        saved = lock.with_suffix('.saved')
+        changed = False
+        writer = OperatorVoicePermissions(self.path)
+
+        def read_then_replace_lock(path, *args, **kwargs):
+            nonlocal changed
+            raw = _private_file(path, *args, **kwargs)
+            if Path(path).name.startswith('.voice-revoke-') and not changed:
+                changed = True
+                lock.rename(saved)
+                lock.touch(mode=0o600)
+                writer.revoke('other', 'incoming')
+            return raw
+
+        try:
+            with mock.patch('labs.voice_translation.voice_permissions._private_file',
+                            side_effect=read_then_replace_lock):
+                with self.assertRaises(ValueError):
+                    self.policy.revoke('operator', 'outgoing')
+        finally:
+            if saved.exists():
+                lock.unlink()
+                saved.rename(lock)
+        self.assertTrue(changed)
+        self.assertEqual(self.policy.check(grant), 'revoked')
+        self.assertEqual(OperatorVoicePermissions(self.path).check(other), 'revoked')
+        self.policy.revoke('operator', 'outgoing')
+        restarted = OperatorVoicePermissions(self.path)
+        self.assertEqual(restarted.check(grant), 'revoked')
+        self.assertEqual(restarted.check(other), 'revoked')
+
     def test_failed_publish_recheck_retains_new_withdrawal(self):
         import os
         import stat

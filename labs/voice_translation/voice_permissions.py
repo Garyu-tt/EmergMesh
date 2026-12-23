@@ -321,6 +321,9 @@ class OperatorVoicePermissions:
                     # overwrite previously durable withdrawals.
                     if _private_file(temporary, 524288) != payload:
                         raise ValueError('revocation ledger candidate changed before publish')
+                    # Candidate validation traverses the filesystem too.
+                    # Check serialization again before publishing its result.
+                    revalidate()
                     os.replace(temporary, self.revocations_path)
                 finally:
                     if os.path.exists(temporary):
