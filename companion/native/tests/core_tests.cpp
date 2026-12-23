@@ -913,6 +913,30 @@ int main() {
                         copy.state.revision == rev + 1 && copy.sequence == seq &&
                         copy.receipts.size() == 256, "historical conflict retains original receipt");
             }
+            // Revoked diagnostic authority must not delay either expiry.
+            {
+                auto copy = model;
+                const auto grants = copy.principals.at(Role::Admin).grants;
+                copy.principals.at(Role::Admin).grants.clear();
+                unsigned calls = 0;
+                const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++calls; Result r; r.ok = true; return r;
+                };
+                const auto denied = detail::dispatch(copy, Role::Admin, read, deadline, adapter);
+                require(!denied.ok && !denied.replayed && denied.error == "denied" && calls == 0 &&
+                        copy.state.revision == rev + 1 && copy.sequence == seq && copy.receipts.size() == 256 &&
+                        denied.snapshot.sessions.empty() &&
+                        byId(copy.state.sessions, ws.sessionId).status == "stopped" &&
+                        byId(copy.state.sessions, vm.sessionId).status == "stopped",
+                        "revoked read authority still publishes both expiries");
+                copy.principals.at(Role::Admin).grants = grants;
+                const auto restored = detail::dispatch(copy, Role::Admin, read, deadline + 1, adapter);
+                require(restored.ok && restored.replayed && calls == 0 &&
+                        restored.snapshot.revision == rev + 1 && copy.sequence == seq && copy.receipts.size() == 256 &&
+                        byId(restored.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                        byId(restored.snapshot.sessions, vm.sessionId).status == "stopped",
+                        "restored read grants replay receipt but cannot revive either session");
+            }
             const auto refused = detail::dispatch(model, Role::Admin, overflow, deadline, noRead);
             require(!refused.ok && refused.error == "demo_limit" && model.state.revision == rev + 1 &&
                     byId(refused.snapshot.sessions, ws.sessionId).status == "stopped" &&
