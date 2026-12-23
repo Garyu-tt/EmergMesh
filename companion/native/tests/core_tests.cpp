@@ -464,7 +464,13 @@ int main() {
             const auto qualityConflict = detail::dispatch(model, Role::Employee, changed, 1002, noRead);
             require(!qualityConflict.ok && !qualityConflict.replayed && qualityConflict.error == "conflict",
                     "changed quality cannot reuse request receipt");
-            const auto replay = detail::dispatch(model, Role::Employee, request, 1003, noRead);
+            changed = request; changed.target = "vm-anna";
+            const auto targetConflict = detail::dispatch(model, Role::Employee, changed, 1003, noRead);
+            require(!targetConflict.ok && !targetConflict.replayed && targetConflict.error == "conflict",
+                    "same media receipt cannot select a different endpoint");
+            require(targetConflict.snapshot.sessions.size() == pending.snapshot.sessions.size(),
+                    "target conflict cannot create another session");
+            const auto replay = detail::dispatch(model, Role::Employee, request, 1004, noRead);
             require(replay.ok && replay.replayed && replay.sessionId == pending.sessionId, "original media receipt remains valid");
             const auto& session = byId(replay.snapshot.sessions, pending.sessionId);
             require(session.status == "pending" && session.audio && session.quality == "performance" && session.expiresAt == deadline,
