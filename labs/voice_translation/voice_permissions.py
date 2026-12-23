@@ -261,6 +261,9 @@ class OperatorVoicePermissions:
                         or (stat.S_IMODE(opened.st_mode) | stat.S_IMODE(named.st_mode)) & 0o077
                         or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino)):
                     raise ValueError('revocation lock identity or privacy changed')
+                # Sampling the lock pathname traverses the directory again.
+                # Refuse exposure or replacement during that last sample.
+                self._check_ledger_directory()
             revalidate()
             yield revalidate
 

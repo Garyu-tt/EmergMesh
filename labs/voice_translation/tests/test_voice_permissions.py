@@ -895,6 +895,34 @@ class PermissionTests(unittest.TestCase):
                     lock.chmod(0o600)
                 self.assertEqual(self.policy.check(grant), 'authorized')
 
+    def test_directory_exposure_during_final_lock_stat_fails_closed(self):
+        directory = self.root / 'ledger-private'
+        directory.mkdir(mode=0o700)
+        self.value['revocations_path'] = str(directory / 'revocations.json')
+        self.path.write_text(json.dumps(self.value))
+        policy = OperatorVoicePermissions(self.path)
+        grant = self.grant(policy)
+        lock = directory / 'revocations.json.lock'
+        original = Path.lstat
+        samples = 0
+
+        def expose_after_named_lock_sample(path, *args, **kwargs):
+            nonlocal samples
+            result = original(path, *args, **kwargs)
+            if path == lock:
+                samples += 1
+                if samples == 4:
+                    directory.chmod(0o755)
+            return result
+
+        try:
+            with mock.patch.object(Path, 'lstat', expose_after_named_lock_sample):
+                self.assertEqual(policy.check(grant), 'unavailable')
+            self.assertGreaterEqual(samples, 4)
+        finally:
+            directory.chmod(0o700)
+        self.assertEqual(policy.check(grant), 'authorized')
+
     def test_lock_changed_during_read_rejects_stale_authorization(self):
         grant = self.grant()
         other = OperatorVoicePermissions(self.path)
