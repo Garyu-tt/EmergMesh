@@ -520,6 +520,30 @@ int main() {
                 require(model.state.revision == freshRevision && model.sequence == freshSequence &&
                         model.receipts.size() == freshReceipts, "stale media replay is atomic");
             }
+            auto freshConsent = consent;
+            freshConsent.target = fresh.sessionId;
+            freshConsent.requestId = "media-consent-next";
+            const auto freshActive = detail::dispatch(model, Role::Employee, freshConsent, 1010, noRead);
+            require(freshActive.ok && !freshActive.replayed, "fresh generation requires and accepts its own consent");
+            const auto& negotiated = byId(freshActive.snapshot.sessions, fresh.sessionId);
+            require(negotiated.status == "active" && !negotiated.audio && negotiated.quality == "balanced",
+                    "fresh consent activates only the newly requested options");
+            const auto negotiatedDeadline = negotiated.expiresAt;
+            const auto negotiatedRevision = model.state.revision, negotiatedSequence = model.sequence;
+            const auto negotiatedReceipts = model.receipts.size();
+            for (const auto& old : {request, consent}) {
+                const auto refused = detail::dispatch(model, Role::Employee, old, 1011, noRead);
+                require(!refused.ok && !refused.replayed, "old receipt cannot affect fresh active media");
+                const auto& current = byId(refused.snapshot.sessions, fresh.sessionId);
+                require(current.status == "active" && !current.audio && current.quality == "balanced" &&
+                        current.expiresAt == negotiatedDeadline, "fresh active negotiation remains intact");
+                require(model.state.revision == negotiatedRevision && model.sequence == negotiatedSequence &&
+                        model.receipts.size() == negotiatedReceipts, "old active replay is atomic");
+            }
+            const auto valid = detail::dispatch(model, Role::Employee, freshConsent, 1012, noRead);
+            require(valid.ok && valid.replayed && valid.sessionId == fresh.sessionId &&
+                    byId(valid.snapshot.sessions, fresh.sessionId).expiresAt == negotiatedDeadline,
+                    "fresh consent remains replayable without extending authority");
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
