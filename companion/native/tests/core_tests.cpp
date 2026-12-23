@@ -868,6 +868,27 @@ int main() {
             auto overflow = read; overflow.requestId = "same-deadline-overflow";
             const auto lastValid = detail::dispatch(model, Role::Employee, cb, deadline - 1, noRead);
             require(lastValid.ok && lastValid.replayed && model.state.revision == rev, "last valid replay");
+            // A successful historical read can itself publish both revocations.
+            {
+                auto copy = model;
+                unsigned calls = 0;
+                const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                    ++calls; Result r; r.ok = true; return r;
+                };
+                const auto replay = detail::dispatch(copy, Role::Admin, read, deadline, adapter);
+                require(replay.ok && replay.replayed && calls == 0 &&
+                        replay.snapshot.revision == rev + 1 && copy.state.revision == rev + 1 &&
+                        copy.sequence == seq && copy.receipts.size() == 256 &&
+                        byId(replay.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                        byId(replay.snapshot.sessions, vm.sessionId).status == "stopped",
+                        "historical read publishes both simultaneous expiries without adapter");
+                for (const auto& cmd : {ca, cb}) {
+                    const auto stale = detail::dispatch(copy, Role::Employee, cmd, deadline + 1, adapter);
+                    require(!stale.ok && !stale.replayed && calls == 0 &&
+                            copy.state.revision == rev + 1 && copy.sequence == seq &&
+                            copy.receipts.size() == 256, "neither consent can resurrect authority");
+                }
+            }
             const auto refused = detail::dispatch(model, Role::Admin, overflow, deadline, noRead);
             require(!refused.ok && refused.error == "demo_limit" && model.state.revision == rev + 1 &&
                     byId(refused.snapshot.sessions, ws.sessionId).status == "stopped" &&
