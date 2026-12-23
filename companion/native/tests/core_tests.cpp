@@ -1418,6 +1418,17 @@ int main() {
                 const auto stale = detail::dispatch(copy, Role::Employee, consent, deadline, noRead);
                 require(!stale.ok && !stale.replayed && copy.state.revision == revision + 1,
                         "early rejection cannot leave expired consent replayable");
+                const auto repeated = detail::dispatch(copy, Role::Admin, trigger, deadline + 1, noRead);
+                require(!repeated.ok && !repeated.replayed && repeated.error == rejected.error &&
+                        copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256 &&
+                        byId(repeated.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "repeated early validation failure preserves revocation");
+                const auto historicalRead = detail::dispatch(copy, Role::Admin, read, deadline + 1, noRead);
+                require(historicalRead.ok && historicalRead.replayed &&
+                        copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                        copy.receipts.size() == 256,
+                        "early validation failure preserves unrelated receipt");
             }
             const auto expired = detail::dispatch(model, Role::Employee, consent, deadline, noRead);
             require(!expired.ok && !expired.replayed && model.state.revision == revision + 1 &&
