@@ -1401,6 +1401,41 @@ int main() {
                     model.sequence == sequence && model.receipts.size() == 256,
                     "unrelated historical receipt remains available");
         });
+        test("pending consent expires while receipt capacity blocks approval", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            request.requestId = "pending-capacity-request";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending request created");
+            const auto deadline = byId(pending.snapshot.sessions, pending.sessionId).expiresAt;
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            for (int i = 0; i < 255; ++i) {
+                read.requestId = "pending-capacity-fill-" + std::to_string(i);
+                require(detail::dispatch(model, Role::Admin, read, 1001, noRead).ok, "fill receipts");
+            }
+            require(model.receipts.size() == 256, "receipt store full");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "pending-capacity-approval";
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto refused = detail::dispatch(model, Role::Employee, consent, deadline - 1, noRead);
+            require(!refused.ok && refused.error == "demo_limit" && !refused.replayed &&
+                    byId(refused.snapshot.sessions, pending.sessionId).status == "pending" &&
+                    model.state.revision == revision, "capacity cannot grant pending consent");
+            for (int i = 0; i < 2; ++i) {
+                const auto expired = detail::dispatch(model, Role::Employee, consent, deadline + i, noRead);
+                require(!expired.ok && expired.error == "denied" && !expired.replayed &&
+                        byId(expired.snapshot.sessions, pending.sessionId).status == "stopped" &&
+                        model.state.revision == revision + 1 && model.sequence == sequence &&
+                        model.receipts.size() == 256, "pending expiry is atomic and irreversible");
+            }
+            const auto replay = detail::dispatch(model, Role::Employee, request, deadline + 1, noRead);
+            require(!replay.ok && !replay.replayed && model.state.revision == revision + 1 &&
+                    model.sequence == sequence && model.receipts.size() == 256, "expired request cannot be revived");
+            const auto historical = detail::dispatch(model, Role::Admin, read, deadline + 1, noRead);
+            require(historical.ok && historical.replayed && model.state.revision == revision + 1,
+                    "unrelated receipt survives pending expiry");
+        });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "session before exhaustion");
