@@ -498,6 +498,22 @@ int main() {
             }
             require(model.state.revision == activeRevision && model.sequence == activeSequence &&
                     model.receipts.size() == activeReceipts, "active conflicts and replay preserve counters");
+            // Conflicting media parameters at the exact deadline must not extend consent.
+            auto altered = request; altered.input["audio"] = "false";
+            const auto expired = detail::dispatch(model, Role::Employee, altered, activeDeadline, noRead);
+            require(!expired.ok && !expired.replayed &&
+                    byId(expired.snapshot.sessions, pending.sessionId).status == "stopped",
+                    "conflicting media receipt cannot delay expiration");
+            require(model.state.revision == activeRevision + 1 && model.sequence == activeSequence &&
+                    model.receipts.size() == activeReceipts, "only expiry changes revision");
+            for (const auto& originalCommand : {request, consent}) {
+                const auto stale = detail::dispatch(model, Role::Employee, originalCommand, activeDeadline, noRead);
+                require(!stale.ok && !stale.replayed &&
+                        byId(stale.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "expired media receipts cannot reactivate consent");
+            }
+            require(model.state.revision == activeRevision + 1 && model.sequence == activeSequence &&
+                    model.receipts.size() == activeReceipts, "expired receipt refusals preserve counters");
         });
         test("session quality and audio are validated and retained", [] {
             Core core(Mode::Demo, Role::Employee);
