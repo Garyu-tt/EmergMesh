@@ -1109,6 +1109,43 @@ int main() {
             request.requestId = "overflow"; const auto overflow = detail::dispatch(model, Role::Admin, request, 1000, noRead); require(!overflow.ok && overflow.error == "demo_limit", "capacity fail closed");
             request.requestId = "receipt-0"; require(detail::dispatch(model, Role::Admin, request, 1000, noRead).replayed, "oldest receipt retained");
         });
+        test("concurrent writes contend for the final receipt slot", [] {
+            Core core(Mode::Demo, Role::Admin);
+            for (int i = 0; i < 255; ++i) {
+                const auto fill = command(core, "terminal.run", "pve-core", {{"command", "help"}}, "capacity-fill-" + std::to_string(i));
+                require(core.execute(fill).ok, "fill all but final receipt slot");
+            }
+            const auto before = core.snapshot();
+            auto a = command(core, "device.update", "ws-anna", {{"name", "Final A"}}, "capacity-a");
+            auto b = command(core, "device.update", "ws-anna", {{"name", "Final B"}}, "capacity-b");
+            Result ra, rb;
+            std::thread ta([&] { ra = core.execute(a); });
+            std::thread tb([&] { rb = core.execute(b); });
+            ta.join(); tb.join();
+            require(ra.ok != rb.ok && !ra.replayed && !rb.replayed, "exactly one final receipt accepted");
+            require((ra.ok ? rb : ra).error == "demo_limit", "loser refused at capacity");
+            const auto& winner = ra.ok ? a : b;
+            auto loser = ra.ok ? b : a;
+            const auto after = core.snapshot();
+            require(after.revision == before.revision + 1 &&
+                    byId(after.devices, "ws-anna").version == byId(before.devices, "ws-anna").version + 1 &&
+                    byId(after.devices, "ws-anna").name == winner.input.at("name"),
+                    "only final slot winner changes state");
+            loser.expectedVersion = byId(after.devices, "ws-anna").version;
+            const auto denied = core.execute(loser);
+            require(!denied.ok && denied.error == "demo_limit", "corrected loser cannot overfill store");
+            const auto replay = core.execute(winner);
+            require(replay.ok && replay.replayed, "final receipt remains replayable at capacity");
+            auto conflict = winner; conflict.input["name"] = "Changed";
+            const auto refused = core.execute(conflict);
+            require(!refused.ok && refused.error == "conflict", "full store still rejects changed receipt");
+            const auto old = command(core, "terminal.run", "pve-core", {{"command", "help"}}, "capacity-fill-0");
+            require(core.execute(old).replayed, "oldest receipt still retained");
+            const auto end = core.snapshot();
+            require(end.revision == after.revision &&
+                    byId(end.devices, "ws-anna").version == byId(after.devices, "ws-anna").version &&
+                    byId(end.devices, "ws-anna").name == winner.input.at("name"), "refusals and replays preserve final state");
+        });
         test("receipt exhaustion cannot prevent emergency stop or bypass reconnect gate", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "pending before limit");
