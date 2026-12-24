@@ -688,6 +688,23 @@ class PackageSnapshotTests(unittest.TestCase):
                 self.assertFalse(out.exists())
             finally:
                 oversized.unlink()
+            # Even empty files consume ZIP metadata and memory. Limit the
+            # number of source entries before any build snapshot is made.
+            package_script = scripts / "package.py"
+            original_script = package_script.read_text()
+            package_script.write_text(original_script.replace(
+                "MAX_SOURCE_FILES = 10000", "MAX_SOURCE_FILES = 1"))
+            try:
+                with patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source file count"):
+                    runpy.run_path(str(package_script), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                package_script.write_text(original_script)
             # Multiple individually valid source files must obey a total budget.
             package_script = scripts / "package.py"
             original_script = package_script.read_text()

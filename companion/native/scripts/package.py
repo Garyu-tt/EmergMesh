@@ -44,9 +44,11 @@ if out.exists():
 # Source ZIP members are buffered in memory; cap each ordinary source file.
 MAX_SOURCE_BYTES = 16 * 1024 * 1024
 MAX_SOURCE_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_SOURCE_FILES = 10000
 excluded_source_dirs = {"build", "dist", "qa", "data", ".git", "__pycache__"}
 
 def source_paths():
+    count = 0
     for path in root.rglob("*"):
         relative = path.relative_to(root)
         if any(part in excluded_source_dirs or part.startswith(".emergmesh-package-")
@@ -57,12 +59,16 @@ def source_paths():
         if path.is_symlink():
             raise SystemExit(f"Refusing source symlink: {relative}")
         if path.is_file():
+            count += 1
+            if count > MAX_SOURCE_FILES:
+                raise SystemExit("invalid source file count: exceeds source entry budget")
             yield path
         elif not path.is_dir():
             raise SystemExit(f"Refusing non-regular source: {relative}")
 
 # Check before copying legal notices or creating any staged deliverable.
-list(source_paths())
+for _ in source_paths():
+    pass
 def check_source(path):
     name = path.relative_to(repository)
     if any(item.is_symlink() for item in (path, *path.parents)
