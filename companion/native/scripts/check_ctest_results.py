@@ -36,9 +36,18 @@ def validate(root, required):
         raise ValueError("unsuccessful outcome in CTest report")
     # Fail closed on foreign report extensions instead of treating an unknown
     # outcome (e.g. flakyFailure) as an ordinary successful CTest case.
-    allowed = {"testsuite", "testcase", "properties", "property", "system-out", "system-err"}
-    if any(node.tag not in allowed for node in root.iter()):
-        raise ValueError("unexpected element in CTest report")
+    allowed_children = {
+        "testsuite": {"testcase", "properties", "system-out", "system-err"},
+        "testcase": {"properties", "system-out", "system-err"},
+        "properties": {"property"},
+        "property": set(),
+        "system-out": set(),
+        "system-err": set(),
+    }
+    for node in root.iter():
+        if node.tag not in allowed_children or any(
+                child.tag not in allowed_children[node.tag] for child in node):
+            raise ValueError("unexpected element or nesting in CTest report")
     counts = collections.Counter(case.get("name") for case in cases)
     missing = set(required) - counts.keys()
     duplicate = [name for name, count in counts.items() if count != 1]
@@ -116,6 +125,17 @@ class GuardTests(unittest.TestCase):
         for extra in ('<flakyFailure/>', '<wrapper/>', '<disabled/>'):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 self.check(good + extra)
+
+    def test_misplaced_report_elements(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        self.check(good + '<properties><property name="label" value="ok"/></properties>')
+        for extra in ('<property name="label" value="ok"/>',
+                      '<system-out><properties/></system-out>',
+                      '<properties><system-out/></properties>',
+                      '<properties><property><property/></property></properties>'):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.check(good + extra)
+        self.check(good + '<testcase name="extra" status="run"><properties><property name="label" value="ok"/></properties><system-out>output</system-out></testcase>')
 
     def test_nested_plural_report(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
