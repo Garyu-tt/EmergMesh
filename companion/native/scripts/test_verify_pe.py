@@ -599,6 +599,21 @@ class PackageSnapshotTests(unittest.TestCase):
                     (build / name).write_bytes(b"unverified replacement")
                 (root / "NOTICE.md").write_text("unverified replacement")
                 return {"verified": True}
+            # A source symlink must not disclose an unrelated file in the source ZIP.
+            external = repo / "external.txt"
+            external.write_text("not part of the source tree")
+            link = root / "outside.txt"
+            link.symlink_to(external)
+            try:
+                with patch("verify_pe.verify_release", return_value={"verified": True}), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source symlink"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                self.assertFalse(out.exists())
+            finally:
+                link.unlink()
             with patch("verify_pe.verify_release", side_effect=verify_installer), \
                  patch("verify_pe.verify_native_pe", side_effect=verify_native), \
                  patch.object(sys, "argv", ["package.py", str(build), str(out)]), \

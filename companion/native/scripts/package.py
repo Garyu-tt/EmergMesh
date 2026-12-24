@@ -35,6 +35,29 @@ if out.exists():
     unexpected = [path.name for path in out.iterdir() if path.name not in artifact_names + metadata_names or not path.is_file()]
     if unexpected:
         raise SystemExit("Use a dedicated package output directory; unexpected entries: " + ", ".join(unexpected))
+# A source distribution must not dereference links into unrelated files.
+# Skip the same generated directories as the source archive.
+excluded_source_dirs = {"build", "dist", "qa", "data", ".git", "__pycache__"}
+
+def source_paths():
+    for path in root.rglob("*"):
+        relative = path.relative_to(root)
+        if any(part in excluded_source_dirs for part in relative.parts):
+            continue
+        if path.is_relative_to(out):
+            continue
+        if path.is_symlink():
+            raise SystemExit(f"Refusing source symlink: {relative}")
+        if path.is_file():
+            yield path
+
+# Check before copying legal notices or creating any staged deliverable.
+list(source_paths())
+for name in ("README.md", ".github/workflows/companion-native.yml"):
+    path = repository / name
+    if any(item.is_symlink() for item in (path, *path.parents)
+           if item != repository and item.is_relative_to(repository)):
+        raise SystemExit(f"Refusing source symlink: {name}")
 out.parent.mkdir(parents=True, exist_ok=True)
 staging = tempfile.TemporaryDirectory(prefix=".emergmesh-package-", dir=out.parent)
 stage = pathlib.Path(staging.name)
@@ -101,11 +124,9 @@ archive(stage / artifact_names[3], tests)
 
 source = {}
 source_prefix = pathlib.PurePosixPath(f"EmergMesh-Companion-{version}")
-for path in root.rglob("*"):
+for path in source_paths():
     relative = path.relative_to(root)
-    if not path.is_file() or any(part in {"build", "dist", "qa", "data", ".git", "__pycache__"} for part in relative.parts):
-        continue
-    if path.is_relative_to(stage) or path.is_relative_to(out):
+    if path.is_relative_to(stage):
         continue
     source[str(source_prefix / "companion" / "native" / relative)] = path.read_bytes()
 for name in ("README.md", ".github/workflows/companion-native.yml"):
