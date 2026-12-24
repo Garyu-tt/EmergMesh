@@ -144,6 +144,7 @@ class _PE:
         self._bounds(data, offset + 16, count * 8, "resource directory entries")
         entries = []
         previous_id = -1
+        seen_names: set[memoryview] = set()
         for index in range(count):
             name, destination = struct.unpack_from("<II", data, offset + 16 + index * 8)
             is_named = bool(name & 0x80000000)
@@ -153,6 +154,10 @@ class _PE:
                 string_offset = name & 0x7FFFFFFF
                 length = self._u16(data, string_offset, "resource name length")
                 self._bounds(data, string_offset + 2, length * 2, "resource name")
+                name_bytes = data[string_offset + 2:string_offset + 2 + length * 2]
+                if name_bytes in seen_names:
+                    self._fail("duplicate named resource entry")
+                seen_names.add(name_bytes)
                 ordinal = None
             else:
                 ordinal = name

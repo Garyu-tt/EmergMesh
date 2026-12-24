@@ -48,6 +48,34 @@ class SectionLayoutTests(unittest.TestCase):
 
 
 class ResourceDirectoryTests(unittest.TestCase):
+    def test_duplicate_named_resource_entries(self):
+        # Different string offsets must not disguise identical names.
+        for names in ((b"A", b"B"), (b"A", b"A")):
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x600, 0x1000, 0x600, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                base = 0x200
+                struct.pack_into("<HH", data, base + 12, 2, 1)
+                for i, name in enumerate(names):
+                    offset = 0xA0 + 4*i
+                    struct.pack_into("<II", data, base + 16 + 8*i,
+                                     0x80000000 | offset, 0x80000080)
+                    struct.pack_into("<H", data, base + offset, 1)
+                    data[base + offset + 2:base + offset + 4] = name + bytes(1)
+                struct.pack_into("<II", data, base + 32, 10, 0x80000040)
+                struct.pack_into("<HHII", data, base + 0x40 + 12, 0, 1, 101, 0x80000060)
+                struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0x90)
+                struct.pack_into("<IIII", data, base + 0x90, 0x1100, 4, 0, 0)
+                data[base + 0x100:base + 0x104] = b"test"
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if names[0] == names[1]:
+                    with self.assertRaisesRegex(PEVerificationError, "duplicate named resource"):
+                        _PE(path).rcdata(101)
+                else:
+                    self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])
+
     def test_numeric_resource_ids_are_sorted(self):
         # Root has two numeric resource types; RCDATA points to a valid
         # one-ID/one-language tree with a four-byte payload.
