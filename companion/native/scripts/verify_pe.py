@@ -132,7 +132,7 @@ class _PE:
         return struct.unpack_from("<I", data, offset)[0]
 
     def _rva(self, address: int, size: int) -> int:
-        if not size or address + size > 0x100000000:
+        if not address or not size or address + size > 0x100000000:
             self._fail("invalid resource RVA/size")
         candidates = []
         if address < self.headers_size and size <= self.headers_size - address:
