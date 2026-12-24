@@ -49,22 +49,28 @@ excluded_source_dirs = {"build", "dist", "qa", "data", ".git", "__pycache__"}
 
 def source_paths():
     count = 0
-    for path in root.rglob("*"):
-        relative = path.relative_to(root)
-        if any(part in excluded_source_dirs or part.startswith(".emergmesh-package-")
-               for part in relative.parts):
-            continue
-        if path.is_relative_to(out) or (build != root and path.is_relative_to(build)):
-            continue
-        if path.is_symlink():
-            raise SystemExit(f"Refusing source symlink: {relative}")
-        if path.is_file():
-            count += 1
-            if count > MAX_SOURCE_FILES:
-                raise SystemExit("invalid source file count: exceeds source entry budget")
-            yield path
-        elif not path.is_dir():
-            raise SystemExit(f"Refusing non-regular source: {relative}")
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = pathlib.Path(entry.path)
+                relative = path.relative_to(root)
+                if entry.name in excluded_source_dirs or entry.name.startswith(".emergmesh-package-"):
+                    continue
+                if path.is_relative_to(out) or (build != root and path.is_relative_to(build)):
+                    continue
+                if entry.is_symlink():
+                    raise SystemExit(f"Refusing source symlink: {relative}")
+                count += 1
+                if count > MAX_SOURCE_FILES:
+                    raise SystemExit("invalid source file count: exceeds source entry budget")
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                elif entry.is_file(follow_symlinks=False):
+                    yield path
+                else:
+                    raise SystemExit(f"Refusing non-regular source: {relative}")
 
 # Check before copying legal notices or creating any staged deliverable.
 for _ in source_paths():
@@ -82,6 +88,9 @@ def check_source(path):
         raise SystemExit(f"Required regular source is missing: {name}")
     return metadata
 
+def stable_metadata(before, after):
+    return (before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+
 def read_source(path):
     # Recheck at consumption, not just at enumeration/preflight. On POSIX,
     # refuse a swapped final symlink or FIFO at open as well.
@@ -98,6 +107,8 @@ def read_source(path):
         if (metadata.st_dev, metadata.st_ino) != (opened.st_dev, opened.st_ino):
             raise SystemExit(f"source changed before open: {path.relative_to(repository)}")
         data = stream.read(MAX_SOURCE_BYTES + 1)
+        if not stable_metadata(metadata, os.fstat(stream.fileno())):
+            raise SystemExit(f"source changed during read: {path.relative_to(repository)}")
         if len(data) > MAX_SOURCE_BYTES:
             raise SystemExit(f"invalid source size: {path.relative_to(repository)} exceeds {MAX_SOURCE_BYTES} bytes")
         return data
@@ -137,6 +148,8 @@ def snapshot(source, destination, limit):
                     raise SystemExit(f"invalid snapshot size: {source.name} exceeds {limit} bytes")
                 writer.write(chunk)
                 copied += len(chunk)
+        if not stable_metadata(metadata, os.fstat(reader.fileno())):
+            raise SystemExit(f"source changed during read: {source.name}")
     if not copied:
         raise SystemExit(f"invalid snapshot size: {source.name} is empty")
     return copied
@@ -184,6 +197,16 @@ def archive(path, files):
     entries = {}
     for name in files:
         parts = pathlib.PurePosixPath(name).parts
+        for part in parts:
+            # Device names remain reserved even with an extension or spaces
+            # before that extension, including Windows' superscript aliases.
+            stem = part.split(".", 1)[0].rstrip(" ").upper()
+            reserved = (stem in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+                        or (len(stem) == 4 and stem[:3] in {"COM", "LPT"}
+                            and stem[3] in "123456789¹²³"))
+            if (part.endswith((".", " ")) or reserved
+                    or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in part)):
+                raise SystemExit(f"invalid Windows archive component: {part!r}")
         for index in range(1, len(parts) + 1):
             prefix = "/".join(parts[:index])
             identity = (prefix, index == len(parts))

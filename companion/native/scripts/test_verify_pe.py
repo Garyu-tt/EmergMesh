@@ -607,6 +607,20 @@ class PackageSnapshotTests(unittest.TestCase):
                 (root / "LICENSES/original.txt").unlink()
                 (root / "LICENSES/new.txt").write_text("unverified license")
                 return {"verified": True}
+            # Generated trees must not even be enumerated.
+            import os
+            real_scandir = os.scandir
+            def guarded_scandir(path):
+                if not isinstance(path, int) and Path(path) in (build, stale_stage, out):
+                    raise AssertionError("enumerated excluded source tree")
+                return real_scandir(path)
+            with patch("os.scandir", side_effect=guarded_scandir), \
+                 patch("verify_pe.verify_release", return_value={}), \
+                 patch("verify_pe.verify_native_pe"), \
+                 patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+            shutil.rmtree(out)
             # A source symlink must not disclose an unrelated file in the source ZIP.
             external = repo / "external.txt"
             external.write_text("not part of the source tree")
@@ -680,6 +694,29 @@ class PackageSnapshotTests(unittest.TestCase):
             finally:
                 candidate.write_bytes(originals[names[0]])
                 replacement.unlink(missing_ok=True)
+            # Mutating an open build artifact during the copy must not create
+            # a snapshot that never existed as a stable input.
+            import contextlib
+            real_fdopen = os.fdopen
+            @contextlib.contextmanager
+            def mutate_during_copy(fd, *args, **kwargs):
+                with real_fdopen(fd, *args, **kwargs) as stream:
+                    if os.fstat(fd).st_ino == candidate.stat().st_ino:
+                        with candidate.open("ab") as writer:
+                            writer.write(b"concurrent append")
+                    yield stream
+            try:
+                with patch("os.fdopen", side_effect=mutate_during_copy), \
+                     patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source changed during read"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                candidate.write_bytes(originals[names[0]])
             # A required repository file can be replaced after preflight.
             workflow = repo / ".github/workflows/companion-native.yml"
             def replace_workflow(*args):
@@ -732,6 +769,21 @@ class PackageSnapshotTests(unittest.TestCase):
                 finally:
                     second.unlink()
             first.unlink()
+            # Windows cannot faithfully extract these POSIX member names.
+            if os.name != "nt":
+                for invalid in ("trailing.", "trailing ", "NUL.txt", "stream:alt", "back\\slash"):
+                    path = root / invalid
+                    path.write_text("invalid name")
+                    try:
+                        with patch("verify_pe.verify_release", return_value={}), \
+                             patch("verify_pe.verify_native_pe"), \
+                             patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                             contextlib.redirect_stdout(io.StringIO()), \
+                             self.assertRaisesRegex(SystemExit, "invalid Windows archive component"):
+                            runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                        self.assertFalse(out.exists())
+                    finally:
+                        path.unlink()
             # A sparse oversized ordinary source must not be buffered or published.
             oversized = root / "oversized-source.txt"
             with oversized.open("wb") as stream:
