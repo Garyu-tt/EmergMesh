@@ -635,6 +635,23 @@ class PackageSnapshotTests(unittest.TestCase):
                     self.assertFalse(out.exists())
                 finally:
                     special.unlink()
+            # A required repository file can be replaced after preflight.
+            workflow = repo / ".github/workflows/companion-native.yml"
+            def replace_workflow(*args):
+                workflow.unlink()
+                workflow.symlink_to(external)
+                return {"verified": True}
+            try:
+                with patch("verify_pe.verify_release", side_effect=replace_workflow), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source symlink"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                self.assertFalse(out.exists())
+            finally:
+                workflow.unlink()
+                workflow.write_text("fixture")
             # A file above the verifier's cap must be refused before verification
             # or publication, not copied in full to the staging directory.
             with patch("verify_pe.MAX_IMAGE_BYTES", 8), \
