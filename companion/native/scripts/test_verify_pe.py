@@ -181,6 +181,75 @@ class ResourceDirectoryTests(unittest.TestCase):
                 else:
                     self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])
 
+    def test_payload_must_not_overlap_named_resource_string(self):
+        for address in (0x109e, 0x10a0, 0x10a2, 0x10a4, 0x1100):
+            with self.subTest(address=address), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x600, 0x1000, 0x600, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                base = 0x200
+                struct.pack_into("<HHIIII", data, base + 12, 1, 1,
+                                 0x800000a0, 0x80000080, 10, 0x80000040)
+                struct.pack_into("<HH", data, base + 0xa0, 1, ord("A"))
+                struct.pack_into("<HHII", data, base + 0x40 + 12, 0, 1, 101, 0x80000060)
+                struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0xb0)
+                struct.pack_into("<IIII", data, base + 0xb0, address, 4, 0, 0)
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if address < 0x10a4:
+                    with self.assertRaisesRegex(PEVerificationError, "payload overlaps resource metadata"):
+                        _PE(path).rcdata(101)
+                else:
+                    self.assertEqual(len(_PE(path).rcdata(101)[0][1]), 4)
+
+    def test_named_resource_string_must_not_overlap_directory(self):
+        for offset in (0x04, 0xa0):
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x600, 0x1000, 0x600, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                base = 0x200
+                struct.pack_into("<HHIIII", data, base + 12, 1, 1,
+                                 0x80000000 | offset, 0x80000080, 10, 0x80000040)
+                struct.pack_into("<HH", data, base + offset, 1, ord("A"))
+                struct.pack_into("<HHII", data, base + 0x40 + 12, 0, 1, 101, 0x80000060)
+                struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0x90)
+                struct.pack_into("<IIII", data, base + 0x90, 0x1100, 4, 0, 0)
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if offset == 4:
+                    with self.assertRaisesRegex(PEVerificationError, "resource name overlaps resource metadata"):
+                        _PE(path).rcdata(101)
+                else:
+                    self.assertEqual(len(_PE(path).rcdata(101)[0][1]), 4)
+
+    def test_named_resource_strings_must_not_partially_overlap(self):
+        for second in (0xa2, 0xa8):
+            with self.subTest(second=second), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x600, 0x1000, 0x600, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                base = 0x200
+                struct.pack_into("<HHIIIIII", data, base + 12, 2, 1,
+                                 0x800000a0, 0x80000080, 0x80000000 | second,
+                                 0x80000080, 10, 0x80000040)
+                # First name starts with code unit 1. A second record at
+                # +2 reuses that code unit as its length, then reads "B".
+                struct.pack_into("<HHHH", data, base + 0xa0, 3, 1, ord("B"), ord("C"))
+                if second == 0xa8:
+                    struct.pack_into("<HH", data, base + second, 1, ord("B"))
+                struct.pack_into("<HHII", data, base + 0x40 + 12, 0, 1, 101, 0x80000060)
+                struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0x90)
+                struct.pack_into("<IIII", data, base + 0x90, 0x1100, 4, 0, 0)
+                data[base + 0x100:base + 0x104] = b"test"
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if second == 0xa2:
+                    with self.assertRaisesRegex(PEVerificationError, "overlapping resource names"):
+                        _PE(path).rcdata(101)
+                else:
+                    self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])
+
     def test_named_resource_strings_are_word_aligned(self):
         for offset in (0xA0, 0xA1):
             with self.subTest(offset=offset), tempfile.TemporaryDirectory() as tmp:
