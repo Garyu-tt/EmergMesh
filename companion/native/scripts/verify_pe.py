@@ -52,6 +52,8 @@ class _PE:
         if data[:2] != b"MZ":
             self._fail("missing DOS MZ signature")
         pe = self._u32(data, 0x3C, "PE header offset")
+        if pe < 64:
+            self._fail("PE header overlaps DOS header")
         self._bounds(data, pe, 24, "PE/COFF header")
         if data[pe:pe + 4] != b"PE\0\0":
             self._fail("missing PE signature")
@@ -83,12 +85,26 @@ class _PE:
             virtual_size, address, raw_size, raw_offset = struct.unpack_from("<IIII", data, offset + 8)
             if address + max(virtual_size, raw_size) > 0x100000000:
                 self._fail("section RVA range overflows")
+            extent = max(virtual_size, raw_size)
+            if extent and address < self.headers_size:
+                self._fail("section RVA overlaps headers")
             if raw_size:
                 self._bounds(data, raw_offset, raw_size, "section raw data")
-            self.sections.append((address, max(virtual_size, raw_size), raw_offset, raw_size))
+                if raw_offset < self.headers_size:
+                    self._fail("section raw data overlaps headers")
+            for other_address, other_extent, other_raw, other_size in self.sections:
+                if extent and other_extent and address < other_address + other_extent and other_address < address + extent:
+                    self._fail("overlapping section RVA ranges")
+                if raw_size and other_size and raw_offset < other_raw + other_size and other_raw < raw_offset + raw_size:
+                    self._fail("overlapping section raw data")
+            self.sections.append((address, extent, raw_offset, raw_size))
         self.resource_rva = self.resource_size = 0
         if directory_count >= 3:
             self.resource_rva, self.resource_size = struct.unpack_from("<II", data, optional + 112 + 2 * 8)
+        if bool(self.resource_rva) != bool(self.resource_size):
+            self._fail("incomplete resource data directory")
+        if self.resource_rva:
+            self._rva(self.resource_rva, self.resource_size)
         self.resource: memoryview | None = None
 
     def _fail(self, message: str):
@@ -133,7 +149,8 @@ class _PE:
             self._fail("excessive resource directory entry count")
         self._bounds(data, offset + 16, count * 8, "resource directory entries")
         entries = []
-        seen = set()
+        previous_id = -1
+        seen_names: set[memoryview] = set()
         for index in range(count):
             name, destination = struct.unpack_from("<II", data, offset + 16 + index * 8)
             is_named = bool(name & 0x80000000)
@@ -141,14 +158,20 @@ class _PE:
                 self._fail("resource name/ID ordering is malformed")
             if is_named:
                 string_offset = name & 0x7FFFFFFF
+                if string_offset % 2:
+                    self._fail("unaligned resource name")
                 length = self._u16(data, string_offset, "resource name length")
                 self._bounds(data, string_offset + 2, length * 2, "resource name")
+                name_bytes = data[string_offset + 2:string_offset + 2 + length * 2]
+                if name_bytes in seen_names:
+                    self._fail("duplicate named resource entry")
+                seen_names.add(name_bytes)
                 ordinal = None
             else:
                 ordinal = name
-                if ordinal > 0xFFFF or ordinal in seen:
-                    self._fail("invalid or duplicate numeric resource ID")
-                seen.add(ordinal)
+                if ordinal > 0xFFFF or ordinal <= previous_id:
+                    self._fail("invalid numeric resource ID ordering or duplicate")
+                previous_id = ordinal
             entries.append((ordinal, bool(destination & 0x80000000), destination & 0x7FFFFFFF))
         return entries
 
