@@ -41,27 +41,40 @@ if out.exists():
         raise SystemExit("Use a dedicated package output directory; unexpected entries: " + ", ".join(unexpected))
 # A source distribution must not dereference links into unrelated files.
 # Skip the same generated directories as the source archive.
-# The tracked native tree is about 2 MiB; bound individual source reads.
-MAX_SOURCE_FILE_BYTES = 16 * 1024 * 1024
+# Source ZIP members are buffered in memory; cap each ordinary source file.
+MAX_SOURCE_BYTES = 16 * 1024 * 1024
+MAX_SOURCE_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_SOURCE_FILES = 10000
 excluded_source_dirs = {"build", "dist", "qa", "data", ".git", "__pycache__"}
 
 def source_paths():
-    for path in root.rglob("*"):
-        relative = path.relative_to(root)
-        if any(part in excluded_source_dirs or part.startswith(".emergmesh-package-")
-               for part in relative.parts):
-            continue
-        if path.is_relative_to(out) or (build != root and path.is_relative_to(build)):
-            continue
-        if path.is_symlink():
-            raise SystemExit(f"Refusing source symlink: {relative}")
-        if path.is_file():
-            yield path
-        elif not path.is_dir():
-            raise SystemExit(f"Refusing non-regular source: {relative}")
+    count = 0
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = pathlib.Path(entry.path)
+                relative = path.relative_to(root)
+                if entry.name in excluded_source_dirs or entry.name.startswith(".emergmesh-package-"):
+                    continue
+                if path.is_relative_to(out) or (build != root and path.is_relative_to(build)):
+                    continue
+                if entry.is_symlink():
+                    raise SystemExit(f"Refusing source symlink: {relative}")
+                count += 1
+                if count > MAX_SOURCE_FILES:
+                    raise SystemExit("invalid source file count: exceeds source entry budget")
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                elif entry.is_file(follow_symlinks=False):
+                    yield path
+                else:
+                    raise SystemExit(f"Refusing non-regular source: {relative}")
 
 # Check before copying legal notices or creating any staged deliverable.
-list(source_paths())
+for _ in source_paths():
+    pass
 def check_source(path):
     name = path.relative_to(repository)
     if any(item.is_symlink() for item in (path, *path.parents)
@@ -82,10 +95,10 @@ def read_source(path):
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise SystemExit(f"Refusing non-regular source: {path.relative_to(repository)}")
-        content = stream.read(MAX_SOURCE_FILE_BYTES + 1)
-        if len(content) > MAX_SOURCE_FILE_BYTES:
-            raise SystemExit(f"invalid source size: {path.relative_to(repository)} exceeds {MAX_SOURCE_FILE_BYTES} bytes")
-        return content
+        data = stream.read(MAX_SOURCE_BYTES + 1)
+        if len(data) > MAX_SOURCE_BYTES:
+            raise SystemExit(f"invalid source size: {path.relative_to(repository)} exceeds {MAX_SOURCE_BYTES} bytes")
+        return data
 
 for name in ("README.md", ".github/workflows/companion-native.yml"):
     check_source(repository / name)
@@ -163,9 +176,13 @@ for path in inputs.joinpath("LICENSES").glob("*"):
     if path.is_file():
         legal["LICENSES/" + path.name] = path.read_bytes()
 files.update(legal)
-files["README.md"] = read_source(root / "README.md")
-for path in root.joinpath("docs").glob("*.md"):
-    files["docs/" + path.name] = read_source(path)
+documentation_bytes = 0
+for path in (root / "README.md", *root.joinpath("docs").glob("*.md")):
+    content = read_source(path)
+    documentation_bytes += len(content)
+    if documentation_bytes > MAX_SOURCE_TOTAL_BYTES:
+        raise SystemExit("invalid total source size: exceeds portable documentation budget")
+    files[path.relative_to(root).as_posix()] = content
 archive(stage / artifact_names[1], files)
 pe(setup)
 shutil.copyfile(setup, stage / artifact_names[2])
@@ -178,6 +195,15 @@ for name in test_names:
 archive(stage / artifact_names[3], tests)
 
 source = {}
+source_bytes = 0
+
+def add_source(name, content):
+    global source_bytes
+    source_bytes += len(content)
+    if source_bytes > MAX_SOURCE_TOTAL_BYTES:
+        raise SystemExit("invalid total source size: exceeds source archive budget")
+    source[name] = content
+
 source_prefix = pathlib.PurePosixPath(f"EmergMesh-Companion-{version}")
 for path in source_paths():
     relative = path.relative_to(root)
@@ -187,14 +213,14 @@ for path in source_paths():
     # binary ZIPs, even if a concurrent build replaces or removes them.
     if relative == pathlib.Path("NOTICE.md") or relative.parent == pathlib.Path("LICENSES"):
         continue
-    source[str(source_prefix / "companion" / "native" / relative)] = read_source(path)
+    add_source(str(source_prefix / "companion" / "native" / relative), read_source(path))
 for name, content in legal.items():
-    source[str(source_prefix / "companion" / "native" / name)] = content
+    add_source(str(source_prefix / "companion" / "native" / name), content)
 for name in ("README.md", ".github/workflows/companion-native.yml"):
     path = repository / name
     if not path.is_file():
         raise SystemExit(f"Required repository source is missing: {name}")
-    source[str(source_prefix / name)] = read_source(path)
+    add_source(str(source_prefix / name), read_source(path))
 archive(stage / artifact_names[4], source)
 
 manifest = []

@@ -607,6 +607,20 @@ class PackageSnapshotTests(unittest.TestCase):
                 (root / "LICENSES/original.txt").unlink()
                 (root / "LICENSES/new.txt").write_text("unverified license")
                 return {"verified": True}
+            # Generated trees must not even be enumerated.
+            import os
+            real_scandir = os.scandir
+            def guarded_scandir(path):
+                if not isinstance(path, int) and Path(path) in (build, stale_stage, out):
+                    raise AssertionError("enumerated excluded source tree")
+                return real_scandir(path)
+            with patch("os.scandir", side_effect=guarded_scandir), \
+                 patch("verify_pe.verify_release", return_value={}), \
+                 patch("verify_pe.verify_native_pe"), \
+                 patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+            shutil.rmtree(out)
             # A source symlink must not disclose an unrelated file in the source ZIP.
             external = repo / "external.txt"
             external.write_text("not part of the source tree")
@@ -674,8 +688,8 @@ class PackageSnapshotTests(unittest.TestCase):
             finally:
                 workflow.unlink()
                 workflow.write_text("fixture")
-            # A source file may be large even though every PE is within its cap.
-            oversized = root / "oversized-source.bin"
+            # A sparse oversized ordinary source must not be buffered or published.
+            oversized = root / "oversized-source.txt"
             with oversized.open("wb") as stream:
                 stream.truncate(16 * 1024 * 1024 + 1)
             try:
@@ -688,6 +702,57 @@ class PackageSnapshotTests(unittest.TestCase):
                 self.assertFalse(out.exists())
             finally:
                 oversized.unlink()
+            # Even empty files consume ZIP metadata and memory. Limit the
+            # number of source entries before any build snapshot is made.
+            package_script = scripts / "package.py"
+            original_script = package_script.read_text()
+            package_script.write_text(original_script.replace(
+                "MAX_SOURCE_FILES = 10000", "MAX_SOURCE_FILES = 1"))
+            try:
+                with patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source file count"):
+                    runpy.run_path(str(package_script), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                package_script.write_text(original_script)
+            # Empty directory trees also consume enumeration work.
+            dirs = root / "many-dirs"
+            dirs.mkdir()
+            for i in range(20):
+                (dirs / str(i)).mkdir()
+            package_script.write_text(original_script.replace(
+                "MAX_SOURCE_FILES = 10000", "MAX_SOURCE_FILES = 16"))
+            try:
+                with patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source file count"):
+                    runpy.run_path(str(package_script), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                package_script.write_text(original_script)
+                shutil.rmtree(dirs)
+            # Multiple individually valid source files must obey a total budget.
+            package_script = scripts / "package.py"
+            original_script = package_script.read_text()
+            package_script.write_text(original_script.replace(
+                "MAX_SOURCE_TOTAL_BYTES = 64 * 1024 * 1024", "MAX_SOURCE_TOTAL_BYTES = 32"))
+            try:
+                with patch("verify_pe.verify_release", return_value={}), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "total source size"):
+                    runpy.run_path(str(package_script), run_name="__main__")
+                self.assertFalse(out.exists())
+            finally:
+                package_script.write_text(original_script)
             # A file above the verifier's cap must be refused before verification
             # or publication, not copied in full to the staging directory.
             with patch("verify_pe.MAX_IMAGE_BYTES", 8), \
