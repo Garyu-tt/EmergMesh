@@ -16,7 +16,7 @@ using ReadAdapter = std::function<Result(const Principal&, const Device&, const 
 Model demoModel();
 Snapshot project(Model& model, Role role, std::int64_t now);
 Result dispatch(Model& model, Role role, const Command& command, std::int64_t now, const ReadAdapter& adapter);
-bool modelCan(const Model& model, Role role, std::string_view action, std::string_view target);
+bool modelCan(Model& model, Role role, std::string_view action, std::string_view target, std::int64_t now);
 std::int64_t systemMilliseconds();
 std::string newInstanceId();
 std::string normalizeAction(std::string_view action);

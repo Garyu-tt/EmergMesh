@@ -537,6 +537,26 @@ int main() {
             require(byId(core.snapshot().sessions, request.sessionId).status == "stopped", "expired pending is projected stopped");
             require(!core.execute(command(core, "session.consent", request.sessionId, {{"approved", "true"}, {"demoOwnerConsent", "true"}})).ok, "expired consent refused");
         });
+        test("permission query expires pending consent without a snapshot", [] {
+            std::int64_t now = 1000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto request = core.execute(command(core, "session.request", "ws-anna"));
+            require(request.ok, "pending request");
+            const auto deadline = byId(request.snapshot.sessions, request.sessionId).expiresAt;
+            const auto revision = request.snapshot.revision;
+            now = deadline - 1;
+            require(core.can("session.consent", request.sessionId), "consent available before deadline");
+            now = deadline;
+            require(!core.can("session.consent", request.sessionId), "consent query expires exactly at deadline");
+            now = deadline - 1;
+            require(!core.can("session.consent", request.sessionId), "clock rollback does not revive expired consent");
+            const auto projected = core.snapshot();
+            require(projected.revision == revision + 1 &&
+                    byId(projected.sessions, request.sessionId).status == "stopped" &&
+                    byId(projected.sessions, request.sessionId).allowedActions.empty(),
+                    "query publishes one durable revocation");
+            require(core.can("session.stop", request.sessionId), "emergency stop remains authorized");
+            require(core.snapshot().revision == projected.revision, "repeated queries do not increment revision");
+        });
         test("request receipt cannot change negotiated media options", [] {
             auto model = detail::demoModel();
             Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "media-receipt";
