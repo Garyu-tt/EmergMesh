@@ -618,6 +618,23 @@ class PackageSnapshotTests(unittest.TestCase):
                 self.assertFalse(out.exists())
             finally:
                 link.unlink()
+            # A special file is not a source artifact and must not silently
+            # disappear from the source distribution.
+            import os
+            if hasattr(os, "mkfifo"):
+                special = root / "unexpected.fifo"
+                os.mkfifo(special)
+                try:
+                    with patch("verify_pe.verify_release", return_value={}) as release, \
+                         patch("verify_pe.verify_native_pe"), \
+                         patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                         contextlib.redirect_stdout(io.StringIO()), \
+                         self.assertRaisesRegex(SystemExit, "non-regular source"):
+                        runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                    release.assert_not_called()
+                    self.assertFalse(out.exists())
+                finally:
+                    special.unlink()
             # A file above the verifier's cap must be refused before verification
             # or publication, not copied in full to the staging directory.
             with patch("verify_pe.MAX_IMAGE_BYTES", 8), \

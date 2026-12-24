@@ -51,6 +51,8 @@ def source_paths():
             raise SystemExit(f"Refusing source symlink: {relative}")
         if path.is_file():
             yield path
+        elif not path.is_dir():
+            raise SystemExit(f"Refusing non-regular source: {relative}")
 
 # Check before copying legal notices or creating any staged deliverable.
 list(source_paths())
