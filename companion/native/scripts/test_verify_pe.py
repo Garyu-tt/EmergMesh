@@ -34,6 +34,21 @@ class SectionLayoutTests(unittest.TestCase):
                                       (0x100, 0x2000, 0x200, 0x400)])["bytes"], 0x800)
         self.verify([(0x100, 0x1000, 0, 0), (0x100, 0x2000, 0x200, 0x200)])
 
+    def test_pe_header_must_follow_dos_header(self):
+        for offset in (0x10, 0x20, 0x40):
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x100, 0x1000, 0x200, 0x200)])
+                header = bytes(data[0x80:0x80 + 24 + 0xF0 + 40])
+                data[offset:offset + len(header)] = header
+                struct.pack_into("<I", data, 0x3C, offset)
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if offset < 64:
+                    with self.assertRaisesRegex(PEVerificationError, "overlaps DOS header"):
+                        verify_native_pe(path)
+                else:
+                    self.assertEqual(verify_native_pe(path)["bytes"], 0x800)
+
     def test_reject_overlapping_sections(self):
         cases = [
             [(0x100, 0x1000, 0x200, 0x100)],
