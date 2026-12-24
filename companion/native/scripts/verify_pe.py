@@ -256,6 +256,13 @@ class _PE:
             payload_spans.append((address - self.resource_rva, address - self.resource_rva + size))
             results.append((language, memoryview(self.data)[location:location + size]))
         metadata = set(spans) | {(offset, offset + 16) for offset in leaf_offsets}
+        # Shared exact spans are valid; partially overlapping records from
+        # separate resource IDs are not.
+        if any((start, end) != (old_start, old_end)
+               and start < old_end and old_start < end
+               for start, end in metadata
+               for old_start, old_end in self._resource_metadata_spans):
+            self._fail("overlapping resource metadata")
         all_metadata = self._resource_metadata_spans | metadata
         all_payloads = self._resource_payload_spans | set(payload_spans)
         if any(start < meta_end and meta_start < end

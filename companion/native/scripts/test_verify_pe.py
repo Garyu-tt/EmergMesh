@@ -341,6 +341,33 @@ class ResourceDirectoryTests(unittest.TestCase):
                         with self.assertRaisesRegex(PEVerificationError, "payload overlaps resource metadata"):
                             pe.rcdata(order[1])
 
+    def test_resource_metadata_must_not_partially_overlap_across_ids(self):
+        for second in (0xa0, 0xa4, 0xb0):
+            for order in ((101, 102), (102, 101)):
+                with self.subTest(second=second, order=order), tempfile.TemporaryDirectory() as tmp:
+                    data = image([(0x3000, 0x1000, 0x3000, 0x200)])
+                    data.extend(bytes(0x3200 - len(data)))
+                    struct.pack_into("<I", data, 0x98 + 108, 3)
+                    struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                    base = 0x200
+                    struct.pack_into("<HHII", data, base + 12, 0, 1, 10, 0x80000040)
+                    struct.pack_into("<HHIIII", data, base + 0x40 + 12,
+                                     0, 2, 101, 0x80000060, 102, 0x80000080)
+                    struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0xa0)
+                    struct.pack_into("<HHII", data, base + 0x80 + 12, 0, 1, 1033, second)
+                    struct.pack_into("<IIII", data, base + 0xa0, 0x1100, 0x1104, 4, 0)
+                    if second != 0xa0:
+                        struct.pack_into("<IIII", data, base + second, 0x1104, 4, 0, 0)
+                    path = Path(tmp) / "fixture.exe"
+                    path.write_bytes(data)
+                    pe = _PE(path)
+                    pe.rcdata(order[0])
+                    if second == 0xa4:
+                        with self.assertRaisesRegex(PEVerificationError, "overlapping resource metadata"):
+                            pe.rcdata(order[1])
+                    else:
+                        self.assertEqual(len(pe.rcdata(order[1])), 1)
+
     def test_resource_payload_requires_nonzero_rva(self):
         for address in (0, 0x1100):
             with self.subTest(address=address), tempfile.TemporaryDirectory() as tmp:
