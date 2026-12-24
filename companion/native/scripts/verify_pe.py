@@ -52,6 +52,8 @@ class _PE:
         if data[:2] != b"MZ":
             self._fail("missing DOS MZ signature")
         pe = self._u32(data, 0x3C, "PE header offset")
+        if pe < 64:
+            self._fail("PE header overlaps DOS header")
         self._bounds(data, pe, 24, "PE/COFF header")
         if data[pe:pe + 4] != b"PE\0\0":
             self._fail("missing PE signature")
@@ -99,6 +101,8 @@ class _PE:
         self.resource_rva = self.resource_size = 0
         if directory_count >= 3:
             self.resource_rva, self.resource_size = struct.unpack_from("<II", data, optional + 112 + 2 * 8)
+        if bool(self.resource_rva) != bool(self.resource_size):
+            self._fail("incomplete resource data directory")
         self.resource: memoryview | None = None
 
     def _fail(self, message: str):
