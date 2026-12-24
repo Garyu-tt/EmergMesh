@@ -25,6 +25,8 @@ jobs:
           ctest --test-dir build/native --no-tests=error --output-on-failure --output-junit native-results.xml
           python companion/native/scripts/check_ctest_results.py --self-test
           python companion/native/scripts/check_ctest_results.py build/native/native-results.xml core layout
+      - name: Test PE packaging verification
+        run: python3 companion/native/scripts/test_verify_pe.py
       - name: Verify preferred vector and token sources
         run: python3 companion/native/vendor/exoboot_ui/source/regenerate.py --check
   windows:

@@ -83,9 +83,19 @@ class _PE:
             virtual_size, address, raw_size, raw_offset = struct.unpack_from("<IIII", data, offset + 8)
             if address + max(virtual_size, raw_size) > 0x100000000:
                 self._fail("section RVA range overflows")
+            extent = max(virtual_size, raw_size)
+            if extent and address < self.headers_size:
+                self._fail("section RVA overlaps headers")
             if raw_size:
                 self._bounds(data, raw_offset, raw_size, "section raw data")
-            self.sections.append((address, max(virtual_size, raw_size), raw_offset, raw_size))
+                if raw_offset < self.headers_size:
+                    self._fail("section raw data overlaps headers")
+            for other_address, other_extent, other_raw, other_size in self.sections:
+                if extent and other_extent and address < other_address + other_extent and other_address < address + extent:
+                    self._fail("overlapping section RVA ranges")
+                if raw_size and other_size and raw_offset < other_raw + other_size and other_raw < raw_offset + raw_size:
+                    self._fail("overlapping section raw data")
+            self.sections.append((address, extent, raw_offset, raw_size))
         self.resource_rva = self.resource_size = 0
         if directory_count >= 3:
             self.resource_rva, self.resource_size = struct.unpack_from("<II", data, optional + 112 + 2 * 8)
