@@ -24,7 +24,7 @@ def validate(root, required):
     unsuccessful = [
         case.get("name") for case in cases
         if not case.get("name") or case.get("status") != "run"
-        or any(case.find(tag) is not None for tag in ("failure", "error", "skipped"))
+        or any(node.tag in ("failure", "error", "skipped") for node in case.iter())
     ]
     if not cases or missing or duplicate or unsuccessful:
         raise ValueError(f"missing={sorted(missing)}, duplicate={duplicate}, unsuccessful={unsuccessful}")
@@ -53,6 +53,12 @@ class GuardTests(unittest.TestCase):
                 validate(ET.fromstring(report), ("core", "layout"))
         validate(ET.fromstring(f'<testsuite tests="2" failures="0" disabled="0" skipped="0">{good}</testsuite>'),
                  ("core", "layout"))
+
+    def test_nested_unsuccessful_case(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        for tag in ("failure", "error", "skipped"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                self.check(good + f'<testcase name="extra" status="run"><wrapper><{tag}/></wrapper></testcase>')
 
     def test_invalid(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
