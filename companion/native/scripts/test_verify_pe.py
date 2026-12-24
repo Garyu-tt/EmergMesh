@@ -493,6 +493,7 @@ class ReleasePayloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "LICENSES").mkdir()
+            (root / "LICENSES/original.txt").write_text("original license")
             app = root / "app.exe"
             app.write_bytes(image([(0x100, 0x1000, 0x200, 0x200)]))
             inputs = [app, root / "LICENSES/GPL-2.0-only.txt", root / "NOTICE.md",
@@ -574,6 +575,7 @@ class PackageSnapshotTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir(parents=True)
             (root / "LICENSES").mkdir()
+            (root / "LICENSES/original.txt").write_text("original license")
             (repo / ".github/workflows").mkdir(parents=True)
             for path in (repo / "README.md", root / "README.md", root / "NOTICE.md",
                          repo / ".github/workflows/companion-native.yml"):
@@ -598,6 +600,8 @@ class PackageSnapshotTests(unittest.TestCase):
                 for name in names:
                     (build / name).write_bytes(b"unverified replacement")
                 (root / "NOTICE.md").write_text("unverified replacement")
+                (root / "LICENSES/original.txt").unlink()
+                (root / "LICENSES/new.txt").write_text("unverified license")
                 return {"verified": True}
             # A source symlink must not disclose an unrelated file in the source ZIP.
             external = repo / "external.txt"
@@ -630,6 +634,12 @@ class PackageSnapshotTests(unittest.TestCase):
                 for name in names[2:]:
                     self.assertEqual(z.read(name), originals[name])
                     self.assertEqual(verified[name], originals[name])
+            with zipfile.ZipFile(out / "EmergMesh-Companion-0.4.0-Source.zip") as z:
+                self.assertEqual(z.read("EmergMesh-Companion-0.4.0/companion/native/NOTICE.md"),
+                                 b"fixture")
+                prefix = "EmergMesh-Companion-0.4.0/companion/native/LICENSES/"
+                self.assertEqual(z.read(prefix + "original.txt"), b"original license")
+                self.assertNotIn(prefix + "new.txt", z.namelist())
             manifest = json.loads((out / "build-artifacts.json").read_text())
             self.assertTrue(manifest["embedded_resources"]["verified"])
 

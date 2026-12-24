@@ -128,7 +128,13 @@ for path in source_paths():
     relative = path.relative_to(root)
     if path.is_relative_to(stage):
         continue
+    # Keep the direct legal files identical to the verified installer and
+    # binary ZIPs, even if a concurrent build replaces or removes them.
+    if relative == pathlib.Path("NOTICE.md") or relative.parent == pathlib.Path("LICENSES"):
+        continue
     source[str(source_prefix / "companion" / "native" / relative)] = path.read_bytes()
+for name, content in legal.items():
+    source[str(source_prefix / "companion" / "native" / name)] = content
 for name in ("README.md", ".github/workflows/companion-native.yml"):
     path = repository / name
     if not path.is_file():
