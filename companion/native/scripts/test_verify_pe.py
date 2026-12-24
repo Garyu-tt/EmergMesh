@@ -812,7 +812,27 @@ class PackageSnapshotTests(unittest.TestCase):
                 runpy.run_path(str(scripts / "package.py"), run_name="__main__")
             release.assert_not_called()
             self.assertFalse(out.exists())
-            with patch("verify_pe.verify_release", side_effect=verify_installer), \
+            # Excluded subtrees must be pruned, not enumerated and filtered afterward.
+            excluded = root / "build"
+            excluded.mkdir()
+            (excluded / "generated.txt").write_text("not source")
+            real_scandir = os.scandir
+            def guard_scandir(path):
+                if not isinstance(path, int):
+                    directory = Path(path)
+                    if any(directory.is_relative_to(skip) for skip in (build, excluded, stale_stage, out)):
+                        raise AssertionError(f"enumerated excluded subtree: {directory}")
+                return real_scandir(path)
+            real_rglob = Path.rglob
+            def guard_rglob(path, *args, **kwargs):
+                for entry in real_rglob(path, *args, **kwargs):
+                    if any(entry != skip and entry.is_relative_to(skip)
+                           for skip in (build, excluded, stale_stage, out)):
+                        raise AssertionError(f"enumerated excluded subtree: {entry}")
+                    yield entry
+            with patch.object(Path, "rglob", guard_rglob), \
+                 patch("os.scandir", side_effect=guard_scandir), \
+                 patch("verify_pe.verify_release", side_effect=verify_installer), \
                  patch("verify_pe.verify_native_pe", side_effect=verify_native), \
                  patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
                  contextlib.redirect_stdout(io.StringIO()):

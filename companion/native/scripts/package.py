@@ -49,22 +49,37 @@ excluded_source_dirs = {"build", "dist", "qa", "data", ".git", "__pycache__"}
 
 def source_paths():
     count = 0
-    for path in root.rglob("*"):
-        relative = path.relative_to(root)
-        if any(part in excluded_source_dirs or part.startswith(".emergmesh-package-")
-               for part in relative.parts):
-            continue
-        if path.is_relative_to(out) or (build != root and path.is_relative_to(build)):
-            continue
-        if path.is_symlink():
-            raise SystemExit(f"Refusing source symlink: {relative}")
-        if path.is_file():
+    def fail_walk(error):
+        raise SystemExit(f"Cannot enumerate source: {error}") from error
+
+    for directory, dirs, files in os.walk(root, topdown=True, onerror=fail_walk, followlinks=False):
+        parent = pathlib.Path(directory)
+        def excluded(path):
+            return (path.name in excluded_source_dirs
+                    or path.name.startswith(".emergmesh-package-")
+                    or path.is_relative_to(out)
+                    or (build != root and path.is_relative_to(build)))
+
+        # Filter before descending, not after recursively enumerating generated trees.
+        for name in dirs[:]:
+            path = parent / name
+            if excluded(path):
+                dirs.remove(name)
+            elif path.is_symlink():
+                raise SystemExit(f"Refusing source symlink: {path.relative_to(root)}")
+        for name in files:
+            path = parent / name
+            if excluded(path):
+                continue
+            relative = path.relative_to(root)
+            if path.is_symlink():
+                raise SystemExit(f"Refusing source symlink: {relative}")
+            if not path.is_file():
+                raise SystemExit(f"Refusing non-regular source: {relative}")
             count += 1
             if count > MAX_SOURCE_FILES:
                 raise SystemExit("invalid source file count: exceeds source entry budget")
             yield path
-        elif not path.is_dir():
-            raise SystemExit(f"Refusing non-regular source: {relative}")
 
 # Check before copying legal notices or creating any staged deliverable.
 for _ in source_paths():
