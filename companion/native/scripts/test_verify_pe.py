@@ -688,6 +688,21 @@ class PackageSnapshotTests(unittest.TestCase):
                 self.assertFalse(out.exists())
             finally:
                 oversized.unlink()
+            # Multiple individually valid source files must obey a total budget.
+            package_script = scripts / "package.py"
+            original_script = package_script.read_text()
+            package_script.write_text(original_script.replace(
+                "MAX_SOURCE_TOTAL_BYTES = 64 * 1024 * 1024", "MAX_SOURCE_TOTAL_BYTES = 32"))
+            try:
+                with patch("verify_pe.verify_release", return_value={}), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "total source size"):
+                    runpy.run_path(str(package_script), run_name="__main__")
+                self.assertFalse(out.exists())
+            finally:
+                package_script.write_text(original_script)
             # A file above the verifier's cap must be refused before verification
             # or publication, not copied in full to the staging directory.
             with patch("verify_pe.MAX_IMAGE_BYTES", 8), \
