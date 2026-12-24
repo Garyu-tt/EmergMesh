@@ -226,3 +226,15 @@ test('fixture is independent of inherited Git directory and configuration',t=>{
   }
  }
 });
+
+test('embedded commit verification ignores unrelated malformed user Git configuration',t=>{
+ const f=fixture(t);
+ const home=mkdtempSync(join(tmpdir(),'emergmesh-verify-home-'));
+ t.after(()=>rmSync(home,{recursive:true,force:true}));
+ writeFileSync(join(home,'.gitconfig'),'[broken\n');
+ const env={...process.env,HOME:home,USERPROFILE:home,XDG_CONFIG_HOME:home};
+ const r=f.run(undefined,undefined,{env});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.equal(JSON.parse(r.stdout).commit,f.commit);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
