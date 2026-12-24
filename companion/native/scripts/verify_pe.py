@@ -214,6 +214,16 @@ class _PE:
         if types == 0 or languages in (0, types):
             self._fail("cyclic RCDATA directory")
         entries = self._directory(languages)
+        # The selected directories and their leaf records must be disjoint.
+        # Otherwise directory header bytes can double as a data entry.
+        spans = []
+        for directory_offset in (0, types, languages):
+            named, numeric = struct.unpack_from("<HH", self.resource, directory_offset + 12)
+            spans.append((directory_offset, directory_offset + 16 + 8 * (named + numeric)))
+        if any(start < other_end and other_start < end
+               for index, (start, end) in enumerate(spans)
+               for other_start, other_end in spans[:index]):
+            self._fail("overlapping resource metadata")
         if not 1 <= len(entries) <= MAX_LANGUAGES:
             self._fail(f"RCDATA {ordinal}: invalid or excessive language count")
         results = []
@@ -223,6 +233,8 @@ class _PE:
             if offset % 4:
                 self._fail("unaligned resource data entry")
             self._bounds(self.resource, offset, 16, "resource data entry")
+            if any(offset < end and start < offset + 16 for start, end in spans):
+                self._fail("overlapping resource metadata")
             address, size, _codepage, reserved = struct.unpack_from("<IIII", self.resource, offset)
             if reserved:
                 self._fail("resource data entry reserved field is nonzero")
