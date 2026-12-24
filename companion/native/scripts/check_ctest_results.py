@@ -61,6 +61,13 @@ def validate(root, required):
     }
     if any(child.tag not in children[node.tag] for node in root.iter() for child in node):
         raise ValueError("unexpected CTest report nesting")
+    # Metadata is diagnostic only, but unknown attributes can introduce
+    # contradictory outcomes. CTest property records use name/value.
+    metadata_attributes = {"properties": set(), "property": {"name", "value"},
+                           "system-out": set(), "system-err": set()}
+    if any(set(node.attrib) - metadata_attributes[node.tag]
+           for node in root.iter() if node.tag in metadata_attributes):
+        raise ValueError("unexpected metadata attribute in CTest report")
     # Structural containers have no text payload in CTest JUnit. Only
     # leaf elements may carry output; non-whitespace tails are invalid.
     if any((node.tag in ("testsuite", "testcase", "properties") and (node.text or "").strip())
@@ -317,6 +324,15 @@ class GuardTests(unittest.TestCase):
         for attribute in ('result="failed"', 'outcome="skipped"', 'unexpected="1"'):
             with self.subTest(attribute=attribute), self.assertRaisesRegex(ValueError, "unexpected testcase attribute"):
                 self.check(good.replace('status="run"', 'status="run" ' + attribute, 1))
+
+    def test_foreign_metadata_attributes(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        self.check(good + '<properties><property name="label" value="value"/></properties><system-out>ok</system-out>')
+        for extra in ('<properties status="failed"/>',
+                      '<properties><property name="label" value="value" outcome="failed"/></properties>',
+                      '<system-out status="failed"/>', '<system-err result="skipped"/>'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "unexpected metadata attribute"):
+                self.check(good + extra)
 
     def test_duplicate_metadata_blocks(self):
         good = '<testcase name="core" status="run"><properties/><system-out>ok</system-out></testcase><testcase name="layout" status="run"/>'
