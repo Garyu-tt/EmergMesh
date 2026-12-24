@@ -31,10 +31,6 @@ metadata_names = ("SHA256SUMS.txt", "build-artifacts.json")
 for path in (application, setup, *(build / name for name in test_names)):
     if not path.is_file():
         raise SystemExit(f"Required build output is missing: {path.name}")
-try:
-    verification = verify_release(setup, application, root)
-except PEVerificationError as error:
-    raise SystemExit(str(error)) from error
 if out.exists():
     unexpected = [path.name for path in out.iterdir() if path.name not in artifact_names + metadata_names or not path.is_file()]
     if unexpected:
@@ -42,6 +38,23 @@ if out.exists():
 out.parent.mkdir(parents=True, exist_ok=True)
 staging = tempfile.TemporaryDirectory(prefix=".emergmesh-package-", dir=out.parent)
 stage = pathlib.Path(staging.name)
+
+# Verify private copies and package those same bytes. A concurrent build
+# replacing an input after verification must not change the deliverables.
+inputs = stage / "inputs"
+inputs.mkdir()
+for path in (application, setup, *(build / name for name in test_names)):
+    shutil.copyfile(path, inputs / path.name)
+application, setup = inputs / application.name, inputs / setup.name
+(inputs / "LICENSES").mkdir()
+shutil.copyfile(root / "NOTICE.md", inputs / "NOTICE.md")
+for path in root.joinpath("LICENSES").glob("*"):
+    if path.is_file():
+        shutil.copyfile(path, inputs / "LICENSES" / path.name)
+try:
+    verification = verify_release(setup, application, inputs)
+except PEVerificationError as error:
+    raise SystemExit(str(error)) from error
 
 def sha(path):
     with path.open("rb") as stream:
@@ -67,13 +80,12 @@ def archive(path, files):
 pe(application)
 shutil.copyfile(application, stage / application.name)
 files = {"EmergMeshCompanion.exe": application.read_bytes(), "portable.mode": b"EmergMesh Companion portable profile\n"}
-legal = {"NOTICE.md": (root / "NOTICE.md").read_bytes()}
-for path in root.joinpath("LICENSES").glob("*"):
+legal = {"NOTICE.md": (inputs / "NOTICE.md").read_bytes()}
+for path in inputs.joinpath("LICENSES").glob("*"):
     if path.is_file():
         legal["LICENSES/" + path.name] = path.read_bytes()
 files.update(legal)
-for name in ("README.md", "NOTICE.md"):
-    files[name] = (root / name).read_bytes()
+files["README.md"] = (root / "README.md").read_bytes()
 for path in root.joinpath("docs").glob("*.md"):
     files["docs/" + path.name] = path.read_bytes()
 archive(stage / artifact_names[1], files)
@@ -82,7 +94,7 @@ shutil.copyfile(setup, stage / artifact_names[2])
 
 tests = dict(legal)
 for name in test_names:
-    path = build / name
+    path = inputs / name
     pe(path)
     tests[name] = path.read_bytes()
 archive(stage / artifact_names[3], tests)

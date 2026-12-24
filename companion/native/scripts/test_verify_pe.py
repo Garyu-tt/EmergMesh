@@ -557,5 +557,67 @@ class ReleasePayloadTests(unittest.TestCase):
             setup.write_bytes(data)
             self.assertEqual(verify_release(setup, app, root), receipt)
 
+class PackageSnapshotTests(unittest.TestCase):
+    def test_published_executables_are_verified_snapshots(self):
+        import contextlib
+        import io
+        import json
+        import runpy
+        import shutil
+        import sys
+        import zipfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            root = repo / "companion/native"
+            scripts = root / "scripts"
+            scripts.mkdir(parents=True)
+            (root / "LICENSES").mkdir()
+            (repo / ".github/workflows").mkdir(parents=True)
+            for path in (repo / "README.md", root / "README.md", root / "NOTICE.md",
+                         repo / ".github/workflows/companion-native.yml"):
+                path.write_text("fixture")
+            shutil.copyfile(Path(__file__).with_name("package.py"), scripts / "package.py")
+            build, out = repo / "build", repo / "out"
+            build.mkdir()
+            names = ("EmergMeshCompanion.exe", "EmergMeshSetup.exe",
+                     "EmergMeshCoreTests.exe", "EmergMeshLayoutTests.exe",
+                     "EmergMeshPlatformTests.exe")
+            originals = {name: name.encode() for name in names}
+            for name, content in originals.items():
+                (build / name).write_bytes(content)
+            verified = {}
+            def verify_native(path):
+                verified[path.name] = path.read_bytes()
+            def verify_installer(setup, app, source):
+                self.assertEqual(setup.read_bytes(), originals[setup.name])
+                self.assertEqual(app.read_bytes(), originals[app.name])
+                self.assertEqual((source / "NOTICE.md").read_text(), "fixture")
+                # Simulate a concurrent build replacing the original inputs.
+                for name in names:
+                    (build / name).write_bytes(b"unverified replacement")
+                (root / "NOTICE.md").write_text("unverified replacement")
+                return {"verified": True}
+            with patch("verify_pe.verify_release", side_effect=verify_installer), \
+                 patch("verify_pe.verify_native_pe", side_effect=verify_native), \
+                 patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+            self.assertEqual((out / names[0]).read_bytes(), originals[names[0]])
+            self.assertEqual((out / "EmergMesh-Companion-0.4.0-Setup-x64.exe").read_bytes(),
+                             originals[names[1]])
+            with zipfile.ZipFile(out / "EmergMesh-Companion-0.4.0-Windows-x64-Portable.zip") as z:
+                self.assertEqual(z.read(names[0]), originals[names[0]])
+                self.assertEqual(z.read("NOTICE.md"), b"fixture")
+            with zipfile.ZipFile(out / "EmergMesh-Companion-0.4.0-Windows-x64-Tests.zip") as z:
+                self.assertEqual(z.read("NOTICE.md"), b"fixture")
+                for name in names[2:]:
+                    self.assertEqual(z.read(name), originals[name])
+                    self.assertEqual(verified[name], originals[name])
+            manifest = json.loads((out / "build-artifacts.json").read_text())
+            self.assertTrue(manifest["embedded_resources"]["verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
