@@ -315,6 +315,32 @@ class ResourceDirectoryTests(unittest.TestCase):
                 else:
                     self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])
 
+    def test_resource_payload_must_not_overlap_sibling_metadata(self):
+        for address in (0x1080, 0x10c0, 0x1100):
+            for order in ((101, 102), (102, 101)):
+                with self.subTest(address=address, order=order), tempfile.TemporaryDirectory() as tmp:
+                    data = image([(0x600, 0x1000, 0x600, 0x200)])
+                    struct.pack_into("<I", data, 0x98 + 108, 3)
+                    struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                    base = 0x200
+                    struct.pack_into("<HHII", data, base + 12, 0, 1, 10, 0x80000040)
+                    struct.pack_into("<HHIIII", data, base + 0x40 + 12,
+                                     0, 2, 101, 0x80000060, 102, 0x80000080)
+                    struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0xa0)
+                    struct.pack_into("<HHII", data, base + 0x80 + 12, 0, 1, 1033, 0xc0)
+                    struct.pack_into("<IIII", data, base + 0xa0, address, 4, 0, 0)
+                    struct.pack_into("<IIII", data, base + 0xc0, 0x1104, 4, 0, 0)
+                    data[base + 0x100:base + 0x108] = b"testgood"
+                    path = Path(tmp) / "fixture.exe"
+                    path.write_bytes(data)
+                    pe = _PE(path)
+                    pe.rcdata(order[0])
+                    if address == 0x1100:
+                        pe.rcdata(order[1])
+                    else:
+                        with self.assertRaisesRegex(PEVerificationError, "payload overlaps resource metadata"):
+                            pe.rcdata(order[1])
+
     def test_resource_payload_requires_nonzero_rva(self):
         for address in (0, 0x1100):
             with self.subTest(address=address), tempfile.TemporaryDirectory() as tmp:

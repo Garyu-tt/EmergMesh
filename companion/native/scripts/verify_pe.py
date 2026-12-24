@@ -117,6 +117,10 @@ class _PE:
                 self._fail("resource directory header is truncated")
             self._rva(self.resource_rva, self.resource_size)
         self.resource: memoryview | None = None
+        # Accumulate spans of successfully inspected RCDATA paths so a
+        # payload cannot masquerade as metadata of a different required ID.
+        self._resource_metadata_spans: set[tuple[int, int]] = set()
+        self._resource_payload_spans: set[tuple[int, int]] = set()
 
     def _fail(self, message: str):
         raise PEVerificationError(f"{self.path}: {message}")
@@ -251,10 +255,14 @@ class _PE:
             location = self._rva(address, size)
             payload_spans.append((address - self.resource_rva, address - self.resource_rva + size))
             results.append((language, memoryview(self.data)[location:location + size]))
-        metadata = spans + [(offset, offset + 16) for offset in leaf_offsets]
+        metadata = set(spans) | {(offset, offset + 16) for offset in leaf_offsets}
+        all_metadata = self._resource_metadata_spans | metadata
+        all_payloads = self._resource_payload_spans | set(payload_spans)
         if any(start < meta_end and meta_start < end
-               for start, end in payload_spans for meta_start, meta_end in metadata):
+               for start, end in all_payloads for meta_start, meta_end in all_metadata):
             self._fail("payload overlaps resource metadata")
+        self._resource_metadata_spans = all_metadata
+        self._resource_payload_spans = all_payloads
         return results
 
 
