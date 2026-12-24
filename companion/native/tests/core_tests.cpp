@@ -1539,6 +1539,31 @@ int main() {
             require(detail::dispatch(model, Role::Employee, stop, 1002, noRead).ok,
                     "session-target stop remains supported");
         });
+        test("support creation requires a device or empty target", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending session created");
+            Command create; create.action = "request.create"; create.target = pending.sessionId;
+            create.requestId = "support-target-kind"; create.input["title"] = "Support ticket";
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size(), requests = model.state.requests.size();
+            require(detail::modelCan(model, Role::Employee, create.action, "ws-anna", 1001),
+                    "employee can create a device-targeted ticket");
+            require(!detail::modelCan(model, Role::Employee, create.action, create.target, 1001),
+                    "support permission rejects session target");
+            const auto denied = detail::dispatch(model, Role::Employee, create, 1001, noRead);
+            require(!denied.ok && denied.error == "denied", "session-target support request denied");
+            require(model.state.revision == revision && model.sequence == sequence &&
+                    model.receipts.size() == receipts && model.state.requests.size() == requests,
+                    "denial preserves ticket state and idempotency key");
+            create.target = "ws-anna";
+            require(detail::dispatch(model, Role::Employee, create, 1001, noRead).ok,
+                    "valid device target works with unused request ID");
+            create.target.clear(); create.requestId = "support-empty-target";
+            require(detail::dispatch(model, Role::Employee, create, 1002, noRead).ok,
+                    "targetless ticket remains supported");
+        });
         test("terminal allowlist contains no OS execution", [] {
             Core core(Mode::Demo, Role::Employee);
             auto result = core.execute(command(core, "terminal.run", "vm-anna", {{"command", "whoami"}})); require(result.ok && result.output == "Анна Мельник", "synthetic actor");

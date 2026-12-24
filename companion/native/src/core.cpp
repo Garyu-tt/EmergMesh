@@ -231,7 +231,7 @@ bool modelCan(Model& model, Role role, std::string_view requestedAction, std::st
     if (action == "task.toggle") { const auto* value = find(model.state.tasks, target); return value && permitted(principal, "tasks.manage", *value); }
     if (action == "request.resolve") { const auto* value = find(model.state.requests, target); return value && permitted(principal, "requests.manage", *value); }
     if (action == "policy.update") { const auto* value = find(model.state.policies, target); return value && value->editable && permitted(principal, "policy.update", *value); }
-    if (action == "request.create") { Resource own; own.organizationId = principal.organizationId; own.departmentId = principal.departmentId; own.ownerId = principal.id; return permitted(principal, "requests.create", own) && (target.empty() || (device && permitted(principal, "device.read", *device))); }
+    if (action == "request.create") { Resource own; own.organizationId = principal.organizationId; own.departmentId = principal.departmentId; own.ownerId = principal.id; return permitted(principal, "requests.create", own) && (target.empty() || (device && target == device->id && permitted(principal, "device.read", *device))); }
     return false;
 }
 
