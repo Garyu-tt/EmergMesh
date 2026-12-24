@@ -143,7 +143,7 @@ class _PE:
             self._fail("excessive resource directory entry count")
         self._bounds(data, offset + 16, count * 8, "resource directory entries")
         entries = []
-        seen = set()
+        previous_id = -1
         for index in range(count):
             name, destination = struct.unpack_from("<II", data, offset + 16 + index * 8)
             is_named = bool(name & 0x80000000)
@@ -156,9 +156,9 @@ class _PE:
                 ordinal = None
             else:
                 ordinal = name
-                if ordinal > 0xFFFF or ordinal in seen:
-                    self._fail("invalid or duplicate numeric resource ID")
-                seen.add(ordinal)
+                if ordinal > 0xFFFF or ordinal <= previous_id:
+                    self._fail("invalid numeric resource ID ordering or duplicate")
+                previous_id = ordinal
             entries.append((ordinal, bool(destination & 0x80000000), destination & 0x7FFFFFFF))
         return entries
 

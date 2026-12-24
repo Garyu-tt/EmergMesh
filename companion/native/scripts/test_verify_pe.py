@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from verify_pe import PEVerificationError, verify_native_pe
+from verify_pe import PEVerificationError, _PE, verify_native_pe
 
 
 def image(sections):
@@ -45,6 +45,33 @@ class SectionLayoutTests(unittest.TestCase):
             with self.subTest(sections=sections), self.assertRaises(PEVerificationError):
                 self.verify(sections)
 
+
+
+class ResourceDirectoryTests(unittest.TestCase):
+    def test_numeric_resource_ids_are_sorted(self):
+        # Root has two numeric resource types; RCDATA points to a valid
+        # one-ID/one-language tree with a four-byte payload.
+        for ids in ((9, 10), (10, 9)):
+            with self.subTest(ids=ids), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x600, 0x1000, 0x600, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                base = 0x200
+                struct.pack_into("<HH", data, base + 12, 0, 2)
+                for i, ordinal in enumerate(ids):
+                    struct.pack_into("<II", data, base + 16 + 8*i,
+                                     ordinal, 0x80000040 if ordinal == 10 else 0x80000080)
+                struct.pack_into("<HHII", data, base + 0x40 + 12, 0, 1, 101, 0x80000060)
+                struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0x90)
+                struct.pack_into("<IIII", data, base + 0x90, 0x1100, 4, 0, 0)
+                data[base + 0x100:base + 0x104] = b"test"
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if ids == (9, 10):
+                    self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])
+                else:
+                    with self.assertRaisesRegex(PEVerificationError, "resource ID ordering"):
+                        _PE(path).rcdata(101)
 
 if __name__ == "__main__":
     unittest.main()
