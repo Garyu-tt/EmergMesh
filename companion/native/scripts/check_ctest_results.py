@@ -10,6 +10,10 @@ def validate(root, required):
     # hidden in arbitrary XML or a report with contradictory totals.
     if root.tag != "testsuite":
         raise ValueError("expected CTest testsuite root")
+    # CTest JUnit uses unqualified element names. Reject namespaced
+    # elements rather than silently ignoring hidden outcomes or cases.
+    if any(node.tag.startswith("{") for node in root.iter()):
+        raise ValueError("unexpected XML namespace in CTest report")
     cases = root.findall("testcase")
     if len(cases) != len(list(root.iter("testcase"))):
         raise ValueError("unexpected nested testcase")
@@ -70,6 +74,12 @@ class GuardTests(unittest.TestCase):
         for tag in ("failure", "error", "skipped"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 self.check(good + f'<testcase name="extra" status="run"><wrapper><{tag}/></wrapper></testcase>')
+
+    def test_namespaced_elements(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        for tag in ("failure", "error", "skipped", "testcase"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                self.check(good + f'<x:{tag} xmlns:x="urn:unexpected"/>')
 
     def test_invalid(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
