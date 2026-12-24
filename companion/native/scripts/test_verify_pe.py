@@ -1,10 +1,11 @@
 """Synthetic PE header regressions; no native executable is run."""
+import hashlib
 import struct
 import tempfile
 import unittest
 from pathlib import Path
 
-from verify_pe import PEVerificationError, _PE, verify_native_pe
+from verify_pe import PEVerificationError, _PE, verify_native_pe, verify_release
 
 
 def image(sections):
@@ -241,6 +242,65 @@ class ResourceDirectoryTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(PEVerificationError, "resource ID ordering"):
                         _PE(path).rcdata(101)
+
+
+class ReleasePayloadTests(unittest.TestCase):
+    def test_every_language_and_notice_matches(self):
+        # Real PE fixture: five required resource IDs, two language variants
+        # each, and independent payload regions so only one can be corrupted.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "LICENSES").mkdir()
+            app = root / "app.exe"
+            app.write_bytes(image([(0x100, 0x1000, 0x200, 0x200)]))
+            inputs = [app, root / "LICENSES/GPL-2.0-only.txt", root / "NOTICE.md",
+                      root / "LICENSES/Exoboot-artwork-LICENSES.md",
+                      root / "LICENSES/LLVM-MinGW-runtime.txt"]
+            for i, path in enumerate(inputs[1:], 1):
+                path.write_bytes(f"notice {i}".encode())
+            data = image([(0x3000, 0x1000, 0x3000, 0x200)])
+            data.extend(bytes(0x3200 - len(data)))
+            struct.pack_into("<I", data, 0x98 + 108, 3)
+            struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x300)
+            base = 0x200
+            struct.pack_into("<HHII", data, base + 12, 0, 1, 10, 0x80000040)
+            struct.pack_into("<HH", data, base + 0x40 + 12, 0, 5)
+            locations = []
+            cursor = 0x300
+            for i, path in enumerate(inputs):
+                directory = 0x80 + 0x20 * i
+                struct.pack_into("<II", data, base + 0x50 + 8*i, 101+i,
+                                 0x80000000 | directory)
+                struct.pack_into("<HH", data, base + directory + 12, 0, 2)
+                payload = path.read_bytes()
+                for j, language in enumerate((0, 1033)):
+                    leaf = 0x140 + 0x10 * (2*i+j)
+                    struct.pack_into("<II", data, base + directory + 16 + 8*j,
+                                     language, leaf)
+                    struct.pack_into("<IIII", data, base + leaf,
+                                     0x1000 + cursor, len(payload), 0, 0)
+                    data[base+cursor:base+cursor+len(payload)] = payload
+                    locations.append((101+i, language, base+cursor))
+                    cursor += len(payload)
+            setup = root / "setup.exe"
+            setup.write_bytes(data)
+            receipt = verify_release(setup, app, root)
+            self.assertTrue(receipt["verified"])
+            self.assertEqual(set(receipt["resources"]), {str(i) for i in range(101,106)})
+            for i, path in enumerate(inputs):
+                variants = receipt["resources"][str(101+i)]["variants"]
+                expected = {"bytes": len(path.read_bytes()),
+                            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                self.assertEqual(variants, [dict(expected, language="0x0000"),
+                                            dict(expected, language="0x0409")])
+            for ordinal, language, offset in locations:
+                with self.subTest(ordinal=ordinal, language=language):
+                    broken = bytearray(data)
+                    broken[offset] ^= 1
+                    setup.write_bytes(broken)
+                    with self.assertRaisesRegex(PEVerificationError,
+                            f"RCDATA {ordinal}, language 0x{language:04x}"):
+                        verify_release(setup, app, root)
 
 if __name__ == "__main__":
     unittest.main()
