@@ -10,13 +10,18 @@ def validate(root, required):
     # hidden in arbitrary XML or a report with contradictory totals.
     if root.tag != "testsuite":
         raise ValueError("expected CTest testsuite root")
+    # CTest JUnit uses unqualified element names. Reject namespaced
+    # elements rather than silently ignoring hidden outcomes or cases.
+    if any(node.tag.startswith("{") or any(key.startswith("{") for key in node.attrib)
+           for node in root.iter()):
+        raise ValueError("unexpected XML namespace in CTest report")
     cases = root.findall("testcase")
     if len(cases) != len(list(root.iter("testcase"))):
         raise ValueError("unexpected nested testcase")
     for key, expected in (("tests", len(cases)), ("failures", 0),
                           ("errors", 0), ("disabled", 0), ("skipped", 0)):
         actual = root.get(key)
-        if actual is not None and actual != str(expected):
+        if (actual is not None or key != "errors") and actual != str(expected):
             raise ValueError(f"invalid testsuite {key}: {actual!r}, expected {expected}")
     # A suite-level failure (including a fixture/reporting error) must not
     # be hidden by successful required cases.
@@ -36,7 +41,9 @@ def validate(root, required):
 
 class GuardTests(unittest.TestCase):
     def check(self, body):
-        validate(ET.fromstring("<testsuite>" + body + "</testsuite>"), ("core", "layout"))
+        root = ET.fromstring("<testsuite>" + body + "</testsuite>")
+        root.attrib.update(tests=str(len(root.findall("testcase"))), failures="0", disabled="0", skipped="0")
+        validate(root, ("core", "layout"))
 
     def test_valid(self):
         self.check('<testcase name="core" status="run"/><testcase name="layout" status="run"/>')
@@ -58,6 +65,21 @@ class GuardTests(unittest.TestCase):
         validate(ET.fromstring(f'<testsuite tests="2" failures="0" disabled="0" skipped="0">{good}</testsuite>'),
                  ("core", "layout"))
 
+    def test_missing_or_namespaced_totals(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        attributes = dict(tests="2", failures="0", disabled="0", skipped="0")
+        for key in attributes:
+            root = ET.fromstring(f'<testsuite>{good}</testsuite>')
+            root.attrib.update(attributes)
+            del root.attrib[key]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate(root, ("core", "layout"))
+        root = ET.fromstring(f'<testsuite>{good}</testsuite>')
+        root.attrib.update(attributes)
+        root.set("{urn:unexpected}errors", "1")
+        with self.assertRaises(ValueError):
+            validate(root, ("core", "layout"))
+
     def test_suite_level_unsuccessful_outcome(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
         for tag in ("failure", "error", "skipped"):
@@ -70,6 +92,12 @@ class GuardTests(unittest.TestCase):
         for tag in ("failure", "error", "skipped"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 self.check(good + f'<testcase name="extra" status="run"><wrapper><{tag}/></wrapper></testcase>')
+
+    def test_namespaced_elements(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        for tag in ("failure", "error", "skipped", "testcase"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                self.check(good + f'<x:{tag} xmlns:x="urn:unexpected"/>')
 
     def test_invalid(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
