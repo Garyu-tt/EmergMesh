@@ -75,6 +75,25 @@ int main() {
             Scope resource; resource.kind = ScopeKind::Resource; resource.resourceId = a.id;
             p.grants.push_back({"device.manage", resource}); require(deviceActionAllowed(p, "device.update", a), "resource grant works");
         });
+        test("owner grants require a known organization", [] {
+            Principal principal; principal.id = "owner";
+            Scope scope; scope.kind = ScopeKind::Owner; scope.ownerId = principal.id;
+            principal.grants = {{"device.read", scope}, {"device.manage", scope}};
+            Device device; device.id = "device"; device.ownerId = principal.id;
+            device.capabilities = {"settings"};
+            require(!permitted(principal, "device.read", device), "missing organization cannot match owner scope");
+            require(!deviceActionAllowed(principal, "device.update", device), "missing tenant cannot authorize management");
+            principal.organizationId = "tenant-a";
+            require(!permitted(principal, "device.read", device), "missing resource organization refused");
+            device.organizationId = "tenant-b";
+            require(!permitted(principal, "device.read", device), "foreign tenant refused");
+            device.organizationId = principal.organizationId;
+            require(deviceActionAllowed(principal, "device.update", device), "known matching owner tenant allowed");
+            device.ownerId = "other"; device.assignedTo = {principal.id};
+            require(deviceActionAllowed(principal, "device.update", device), "known matching assignee tenant allowed");
+            principal.organizationId.clear(); device.organizationId.clear();
+            require(!permitted(principal, "device.read", device), "missing organization cannot match assigned owner scope");
+        });
         test("manager and lead do not inherit technical privileges", [] {
             Core core(Mode::Demo, Role::Manager);
             require(!core.can("terminal.run", "pve-core"), "manager not infrastructure operator");

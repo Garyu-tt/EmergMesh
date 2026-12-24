@@ -147,7 +147,7 @@ bool scopeMatches(const Scope& scope, const Resource& resource, const Principal&
     case ScopeKind::Global: return true;
     case ScopeKind::Organization: return !scope.organizationId.empty() && resource.organizationId == scope.organizationId;
     case ScopeKind::Department: return !scope.organizationId.empty() && !scope.departmentId.empty() && resource.organizationId == scope.organizationId && resource.departmentId == scope.departmentId;
-    case ScopeKind::Owner: return !scope.ownerId.empty() && resource.organizationId == principal.organizationId && (resource.ownerId == scope.ownerId || has(resource.assignedTo, scope.ownerId));
+    case ScopeKind::Owner: return !scope.ownerId.empty() && !principal.organizationId.empty() && resource.organizationId == principal.organizationId && (resource.ownerId == scope.ownerId || has(resource.assignedTo, scope.ownerId));
     case ScopeKind::Resource: return !scope.resourceId.empty() && resource.id == scope.resourceId;
     }
     return false;
