@@ -143,6 +143,8 @@ class _PE:
         data = self.resource
         assert data is not None
         self._bounds(data, offset, 16, "resource directory")
+        if self._u32(data, offset, "resource directory characteristics"):
+            self._fail("reserved resource directory flags are nonzero")
         named, numeric = struct.unpack_from("<HH", data, offset + 12)
         count = named + numeric
         if count > MAX_DIRECTORY_ENTRIES:
