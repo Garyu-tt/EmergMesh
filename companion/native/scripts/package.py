@@ -127,15 +127,30 @@ def snapshot(source, destination, limit):
                 copied += len(chunk)
     if not copied:
         raise SystemExit(f"invalid snapshot size: {source.name} is empty")
+    return copied
 
 for path in (application, setup, *(build / name for name in test_names)):
     snapshot(path, inputs / path.name, MAX_IMAGE_BYTES)
 application, setup = inputs / application.name, inputs / setup.name
 (inputs / "LICENSES").mkdir()
-snapshot(root / "NOTICE.md", inputs / "NOTICE.md", MAX_NOTICE_BYTES)
+legal_bytes = 0
+def snapshot_legal(source, destination):
+    global legal_bytes
+    remaining = MAX_SOURCE_TOTAL_BYTES - legal_bytes
+    if remaining <= 0:
+        raise SystemExit("invalid total source size: exceeds legal snapshot budget")
+    # Bound staging and subsequent in-memory legal data before verification.
+    try:
+        legal_bytes += snapshot(source, destination, min(MAX_NOTICE_BYTES, remaining))
+    except SystemExit as error:
+        if remaining < MAX_NOTICE_BYTES and str(error).startswith("invalid snapshot size:") and "exceeds" in str(error):
+            raise SystemExit("invalid total source size: exceeds legal snapshot budget") from error
+        raise
+
+snapshot_legal(root / "NOTICE.md", inputs / "NOTICE.md")
 for path in root.joinpath("LICENSES").glob("*"):
     if path.is_file():
-        snapshot(path, inputs / "LICENSES" / path.name, MAX_NOTICE_BYTES)
+        snapshot_legal(path, inputs / "LICENSES" / path.name)
 try:
     verification = verify_release(setup, application, inputs)
 except PEVerificationError as error:

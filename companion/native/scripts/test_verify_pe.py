@@ -720,6 +720,24 @@ class PackageSnapshotTests(unittest.TestCase):
                 self.assertFalse(out.exists())
             finally:
                 package_script.write_text(original_script)
+            # Bound the aggregate legal snapshot before verification, not only
+            # when assembling the final source ZIP.
+            extra = root / "LICENSES/extra.txt"
+            extra.write_bytes(b"x" * 24)
+            package_script.write_text(original_script.replace(
+                "MAX_SOURCE_TOTAL_BYTES = 64 * 1024 * 1024", "MAX_SOURCE_TOTAL_BYTES = 32"))
+            try:
+                with patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "legal snapshot budget"):
+                    runpy.run_path(str(package_script), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                extra.unlink()
+                package_script.write_text(original_script)
             # A file above the verifier's cap must be refused before verification
             # or publication, not copied in full to the staging directory.
             with patch("verify_pe.MAX_IMAGE_BYTES", 8), \
