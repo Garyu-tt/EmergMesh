@@ -1,6 +1,7 @@
 """Require complete, successful CTest JUnit results, not just a zero exit code."""
 import collections
 import pathlib
+import shutil
 import subprocess
 import tempfile
 import sys
@@ -128,6 +129,45 @@ class GuardTests(unittest.TestCase):
                 # Forged zero totals must not conceal the individual result.
                 with self.assertRaises(ValueError):
                     validate(report(extra), ("core", "layout"))
+
+    @unittest.skipUnless(shutil.which("ctest"), "CTest executable unavailable")
+    def test_live_ctest_report(self):
+        # Exercise the actual producer, including zero-exit non-passing runs.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            python = pathlib.Path(sys.executable).as_posix()
+            fixture = root / "CTestTestfile.cmake"
+            fixture.write_text(
+                "".join(f'add_test({name} [=[{python}]=] "-c" "raise SystemExit({code})")\n'
+                        for name, code in (("core", 0), ("layout", 0), ("skip", 77),
+                                           ("disabled", 0), ("failure", 1))) +
+                "set_tests_properties(skip PROPERTIES SKIP_RETURN_CODE 77)\n"
+                "set_tests_properties(disabled PROPERTIES DISABLED TRUE)\n",
+                encoding="utf-8")
+            for extra, expected in (("", True), ("skip", False), ("disabled", False),
+                                    ("failure", False)):
+                with self.subTest(extra=extra):
+                    report = root / ("report-" + (extra or "success") + ".xml")
+                    pattern = "^(core|layout" + ("|" + extra if extra else "") + ")$"
+                    result = subprocess.run(
+                        ["ctest", "--test-dir", str(root), "-R", pattern,
+                         "--no-tests=error", "--output-junit", str(report)],
+                        capture_output=True, text=True, timeout=30, check=False)
+                    if extra == "failure":
+                        self.assertNotEqual(result.returncode, 0)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    tree = ET.parse(report).getroot()
+                    if expected:
+                        validate(tree, ("core", "layout"))
+                    else:
+                        with self.assertRaises(ValueError):
+                            validate(tree, ("core", "layout"))
+                        for key in ("failures", "disabled", "skipped", "errors"):
+                            if key in tree.attrib:
+                                tree.set(key, "0")
+                        with self.assertRaises(ValueError):
+                            validate(tree, ("core", "layout"))
 
     def test_valid(self):
         self.check('<testcase name="core" status="run"/><testcase name="layout" status="run"/>')
