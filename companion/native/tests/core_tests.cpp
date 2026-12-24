@@ -592,6 +592,35 @@ int main() {
                     model.state.revision == rev + 2 && model.receipts.size() == receipts,
                     "second expiry independently committed");
         });
+        test("concurrent permission and receipt queries commit expiry only once", [] {
+            std::int64_t now = 1000;
+            Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto request = core.execute(command(core, "session.request", "ws-anna"));
+            require(request.ok, "pending consent request");
+            const auto consent = command(core, "session.consent", request.sessionId,
+                {{"approved", "true"}, {"demoOwnerConsent", "true"}}, "query-expiry-race");
+            const auto active = core.execute(consent);
+            require(active.ok, "initial approval");
+            const auto deadline = byId(active.snapshot.sessions, request.sessionId).expiresAt;
+            now = deadline;
+            bool allowed = true;
+            Result replay;
+            Snapshot view;
+            std::thread query([&] { allowed = core.can("session.consent", request.sessionId); });
+            std::thread duplicate([&] { replay = core.execute(consent); });
+            std::thread reader([&] { view = core.snapshot(); });
+            query.join(); duplicate.join(); reader.join();
+            require(!allowed && !replay.ok && !replay.replayed, "no concurrent authority survives deadline");
+            for (const auto& snapshot : {view, replay.snapshot, core.snapshot()}) {
+                require(snapshot.revision == active.snapshot.revision + 1 &&
+                        byId(snapshot.sessions, request.sessionId).status == "stopped",
+                        "all serialized observations reflect one revocation");
+            }
+            now = deadline - 1;
+            require(!core.can("session.consent", request.sessionId) &&
+                    !core.execute(consent).ok && core.snapshot().revision == view.revision,
+                    "rollback cannot recover historical approval or repeat revocation");
+        });
         test("request receipt cannot change negotiated media options", [] {
             auto model = detail::demoModel();
             Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "media-receipt";
