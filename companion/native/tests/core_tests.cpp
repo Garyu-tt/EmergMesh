@@ -537,6 +537,61 @@ int main() {
             require(byId(core.snapshot().sessions, request.sessionId).status == "stopped", "expired pending is projected stopped");
             require(!core.execute(command(core, "session.consent", request.sessionId, {{"approved", "true"}, {"demoOwnerConsent", "true"}})).ok, "expired consent refused");
         });
+        test("permission query expires pending consent without a snapshot", [] {
+            std::int64_t now = 1000; Core core(Mode::Demo, Role::Employee, [&] { return now; });
+            const auto request = core.execute(command(core, "session.request", "ws-anna"));
+            require(request.ok, "pending request");
+            const auto deadline = byId(request.snapshot.sessions, request.sessionId).expiresAt;
+            const auto revision = request.snapshot.revision;
+            now = deadline - 1;
+            require(core.can("session.consent", request.sessionId), "consent available before deadline");
+            now = deadline;
+            require(!core.can("session.consent", request.sessionId), "consent query expires exactly at deadline");
+            now = deadline - 1;
+            require(!core.can("session.consent", request.sessionId), "clock rollback does not revive expired consent");
+            const auto projected = core.snapshot();
+            require(projected.revision == revision + 1 &&
+                    byId(projected.sessions, request.sessionId).status == "stopped" &&
+                    byId(projected.sessions, request.sessionId).allowedActions.empty(),
+                    "query publishes one durable revocation");
+            require(core.can("session.stop", request.sessionId), "emergency stop remains authorized");
+            require(core.snapshot().revision == projected.revision, "repeated queries do not increment revision");
+        });
+        test("unrelated permission query commits active expiry without reviving receipts", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto ws = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            request.target = "vm-anna";
+            const auto vm = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(ws.ok && vm.ok, "two pending sessions");
+            Command a; a.action = "session.consent"; a.target = ws.sessionId; a.requestId = "can-expiry-a";
+            a.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            auto b = a; b.target = vm.sessionId; b.requestId = "can-expiry-b";
+            const auto first = detail::dispatch(model, Role::Employee, a, 1001, noRead);
+            const auto second = detail::dispatch(model, Role::Employee, b, 1002, noRead);
+            require(first.ok && second.ok, "both active");
+            const auto early = byId(first.snapshot.sessions, ws.sessionId).expiresAt;
+            const auto late = byId(second.snapshot.sessions, vm.sessionId).expiresAt;
+            const auto rev = model.state.revision;
+            const auto receipts = model.receipts.size();
+            require(!detail::modelCan(model, Role::Employee, "unknown.action", "", early - 1),
+                    "unrelated query denied before deadline");
+            require(model.state.revision == rev, "no early expiry");
+            require(!detail::modelCan(model, Role::Employee, "unknown.action", "", early),
+                    "unrelated query denied at deadline");
+            require(model.state.revision == rev + 1 && model.receipts.size() == receipts,
+                    "query commits exactly one expiry without changing receipts");
+            require(!detail::modelCan(model, Role::Employee, "session.consent", ws.sessionId, early - 1),
+                    "clock rollback cannot revive expired authority");
+            const auto old = detail::dispatch(model, Role::Employee, a, early - 1, noRead);
+            require(!old.ok && !old.replayed, "expired receipt cannot revive authority");
+            const auto peer = detail::dispatch(model, Role::Employee, b, early, noRead);
+            require(peer.ok && peer.replayed && byId(peer.snapshot.sessions, vm.sessionId).expiresAt == late &&
+                    model.state.revision == rev + 1, "peer receipt remains valid without renewal");
+            require(!detail::modelCan(model, Role::Employee, "unknown.action", "", late) &&
+                    model.state.revision == rev + 2 && model.receipts.size() == receipts,
+                    "second expiry independently committed");
+        });
         test("request receipt cannot change negotiated media options", [] {
             auto model = detail::demoModel();
             Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "media-receipt";

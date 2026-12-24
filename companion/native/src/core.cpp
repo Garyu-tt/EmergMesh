@@ -205,7 +205,9 @@ Snapshot project(Model& model, Role role, std::int64_t now) {
     return result;
 }
 
-bool modelCan(const Model& model, Role role, std::string_view requestedAction, std::string_view target) {
+bool modelCan(Model& model, Role role, std::string_view requestedAction, std::string_view target, std::int64_t now) {
+    // Permission queries must observe and commit the same expiry as dispatch.
+    expire(model, now);
     const auto foundPrincipal = model.principals.find(role); if (foundPrincipal == model.principals.end()) return false;
     const auto& principal = foundPrincipal->second; const auto action = normalizeAction(requestedAction);
     const auto* session = find(model.state.sessions, target);
@@ -228,9 +230,8 @@ Result dispatch(Model& model, Role role, const Command& supplied, std::int64_t n
     const auto finish = [&](Result result) { result.snapshot = project(model, role, now); return result; };
     if (!validId(command.target, true) || !validId(command.requestId, true) || !fieldsValid(command)) return finish(failure("invalid_request", "Неверные или неподдерживаемые параметры действия."));
     if (!command.expectedInstanceId.empty() && command.expectedInstanceId != model.state.instanceId) return finish(conflict());
-    expire(model, now);
-    // Permission and per-session ownership are checked before any receipt replay.
-    if (!modelCan(model, role, command.action, command.target)) return finish(denied());
+    // Expiry, permission and per-session ownership are checked before receipt replay.
+    if (!modelCan(model, role, command.action, command.target, now)) return finish(denied());
     const auto& principal = model.principals.at(role);
     const auto* currentSession = find(model.state.sessions, command.target);
     const auto* currentDevice = find(model.state.devices, currentSession ? currentSession->deviceId : command.target);

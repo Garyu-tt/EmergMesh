@@ -1416,10 +1416,10 @@ public:
     explicit DemoTransport(Clock clock) : model_(detail::demoModel()), clock_(clock ? std::move(clock) : Clock(detail::systemMilliseconds)) {}
     Snapshot snapshot(Role role) override { std::lock_guard guard(mutex_); return detail::project(model_, role, clock_()); }
     Result execute(Role role, const Command& command) override { std::lock_guard guard(mutex_); return detail::dispatch(model_, role, command, clock_(), readDemo); }
-    bool can(Role role, std::string_view action, std::string_view target) const override { std::lock_guard guard(mutex_); return detail::modelCan(model_, role, action, target); }
+    bool can(Role role, std::string_view action, std::string_view target) const override { std::lock_guard guard(mutex_); return detail::modelCan(model_, role, action, target, clock_()); }
 private:
     mutable std::mutex mutex_;
-    detail::Model model_;
+    mutable detail::Model model_; // Clock-driven expiry is maintained under mutex even in can().
     Clock clock_;
 };
 } // namespace
