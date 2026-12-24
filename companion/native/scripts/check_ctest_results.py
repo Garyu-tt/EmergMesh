@@ -64,6 +64,10 @@ def validate(root, required):
             metadata = collections.Counter(child.tag for child in node if child.tag != "testcase")
             if any(count > 1 for count in metadata.values()):
                 raise ValueError("duplicate CTest metadata block")
+    # The CTest producer emits these testcase attributes; foreign outcome
+    # attributes must not be silently ignored in this acceptance gate.
+    if any(set(case.attrib) - {"name", "classname", "time", "status"} for case in cases):
+        raise ValueError("unexpected testcase attribute in CTest report")
     counts = collections.Counter(case.get("name") for case in cases)
     missing = set(required) - counts.keys()
     duplicate = [name for name, count in counts.items() if count != 1]
@@ -273,6 +277,13 @@ class GuardTests(unittest.TestCase):
         ):
             with self.subTest(body=body), self.assertRaisesRegex(ValueError, "unexpected CTest report text"):
                 self.check(body)
+
+    def test_foreign_testcase_attributes(self):
+        good = '<testcase name="core" classname="core" time="0.01" status="run"/><testcase name="layout" status="run"/>'
+        self.check(good)
+        for attribute in ('result="failed"', 'outcome="skipped"', 'unexpected="1"'):
+            with self.subTest(attribute=attribute), self.assertRaisesRegex(ValueError, "unexpected testcase attribute"):
+                self.check(good.replace('status="run"', 'status="run" ' + attribute, 1))
 
     def test_duplicate_metadata_blocks(self):
         good = '<testcase name="core" status="run"><properties/><system-out>ok</system-out></testcase><testcase name="layout" status="run"/>'
