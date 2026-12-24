@@ -1032,6 +1032,25 @@ int main() {
             auto overflow = read; overflow.requestId = "same-deadline-overflow";
             const auto lastValid = detail::dispatch(model, Role::Employee, cb, deadline - 1, noRead);
             require(lastValid.ok && lastValid.replayed && model.state.revision == rev, "last valid replay");
+            // A denied permission-only query must publish both expiries even
+            // when no new receipt can be reserved.
+            {
+                auto copy = model;
+                require(!detail::modelCan(copy, Role::Employee, "unknown.action", "", deadline),
+                        "denied query triggers simultaneous expiry");
+                require(copy.state.revision == rev + 1 && copy.sequence == seq &&
+                        copy.receipts.size() == 256, "permission query publishes one revision without receipt");
+                for (const auto& cmd : {ca, cb}) {
+                    require(!detail::modelCan(copy, Role::Employee, "session.consent", cmd.target, deadline - 1),
+                            "clock rollback cannot restore consent");
+                    const auto stale = detail::dispatch(copy, Role::Employee, cmd, deadline - 1, noRead);
+                    require(!stale.ok && !stale.replayed &&
+                            byId(stale.snapshot.sessions, cmd.target).status == "stopped",
+                            "historical consent remains revoked");
+                }
+                require(copy.state.revision == rev + 1 && copy.sequence == seq &&
+                        copy.receipts.size() == 256, "repeated queries preserve revision and receipts");
+            }
             // A successful historical read can itself publish both revocations.
             {
                 auto copy = model;
