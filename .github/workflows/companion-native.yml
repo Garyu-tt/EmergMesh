@@ -21,7 +21,9 @@ jobs:
       - name: Build
         run: cmake --build build/native --parallel 2
       - name: Test Core and Shared UI
-        run: ctest --test-dir build/native --no-tests=error --output-on-failure
+        run: |
+          ctest --test-dir build/native --no-tests=error --output-on-failure --output-junit native-results.xml
+          python -c "import sys,xml.etree.ElementTree as ET; cases=list(ET.parse(sys.argv[1]).iter('testcase')); passed={t.get('name') for t in cases if t.get('status')=='run' and not any(t.find(tag) is not None for tag in ('failure','error','skipped'))}; missing={name for name in sys.argv[2:] if name not in passed or sum(t.get('name')==name for t in cases)!=1}; sys.exit('Missing successful required tests: '+str(sorted(missing)) if missing else 0)" build/native/native-results.xml core layout
       - name: Verify preferred vector and token sources
         run: python3 companion/native/vendor/exoboot_ui/source/regenerate.py --check
   windows:
@@ -34,7 +36,9 @@ jobs:
       - name: Build
         run: cmake --build build/native --config Release --parallel 2
       - name: Run native library tests
-        run: ctest --test-dir build/native -C Release --no-tests=error --output-on-failure
+        run: |
+          ctest --test-dir build/native -C Release --no-tests=error --output-on-failure --output-junit native-results.xml
+          python -c "import sys,xml.etree.ElementTree as ET; cases=list(ET.parse(sys.argv[1]).iter('testcase')); passed={t.get('name') for t in cases if t.get('status')=='run' and not any(t.find(tag) is not None for tag in ('failure','error','skipped'))}; missing={name for name in sys.argv[2:] if name not in passed or sum(t.get('name')==name for t in cases)!=1}; sys.exit('Missing successful required tests: '+str(sorted(missing)) if missing else 0)" build/native/native-results.xml core layout platform
       - name: Exercise the native window
         shell: pwsh
         run: ./companion/native/tests/run_native_ui.ps1 -ApplicationPath ./build/native/Release/EmergMeshCompanion.exe -ReportPath ./dist/native-ui-results.json
