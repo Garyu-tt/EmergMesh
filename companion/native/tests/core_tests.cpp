@@ -2143,6 +2143,45 @@ int main() {
                     model.sequence == sequence && model.receipts.size() == 256,
                     "unrelated historical receipt remains available");
         });
+        test("consent deadline arithmetic at signed clock limit", [] {
+            constexpr auto limit = std::numeric_limits<std::int64_t>::max();
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "clock-limit-request";
+            const auto initialRevision = model.state.revision, initialSequence = model.sequence;
+            const auto initialReceipts = model.receipts.size();
+            const auto tooLate = detail::dispatch(model, Role::Employee, request, limit - 299999, noRead);
+            require(!tooLate.ok && tooLate.error == "exhausted" && model.state.revision == initialRevision &&
+                    model.sequence == initialSequence && model.receipts.size() == initialReceipts,
+                    "overflowing request deadline is refused atomically");
+            const auto pending = detail::dispatch(model, Role::Employee, request, limit - 300000, noRead);
+            require(pending.ok && byId(pending.snapshot.sessions, pending.sessionId).expiresAt == limit,
+                    "exact maximum pending deadline accepted");
+            Command consent; consent.action = "session.consent"; consent.target = pending.sessionId;
+            consent.requestId = "clock-limit-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            const auto rejected = detail::dispatch(model, Role::Employee, consent, limit - 1, noRead);
+            require(!rejected.ok && rejected.error == "exhausted" && model.state.revision == revision &&
+                    model.sequence == sequence && model.receipts.size() == receipts &&
+                    byId(rejected.snapshot.sessions, pending.sessionId).status == "pending",
+                    "overflowing approval preserves pending state and receipt capacity");
+            const auto expired = detail::dispatch(model, Role::Employee, consent, limit, noRead);
+            require(!expired.ok && model.state.revision == revision + 1 &&
+                    byId(expired.snapshot.sessions, pending.sessionId).status == "stopped",
+                    "maximum representable deadline expires exactly once");
+            require(!detail::dispatch(model, Role::Employee, consent, limit - 1, noRead).ok &&
+                    model.state.revision == revision + 1 && model.receipts.size() == receipts,
+                    "clock rollback does not restore expired authority");
+            auto second = detail::demoModel();
+            const auto fresh = detail::dispatch(second, Role::Employee, request, limit - 3600000, noRead);
+            require(fresh.ok, "pending request before maximum approval deadline");
+            consent.target = fresh.sessionId;
+            const auto approved = detail::dispatch(second, Role::Employee, consent, limit - 3600000, noRead);
+            require(approved.ok && byId(approved.snapshot.sessions, fresh.sessionId).expiresAt == limit,
+                    "exact maximum active deadline accepted");
+            require(!detail::dispatch(second, Role::Employee, consent, limit, noRead).ok,
+                    "historical approval rejected at maximum deadline");
+        });
         test("counter exhaustion preserves emergency revocation", [] {
             auto model = detail::demoModel(); Command request; request.action = "session.request"; request.target = "ws-anna";
             const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead); require(pending.ok, "session before exhaustion");
