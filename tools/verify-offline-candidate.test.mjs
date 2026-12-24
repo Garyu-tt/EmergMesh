@@ -187,3 +187,19 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
 });
+
+test('requires canonical integer manifest fields before numeric conversion',t=>{
+ const f=fixture(t),original=readFileSync(f.manifest,'utf8');
+ for(const [key,raw] of [['version','1.00000000000000001'],['version','1e0'],
+                         ['bytes',String(f.m.bytes)+'.000000000000001'],
+                         ['bytes',String(f.m.bytes)+'e0']]){
+  const candidate=original.replace(JSON.stringify(key)+':'+f.m[key],JSON.stringify(key)+':'+raw);
+  assert.notEqual(candidate,original);
+  assert.deepEqual(JSON.parse(candidate),f.m);
+  writeFileSync(f.manifest,candidate);
+  f.refuse(f.run(),/manifest mismatch/);
+ }
+ writeFileSync(f.manifest,original);
+ const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+});

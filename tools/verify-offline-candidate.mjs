@@ -48,6 +48,12 @@ async function verify(dir, commit, sha256) {
    if (!/^[\x20\t\r\n]*:/.test(source.slice(token.index + token[0].length))) continue;
    const key = JSON.parse(token[0]);
    if (seen.has(key)) throw Error('duplicate manifest key');
+   // The exporter writes integer literals. Do not let JSON.parse round
+   // a different decimal or exponent into an accepted version or byte count.
+   if ((key === 'version' || key === 'bytes') &&
+       !/^[\x20\t\r\n]*:[\x20\t\r\n]*(?:0|[1-9][0-9]*)[\x20\t\r\n]*(?=[,}])/.test(source.slice(token.index + token[0].length))) {
+    throw Error('manifest mismatch');
+   }
    seen.add(key);
   }
   if (seen.size !== fields.length) throw Error('manifest mismatch');
