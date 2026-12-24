@@ -74,21 +74,29 @@ def check_source(path):
     if any(item.is_symlink() for item in (path, *path.parents)
            if item != repository and item.is_relative_to(repository)):
         raise SystemExit(f"Refusing source symlink: {name}")
-    if not path.is_file():
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError as error:
+        raise SystemExit(f"Required regular source is missing: {name}") from error
+    if not stat.S_ISREG(metadata.st_mode):
         raise SystemExit(f"Required regular source is missing: {name}")
+    return metadata
 
 def read_source(path):
     # Recheck at consumption, not just at enumeration/preflight. On POSIX,
     # refuse a swapped final symlink or FIFO at open as well.
-    check_source(path)
+    metadata = check_source(path)
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0)
                      | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError as error:
         raise SystemExit(f"Cannot open regular source: {path.relative_to(repository)}: {error}") from error
     with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode):
             raise SystemExit(f"Refusing non-regular source: {path.relative_to(repository)}")
+        if (metadata.st_dev, metadata.st_ino) != (opened.st_dev, opened.st_ino):
+            raise SystemExit(f"source changed before open: {path.relative_to(repository)}")
         data = stream.read(MAX_SOURCE_BYTES + 1)
         if len(data) > MAX_SOURCE_BYTES:
             raise SystemExit(f"invalid source size: {path.relative_to(repository)} exceeds {MAX_SOURCE_BYTES} bytes")
@@ -106,7 +114,8 @@ inputs = stage / "inputs"
 inputs.mkdir()
 def snapshot(source, destination, limit):
     copied = 0
-    if not stat.S_ISREG(source.lstat().st_mode):
+    metadata = source.lstat()
+    if not stat.S_ISREG(metadata.st_mode):
         raise SystemExit(f"Refusing non-regular snapshot: {source.name}")
     # Never block on a FIFO swapped in after the initial check; reject links
     # at open on platforms that support O_NOFOLLOW.
@@ -114,8 +123,11 @@ def snapshot(source, destination, limit):
              | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
     fd = os.open(source, flags)
     with os.fdopen(fd, "rb") as reader:
-        if not stat.S_ISREG(os.fstat(reader.fileno()).st_mode):
+        opened = os.fstat(reader.fileno())
+        if not stat.S_ISREG(opened.st_mode):
             raise SystemExit(f"Refusing non-regular snapshot: {source.name}")
+        if (metadata.st_dev, metadata.st_ino) != (opened.st_dev, opened.st_ino):
+            raise SystemExit(f"source changed before open: {source.name}")
         with destination.open("wb") as writer:
             while True:
                 chunk = reader.read(min(1024 * 1024, limit - copied + 1))

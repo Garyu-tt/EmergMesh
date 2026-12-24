@@ -657,6 +657,29 @@ class PackageSnapshotTests(unittest.TestCase):
             finally:
                 candidate.unlink()
                 candidate.write_bytes(originals[names[0]])
+            # Replacing a regular file between stat and open must not silently
+            # change the snapshot identity, even without symlinks.
+            candidate = build / names[0]
+            replacement = build / "replacement.exe"
+            replacement.write_bytes(b"replacement regular file")
+            real_open = os.open
+            def replace_at_open(path, *args, **kwargs):
+                if path == candidate:
+                    os.replace(replacement, candidate)
+                return real_open(path, *args, **kwargs)
+            try:
+                with patch("os.open", side_effect=replace_at_open), \
+                     patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source changed before open"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                candidate.write_bytes(originals[names[0]])
+                replacement.unlink(missing_ok=True)
             # A required repository file can be replaced after preflight.
             workflow = repo / ".github/workflows/companion-native.yml"
             def replace_workflow(*args):
@@ -674,6 +697,25 @@ class PackageSnapshotTests(unittest.TestCase):
             finally:
                 workflow.unlink()
                 workflow.write_text("fixture")
+            # Also reject a regular-file replacement during ordinary source reads.
+            replacement = repo / "replacement-workflow.yml"
+            replacement.write_text("unrelated workflow")
+            def replace_workflow_at_open(path, *args, **kwargs):
+                if path == workflow:
+                    os.replace(replacement, workflow)
+                return real_open(path, *args, **kwargs)
+            try:
+                with patch("os.open", side_effect=replace_workflow_at_open), \
+                     patch("verify_pe.verify_release", return_value={}), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source changed before open"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                self.assertFalse(out.exists())
+            finally:
+                workflow.write_text("fixture")
+                replacement.unlink(missing_ok=True)
             # A sparse oversized ordinary source must not be buffered or published.
             oversized = root / "oversized-source.txt"
             with oversized.open("wb") as stream:
