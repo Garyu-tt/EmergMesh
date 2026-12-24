@@ -42,6 +42,15 @@ def validate(root, required):
     allowed = {"testsuite", "testcase", "properties", "property", "system-out", "system-err"}
     if any(node.tag not in allowed for node in root.iter()):
         raise ValueError("unexpected element in CTest report")
+    # Validate parent-child relationships, not just a flat element allowlist.
+    children = {
+        "testsuite": {"testcase", "properties", "system-out", "system-err"},
+        "testcase": {"properties", "system-out", "system-err"},
+        "properties": {"property"},
+        "property": set(), "system-out": set(), "system-err": set(),
+    }
+    if any(child.tag not in children[node.tag] for node in root.iter() for child in node):
+        raise ValueError("unexpected CTest report nesting")
     counts = collections.Counter(case.get("name") for case in cases)
     missing = set(required) - counts.keys()
     duplicate = [name for name, count in counts.items() if count != 1]
@@ -143,6 +152,15 @@ class GuardTests(unittest.TestCase):
         self.check(good + '<properties><property name="example" value="1"/></properties>')
         for extra in ('<flakyFailure/>', '<wrapper/>', '<disabled/>'):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.check(good + extra)
+
+    def test_report_child_contract(self):
+        good = '<testcase name="core" status="run"><properties/><system-out>ok</system-out></testcase><testcase name="layout" status="run"/>'
+        self.check(good)
+        for extra in ('<property name="orphan"/>',
+                      '<properties><system-out>text</system-out></properties>',
+                      '<system-out><properties/></system-out>'):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "nesting"):
                 self.check(good + extra)
 
     def test_nested_plural_report(self):
