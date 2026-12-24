@@ -19,7 +19,7 @@ def validate(root, required):
     if any(node.tag.startswith("{") or any(key.startswith("{") for key in node.attrib)
            for node in root.iter()):
         raise ValueError("unexpected XML namespace in CTest report")
-    if len(list(root.iter("testsuite"))) != 1:
+    if len(list(root.iter("testsuite"))) != 1 or next(root.iter("testsuites"), None) is not None:
         raise ValueError("unexpected nested testsuite")
     cases = root.findall("testcase")
     if len(cases) != len(list(root.iter("testcase"))):
@@ -34,6 +34,11 @@ def validate(root, required):
     # be hidden by successful required cases.
     if any(node.tag in ("failure", "error", "skipped") for node in root.iter()):
         raise ValueError("unsuccessful outcome in CTest report")
+    # Fail closed on foreign report extensions instead of treating an unknown
+    # outcome (e.g. flakyFailure) as an ordinary successful CTest case.
+    allowed = {"testsuite", "testcase", "properties", "property", "system-out", "system-err"}
+    if any(node.tag not in allowed for node in root.iter()):
+        raise ValueError("unexpected element in CTest report")
     counts = collections.Counter(case.get("name") for case in cases)
     missing = set(required) - counts.keys()
     duplicate = [name for name, count in counts.items() if count != 1]
@@ -102,6 +107,20 @@ class GuardTests(unittest.TestCase):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
         for nested in ('<testsuite tests="0" failures="1"/>',
                        '<wrapper><testsuite tests="0" errors="1"/></wrapper>'):
+            with self.subTest(nested=nested), self.assertRaises(ValueError):
+                self.check(good + nested)
+
+    def test_unknown_report_elements(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        self.check(good + '<properties><property name="example" value="1"/></properties>')
+        for extra in ('<flakyFailure/>', '<wrapper/>', '<disabled/>'):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.check(good + extra)
+
+    def test_nested_plural_report(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        for nested in ('<testsuites tests="1" failures="1"/>',
+                       '<wrapper><testsuites tests="1" errors="1"/></wrapper>'):
             with self.subTest(nested=nested), self.assertRaises(ValueError):
                 self.check(good + nested)
 
