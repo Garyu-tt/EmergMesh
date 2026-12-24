@@ -142,8 +142,9 @@ class _PE:
         if not address or not size or address + size > 0x100000000:
             self._fail("invalid resource RVA/size")
         candidates = []
-        if address < self.headers_size and size <= self.headers_size - address:
-            candidates.append(address)
+        # Release resources must be backed by a section, not DOS/PE headers.
+        if address < self.headers_size:
+            self._fail("resource RVA overlaps headers")
         for virtual, extent, raw, raw_size in self.sections:
             delta = address - virtual
             if 0 <= delta < extent and size <= extent - delta:

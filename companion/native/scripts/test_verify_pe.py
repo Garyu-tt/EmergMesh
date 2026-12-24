@@ -438,7 +438,7 @@ class ResourceDirectoryTests(unittest.TestCase):
                         self.assertEqual(len(pe.rcdata(order[1])), 1)
 
     def test_resource_payload_requires_nonzero_rva(self):
-        for address in (0, 0x1100):
+        for address in (0, 0x40, 0x1100):
             with self.subTest(address=address), tempfile.TemporaryDirectory() as tmp:
                 data = image([(0x600, 0x1000, 0x600, 0x200)])
                 struct.pack_into("<I", data, 0x98 + 108, 3)
@@ -453,6 +453,9 @@ class ResourceDirectoryTests(unittest.TestCase):
                 path.write_bytes(data)
                 if address == 0:
                     with self.assertRaisesRegex(PEVerificationError, "invalid resource RVA/size"):
+                        _PE(path).rcdata(101)
+                elif address == 0x40:
+                    with self.assertRaisesRegex(PEVerificationError, "resource RVA overlaps headers"):
                         _PE(path).rcdata(101)
                 else:
                     self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])
