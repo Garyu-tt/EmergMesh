@@ -716,6 +716,22 @@ class PackageSnapshotTests(unittest.TestCase):
             finally:
                 workflow.write_text("fixture")
                 replacement.unlink(missing_ok=True)
+            # Windows ZIP extraction must not alias distinct case variants.
+            first, second = root / "CaseProbe.txt", root / "caseprobe.txt"
+            first.write_text("first")
+            if not second.exists():
+                second.write_text("second")
+                try:
+                    with patch("verify_pe.verify_release", return_value={}), \
+                         patch("verify_pe.verify_native_pe"), \
+                         patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                         contextlib.redirect_stdout(io.StringIO()), \
+                         self.assertRaisesRegex(SystemExit, "case-insensitive archive collision"):
+                        runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                    self.assertFalse(out.exists())
+                finally:
+                    second.unlink()
+            first.unlink()
             # A sparse oversized ordinary source must not be buffered or published.
             oversized = root / "oversized-source.txt"
             with oversized.open("wb") as stream:

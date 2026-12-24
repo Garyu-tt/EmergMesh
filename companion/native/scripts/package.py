@@ -179,6 +179,17 @@ def pe(path):
         raise SystemExit(str(error)) from error
 
 def archive(path, files):
+    # Windows extraction treats case variants as aliases. Check directory
+    # components too, including a file that collides with a directory.
+    entries = {}
+    for name in files:
+        parts = pathlib.PurePosixPath(name).parts
+        for index in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:index])
+            identity = (prefix, index == len(parts))
+            previous = entries.setdefault(prefix.casefold(), identity)
+            if previous != identity:
+                raise SystemExit(f"case-insensitive archive collision: {previous[0]} / {prefix}")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as target:
         for name, content in sorted(files.items()):
             item = zipfile.ZipInfo(name, (2026, 12, 18, 0, 0, 0))
