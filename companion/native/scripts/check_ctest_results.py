@@ -6,7 +6,18 @@ import xml.etree.ElementTree as ET
 
 
 def validate(root, required):
-    cases = list(root.iter("testcase"))
+    # CTest --output-junit emits a single testsuite. Do not accept cases
+    # hidden in arbitrary XML or a report with contradictory totals.
+    if root.tag != "testsuite":
+        raise ValueError("expected CTest testsuite root")
+    cases = root.findall("testcase")
+    if len(cases) != len(list(root.iter("testcase"))):
+        raise ValueError("unexpected nested testcase")
+    for key, expected in (("tests", len(cases)), ("failures", 0),
+                          ("errors", 0), ("disabled", 0), ("skipped", 0)):
+        actual = root.get(key)
+        if actual is not None and actual != str(expected):
+            raise ValueError(f"invalid testsuite {key}: {actual!r}, expected {expected}")
     counts = collections.Counter(case.get("name") for case in cases)
     missing = set(required) - counts.keys()
     duplicate = [name for name, count in counts.items() if count != 1]
@@ -25,6 +36,23 @@ class GuardTests(unittest.TestCase):
 
     def test_valid(self):
         self.check('<testcase name="core" status="run"/><testcase name="layout" status="run"/>')
+
+    def test_invalid_structure_and_totals(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        for report in (
+            f'<unrelated>{good}</unrelated>',
+            f'<testsuite><wrapper>{good}</wrapper></testsuite>',
+            f'<testsuite tests="3">{good}</testsuite>',
+            f'<testsuite failures="1">{good}</testsuite>',
+            f'<testsuite errors="1">{good}</testsuite>',
+            f'<testsuite disabled="1">{good}</testsuite>',
+            f'<testsuite skipped="1">{good}</testsuite>',
+            f'<testsuite tests="garbage">{good}</testsuite>',
+        ):
+            with self.subTest(report=report), self.assertRaises(ValueError):
+                validate(ET.fromstring(report), ("core", "layout"))
+        validate(ET.fromstring(f'<testsuite tests="2" failures="0" disabled="0" skipped="0">{good}</testsuite>'),
+                 ("core", "layout"))
 
     def test_invalid(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
