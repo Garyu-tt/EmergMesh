@@ -8,7 +8,8 @@ import shutil
 import sys
 import tempfile
 import zipfile
-from verify_pe import PEVerificationError, verify_native_pe, verify_release
+from verify_pe import (MAX_IMAGE_BYTES, MAX_NOTICE_BYTES, PEVerificationError,
+                       verify_native_pe, verify_release)
 
 root = pathlib.Path(__file__).resolve().parents[1]
 repository = root.parent.parent
@@ -66,14 +67,28 @@ stage = pathlib.Path(staging.name)
 # replacing an input after verification must not change the deliverables.
 inputs = stage / "inputs"
 inputs.mkdir()
+def snapshot(source, destination, limit):
+    copied = 0
+    with source.open("rb") as reader, destination.open("wb") as writer:
+        while True:
+            chunk = reader.read(min(1024 * 1024, limit - copied + 1))
+            if not chunk:
+                break
+            if copied + len(chunk) > limit:
+                raise SystemExit(f"invalid snapshot size: {source.name} exceeds {limit} bytes")
+            writer.write(chunk)
+            copied += len(chunk)
+    if not copied:
+        raise SystemExit(f"invalid snapshot size: {source.name} is empty")
+
 for path in (application, setup, *(build / name for name in test_names)):
-    shutil.copyfile(path, inputs / path.name)
+    snapshot(path, inputs / path.name, MAX_IMAGE_BYTES)
 application, setup = inputs / application.name, inputs / setup.name
 (inputs / "LICENSES").mkdir()
-shutil.copyfile(root / "NOTICE.md", inputs / "NOTICE.md")
+snapshot(root / "NOTICE.md", inputs / "NOTICE.md", MAX_NOTICE_BYTES)
 for path in root.joinpath("LICENSES").glob("*"):
     if path.is_file():
-        shutil.copyfile(path, inputs / "LICENSES" / path.name)
+        snapshot(path, inputs / "LICENSES" / path.name, MAX_NOTICE_BYTES)
 try:
     verification = verify_release(setup, application, inputs)
 except PEVerificationError as error:

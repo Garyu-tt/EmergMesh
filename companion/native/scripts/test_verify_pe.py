@@ -618,6 +618,15 @@ class PackageSnapshotTests(unittest.TestCase):
                 self.assertFalse(out.exists())
             finally:
                 link.unlink()
+            # A file above the verifier's cap must be refused before verification
+            # or publication, not copied in full to the staging directory.
+            with patch("verify_pe.MAX_IMAGE_BYTES", 8), \
+                 patch("verify_pe.verify_release") as release, \
+                 patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                 self.assertRaisesRegex(SystemExit, "snapshot size"):
+                runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+            release.assert_not_called()
+            self.assertFalse(out.exists())
             with patch("verify_pe.verify_release", side_effect=verify_installer), \
                  patch("verify_pe.verify_native_pe", side_effect=verify_native), \
                  patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
