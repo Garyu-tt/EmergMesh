@@ -109,6 +109,8 @@ class _PE:
         if bool(self.resource_rva) != bool(self.resource_size):
             self._fail("incomplete resource data directory")
         if self.resource_rva:
+            if self.resource_rva % 4:
+                self._fail("unaligned resource directory RVA")
             if self.resource_size < 16:
                 self._fail("resource directory header is truncated")
             self._rva(self.resource_rva, self.resource_size)
