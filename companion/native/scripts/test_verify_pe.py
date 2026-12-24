@@ -16,6 +16,7 @@ def image(sections):
     struct.pack_into("<HH", data, 0x94, 0xF0, 0x0002)
     optional = 0x98
     struct.pack_into("<H", data, optional, 0x20B)
+    struct.pack_into("<I", data, optional + 56, 0x4000)
     struct.pack_into("<I", data, optional + 60, 0x200)
     for i, section in enumerate(sections):
         struct.pack_into("<IIII", data, optional + 0xF0 + i * 40 + 8, *section)
@@ -73,6 +74,33 @@ class SectionLayoutTests(unittest.TestCase):
                 path.write_bytes(data)
                 if offset < 64:
                     with self.assertRaisesRegex(PEVerificationError, "overlaps DOS header"):
+                        verify_native_pe(path)
+                else:
+                    self.assertEqual(verify_native_pe(path)["bytes"], 0x800)
+
+    def test_image_extent_includes_headers_and_zero_fill(self):
+        for size in (0, 0x100, 0x1200, 0x12ff, 0x1300):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x300, 0x1000, 0x200, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 56, size)
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if size < 0x1300:
+                    with self.assertRaisesRegex(PEVerificationError, "SizeOfImage"):
+                        verify_native_pe(path)
+                else:
+                    self.assertEqual(verify_native_pe(path)["bytes"], 0x800)
+
+    def test_resource_directory_contains_root_header(self):
+        for size in (1, 15, 16):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x100, 0x1000, 0x200, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, size)
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if size < 16:
+                    with self.assertRaisesRegex(PEVerificationError, "resource directory header"):
                         verify_native_pe(path)
                 else:
                     self.assertEqual(verify_native_pe(path)["bytes"], 0x800)

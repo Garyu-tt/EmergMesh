@@ -75,6 +75,9 @@ class _PE:
         self.headers_size = self._u32(data, optional + 60, "header size")
         if not self.headers_size or self.headers_size > len(data):
             self._fail("invalid SizeOfHeaders")
+        image_size = self._u32(data, optional + 56, "image size")
+        if image_size < self.headers_size:
+            self._fail("SizeOfImage does not contain headers")
         self.sections = []
         section_table = optional + optional_size
         self._bounds(data, section_table, section_count * 40, "section table")
@@ -86,6 +89,8 @@ class _PE:
             if address + max(virtual_size, raw_size) > 0x100000000:
                 self._fail("section RVA range overflows")
             extent = max(virtual_size, raw_size)
+            if extent and address + extent > image_size:
+                self._fail("section RVA exceeds SizeOfImage")
             if extent and address < self.headers_size:
                 self._fail("section RVA overlaps headers")
             if raw_size:
@@ -104,6 +109,8 @@ class _PE:
         if bool(self.resource_rva) != bool(self.resource_size):
             self._fail("incomplete resource data directory")
         if self.resource_rva:
+            if self.resource_size < 16:
+                self._fail("resource directory header is truncated")
             self._rva(self.resource_rva, self.resource_size)
         self.resource: memoryview | None = None
 
