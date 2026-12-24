@@ -592,6 +592,36 @@ int main() {
                     model.state.revision == rev + 2 && model.receipts.size() == receipts,
                     "second expiry independently committed");
         });
+        test("permission query revokes stale generation without affecting peer consent", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto ws = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            request.target = "vm-anna";
+            const auto vm = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(ws.ok && vm.ok, "two pending sessions");
+            Command consent; consent.action = "session.consent"; consent.target = ws.sessionId;
+            consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            consent.requestId = "stale-generation-consent";
+            require(detail::dispatch(model, Role::Employee, consent, 1001, noRead).ok, "active first consent");
+            auto peer = consent; peer.target = vm.sessionId; peer.requestId = "peer-generation-consent";
+            require(detail::dispatch(model, Role::Employee, peer, 1001, noRead).ok, "active peer consent");
+            const auto revision = model.state.revision;
+            const auto count = model.receipts.size();
+            ++model.generations.at("ws-anna");
+            require(!detail::modelCan(model, Role::Employee, "session.consent", ws.sessionId, 1002),
+                    "obsolete generation denied before deadline");
+            require(model.state.revision == revision + 1 && model.receipts.size() == count &&
+                    byId(model.state.sessions, ws.sessionId).status == "stopped" &&
+                    byId(model.state.sessions, vm.sessionId).status == "active",
+                    "only stale generation revoked, receipt store unchanged");
+            const auto replay = detail::dispatch(model, Role::Employee, consent, 1002, noRead);
+            require(!replay.ok && !replay.replayed && model.state.revision == revision + 1,
+                    "obsolete consent receipt cannot revive authority");
+            const auto retained = detail::dispatch(model, Role::Employee, peer, 1002, noRead);
+            require(retained.ok && retained.replayed && model.state.revision == revision + 1 &&
+                    byId(retained.snapshot.sessions, vm.sessionId).expiresAt == 1001 + 3600000,
+                    "unrelated receipt remains usable without renewal");
+        });
         test("concurrent permission and receipt queries commit expiry only once", [] {
             std::int64_t now = 1000;
             Core core(Mode::Demo, Role::Employee, [&] { return now; });
