@@ -877,6 +877,20 @@ int main() {
                     model.state.revision == rev + 1 && model.sequence == seq, "peer replay expires only first session");
             const auto stale = detail::dispatch(model, Role::Employee, a, early, adapter);
             require(!stale.ok && !stale.replayed && model.state.revision == rev + 1, "first authority stays revoked");
+            auto overflow = read; overflow.requestId = "stagger-overflow";
+            const auto denied = detail::dispatch(model, Role::Admin, overflow, early, adapter);
+            require(!denied.ok && !denied.replayed && denied.error == "demo_limit" &&
+                    byId(denied.snapshot.sessions, vm.sessionId).status == "active" &&
+                    byId(denied.snapshot.sessions, vm.sessionId).expiresAt == late &&
+                    model.state.revision == rev + 1 && model.sequence == seq &&
+                    model.receipts.size() == 256 && calls == 252, "capacity refusal preserves live peer");
+            auto oldest = read; oldest.requestId = "stagger-fill-0";
+            const auto old = detail::dispatch(model, Role::Admin, oldest, early, adapter);
+            require(old.ok && old.replayed && old.output == oldest.requestId &&
+                    byId(old.snapshot.sessions, vm.sessionId).status == "active" &&
+                    byId(old.snapshot.sessions, vm.sessionId).expiresAt == late &&
+                    model.state.revision == rev + 1 && model.sequence == seq &&
+                    model.receipts.size() == 256 && calls == 252, "oldest receipt preserves live peer");
             const auto history = detail::dispatch(model, Role::Admin, read, late, adapter);
             require(history.ok && history.replayed && history.output == read.requestId && calls == 252 &&
                     byId(history.snapshot.sessions, vm.sessionId).status == "stopped" &&
