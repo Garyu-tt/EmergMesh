@@ -52,6 +52,8 @@ class _PE:
         if data[:2] != b"MZ":
             self._fail("missing DOS MZ signature")
         pe = self._u32(data, 0x3C, "PE header offset")
+        if pe < 64:
+            self._fail("PE header overlaps DOS header")
         self._bounds(data, pe, 24, "PE/COFF header")
         if data[pe:pe + 4] != b"PE\0\0":
             self._fail("missing PE signature")
@@ -73,6 +75,9 @@ class _PE:
         self.headers_size = self._u32(data, optional + 60, "header size")
         if not self.headers_size or self.headers_size > len(data):
             self._fail("invalid SizeOfHeaders")
+        image_size = self._u32(data, optional + 56, "image size")
+        if image_size < self.headers_size:
+            self._fail("SizeOfImage does not contain headers")
         self.sections = []
         section_table = optional + optional_size
         self._bounds(data, section_table, section_count * 40, "section table")
@@ -84,6 +89,8 @@ class _PE:
             if address + max(virtual_size, raw_size) > 0x100000000:
                 self._fail("section RVA range overflows")
             extent = max(virtual_size, raw_size)
+            if extent and address + extent > image_size:
+                self._fail("section RVA exceeds SizeOfImage")
             if extent and address < self.headers_size:
                 self._fail("section RVA overlaps headers")
             if raw_size:
