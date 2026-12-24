@@ -858,6 +858,21 @@ int main() {
                     byId(history.snapshot.sessions, vm.sessionId).expiresAt == peerDeadline &&
                     copy.state.revision == revision + 1 && copy.sequence == sequence && copy.receipts.size() == receipts,
                     "historical replay atomically revokes stale generation at capacity");
+            // A conflicting historical read must revoke stale authority before returning conflict.
+            auto conflicted = model;
+            auto collision = read; collision.input["command"] = "status";
+            const auto rejected = detail::dispatch(conflicted, Role::Admin, collision, 1002, adapter);
+            require(!rejected.ok && !rejected.replayed && rejected.error == "conflict" && calls == 252,
+                    "conflicting historical read cannot invoke adapter");
+            require(byId(rejected.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                    byId(rejected.snapshot.sessions, vm.sessionId).status == "active" &&
+                    byId(rejected.snapshot.sessions, vm.sessionId).expiresAt == peerDeadline &&
+                    conflicted.state.revision == revision + 1 && conflicted.sequence == sequence &&
+                    conflicted.receipts.size() == receipts, "conflict revokes only stale generation");
+            const auto recovered = detail::dispatch(conflicted, Role::Admin, read, 1003, adapter);
+            require(recovered.ok && recovered.replayed && recovered.output == read.requestId &&
+                    calls == 252 && conflicted.state.revision == revision + 1,
+                    "original receipt survives generation-conflict trigger");
             const auto refused = detail::dispatch(model, Role::Employee, consent, 1002, noRead);
             require(!refused.ok && !refused.replayed, "stale generation cannot replay approval");
             require(byId(refused.snapshot.sessions, ws.sessionId).status == "stopped" &&
