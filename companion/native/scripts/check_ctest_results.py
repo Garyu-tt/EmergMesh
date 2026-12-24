@@ -10,14 +10,15 @@ def validate(root, required):
     # hidden in arbitrary XML or a report with contradictory totals.
     if root.tag != "testsuite":
         raise ValueError("expected CTest testsuite root")
-    # CTest JUnit uses unqualified element names. Reject namespaced
-    # elements rather than silently ignoring hidden outcomes or cases.
+    # CTest JUnit uses unqualified names. Reject namespaced elements
+    # and attributes rather than silently ignoring hidden outcomes or totals.
     if any(node.tag.startswith("{") or any(key.startswith("{") for key in node.attrib)
            for node in root.iter()):
         raise ValueError("unexpected XML namespace in CTest report")
     cases = root.findall("testcase")
     if len(cases) != len(list(root.iter("testcase"))):
         raise ValueError("unexpected nested testcase")
+    # CTest emits the four standard totals; some producers also emit errors.
     for key, expected in (("tests", len(cases)), ("failures", 0),
                           ("errors", 0), ("disabled", 0), ("skipped", 0)):
         actual = root.get(key)
@@ -50,20 +51,22 @@ class GuardTests(unittest.TestCase):
 
     def test_invalid_structure_and_totals(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
-        for report in (
-            f'<unrelated>{good}</unrelated>',
-            f'<testsuite><wrapper>{good}</wrapper></testsuite>',
-            f'<testsuite tests="3">{good}</testsuite>',
-            f'<testsuite failures="1">{good}</testsuite>',
-            f'<testsuite errors="1">{good}</testsuite>',
-            f'<testsuite disabled="1">{good}</testsuite>',
-            f'<testsuite skipped="1">{good}</testsuite>',
-            f'<testsuite tests="garbage">{good}</testsuite>',
-        ):
+        totals = 'tests="2" failures="0" disabled="0" skipped="0"'
+        valid = f'<testsuite {totals}>{good}</testsuite>'
+        validate(ET.fromstring(valid), ("core", "layout"))
+        invalid = [
+            f'<unrelated {totals}>{good}</unrelated>',
+            f'<testsuite {totals}><wrapper>{good}</wrapper></testsuite>',
+            valid.replace('tests="2"', 'tests="3"'),
+            valid.replace('failures="0"', 'failures="1"'),
+            valid.replace('disabled="0"', 'disabled="1"'),
+            valid.replace('skipped="0"', 'skipped="1"'),
+            valid.replace('tests="2"', 'tests="garbage"'),
+            valid.replace('<testsuite ', '<testsuite errors="1" '),
+        ]
+        for report in invalid:
             with self.subTest(report=report), self.assertRaises(ValueError):
                 validate(ET.fromstring(report), ("core", "layout"))
-        validate(ET.fromstring(f'<testsuite tests="2" failures="0" disabled="0" skipped="0">{good}</testsuite>'),
-                 ("core", "layout"))
 
     def test_missing_or_namespaced_totals(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
