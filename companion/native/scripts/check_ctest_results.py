@@ -103,6 +103,32 @@ class GuardTests(unittest.TestCase):
             report.unlink()
             self.assertNotEqual(invoke("core", "layout").returncode, 0)
 
+    def test_ctest_junit_witness(self):
+        # Shape observed from CTest 3.31.6 --output-junit. A skipped
+        # or disabled test can leave CTest's process exit code at zero.
+        core = '<testcase name="core" classname="core" time="0.01" status="run"><properties/><system-out>ok</system-out></testcase>'
+        layout = core.replace('name="core"', 'name="layout"')
+        outcomes = (
+            ('failures', '<testcase name="failure" status="fail"><failure message="Failed"/><properties/><system-out/></testcase>'),
+            ('skipped', '<testcase name="skip" status="notrun"><skipped message="SKIP_RETURN_CODE=1"/><properties/><system-out/></testcase>'),
+            ('disabled', '<testcase name="disabled" status="disabled"><properties/><system-out>Disabled</system-out></testcase>'),
+        )
+        def report(extra="", total=None):
+            totals = dict(tests="3" if extra else "2", failures="0", disabled="0", skipped="0")
+            if total:
+                totals[total] = "1"
+            root = ET.fromstring(f'<testsuite name="(empty)" hostname="" time="0" timestamp="2026-12-24T10:37:41">{core}{layout}{extra}</testsuite>')
+            root.attrib.update(totals)
+            return root
+        validate(report(), ("core", "layout"))
+        for total, extra in outcomes:
+            with self.subTest(total=total):
+                with self.assertRaisesRegex(ValueError, total):
+                    validate(report(extra, total), ("core", "layout"))
+                # Forged zero totals must not conceal the individual result.
+                with self.assertRaises(ValueError):
+                    validate(report(extra), ("core", "layout"))
+
     def test_valid(self):
         self.check('<testcase name="core" status="run"/><testcase name="layout" status="run"/>')
 
