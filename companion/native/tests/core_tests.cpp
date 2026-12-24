@@ -1564,6 +1564,36 @@ int main() {
             require(detail::dispatch(model, Role::Employee, create, 1002, noRead).ok,
                     "targetless ticket remains supported");
         });
+        test("support alias rejects expired session target without consuming receipt", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending session created");
+            Command create; create.action = "support.create"; create.target = pending.sessionId;
+            create.requestId = "expired-support-alias"; create.input["title"] = "Support ticket";
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size(), requests = model.state.requests.size();
+            const auto expiry = byId(pending.snapshot.sessions, pending.sessionId).expiresAt;
+            for (const auto now : {expiry, expiry - 1}) {
+                const auto denied = detail::dispatch(model, Role::Employee, create, now, noRead);
+                require(!denied.ok && denied.error == "denied" &&
+                        byId(denied.snapshot.sessions, pending.sessionId).status == "stopped",
+                        "alias rejects expired session and cannot restore authority");
+                require(model.state.revision == revision + 1 && model.sequence == sequence &&
+                        model.receipts.size() == receipts && model.state.requests.size() == requests,
+                        "only expiry changes state; receipt ID remains unused");
+            }
+            create.target = "ws-anna";
+            const auto accepted = detail::dispatch(model, Role::Employee, create, expiry, noRead);
+            require(accepted.ok && model.state.requests.size() == requests + 1 &&
+                    model.receipts.size() == receipts + 1, "same receipt works for a device");
+            const auto acceptedRevision = model.state.revision;
+            create.action = "request.create";
+            const auto replay = detail::dispatch(model, Role::Employee, create, expiry, noRead);
+            require(replay.ok && replay.replayed && model.state.revision == acceptedRevision &&
+                    model.state.requests.size() == requests + 1 && model.receipts.size() == receipts + 1,
+                    "canonical action replays alias receipt without duplicate ticket");
+        });
         test("terminal allowlist contains no OS execution", [] {
             Core core(Mode::Demo, Role::Employee);
             auto result = core.execute(command(core, "terminal.run", "vm-anna", {{"command", "whoami"}})); require(result.ok && result.output == "Анна Мельник", "synthetic actor");
