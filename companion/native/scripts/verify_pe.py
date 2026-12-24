@@ -227,6 +227,7 @@ class _PE:
         if not 1 <= len(entries) <= MAX_LANGUAGES:
             self._fail(f"RCDATA {ordinal}: invalid or excessive language count")
         results = []
+        leaf_offsets = set()
         for language, directory, offset in entries:
             if language is None or directory:
                 self._fail(f"RCDATA {ordinal}: expected a numeric language leaf")
@@ -235,6 +236,12 @@ class _PE:
             self._bounds(self.resource, offset, 16, "resource data entry")
             if any(offset < end and start < offset + 16 for start, end in spans):
                 self._fail("overlapping resource metadata")
+            # Exact aliases may share a leaf, but distinct records cannot
+            # reinterpret overlapping bytes as independent data entries.
+            if any(previous != offset and abs(previous - offset) < 16
+                   for previous in leaf_offsets):
+                self._fail("overlapping resource metadata")
+            leaf_offsets.add(offset)
             address, size, _codepage, reserved = struct.unpack_from("<IIII", self.resource, offset)
             if reserved:
                 self._fail("resource data entry reserved field is nonzero")

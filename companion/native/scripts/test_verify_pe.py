@@ -256,6 +256,28 @@ class ResourceDirectoryTests(unittest.TestCase):
                 else:
                     self.assertEqual(_PE(path).rcdata(101), [(0, b"test")])
 
+    def test_resource_leaf_records_must_not_partially_overlap(self):
+        for second in (0x90, 0x94, 0xa0):
+            with self.subTest(second=second), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x3000, 0x1000, 0x3000, 0x200)])
+                data.extend(bytes(0x3200 - len(data)))
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                base = 0x200
+                struct.pack_into("<HHII", data, base + 12, 0, 1, 10, 0x80000040)
+                struct.pack_into("<HHII", data, base + 0x40 + 12, 0, 1, 101, 0x80000060)
+                struct.pack_into("<HHIIII", data, base + 0x60 + 12, 0, 2, 0, 0x90, 1033, second)
+                struct.pack_into("<IIII", data, base + 0x90, 0x1100, 0x1104, 4, 0)
+                if second != 0x90:
+                    struct.pack_into("<IIII", data, base + second, 0x1104, 4, 0, 0)
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if second == 0x94:
+                    with self.assertRaisesRegex(PEVerificationError, "overlapping resource metadata"):
+                        _PE(path).rcdata(101)
+                else:
+                    self.assertEqual(len(_PE(path).rcdata(101)), 2)
+
     def test_resource_payload_requires_nonzero_rva(self):
         for address in (0, 0x1100):
             with self.subTest(address=address), tempfile.TemporaryDirectory() as tmp:
