@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import shutil
+import stat
 import sys
 import tempfile
 import zipfile
@@ -71,15 +72,25 @@ inputs = stage / "inputs"
 inputs.mkdir()
 def snapshot(source, destination, limit):
     copied = 0
-    with source.open("rb") as reader, destination.open("wb") as writer:
-        while True:
-            chunk = reader.read(min(1024 * 1024, limit - copied + 1))
-            if not chunk:
-                break
-            if copied + len(chunk) > limit:
-                raise SystemExit(f"invalid snapshot size: {source.name} exceeds {limit} bytes")
-            writer.write(chunk)
-            copied += len(chunk)
+    if not stat.S_ISREG(source.lstat().st_mode):
+        raise SystemExit(f"Refusing non-regular snapshot: {source.name}")
+    # Never block on a FIFO swapped in after the initial check; reject links
+    # at open on platforms that support O_NOFOLLOW.
+    flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+             | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0))
+    fd = os.open(source, flags)
+    with os.fdopen(fd, "rb") as reader:
+        if not stat.S_ISREG(os.fstat(reader.fileno()).st_mode):
+            raise SystemExit(f"Refusing non-regular snapshot: {source.name}")
+        with destination.open("wb") as writer:
+            while True:
+                chunk = reader.read(min(1024 * 1024, limit - copied + 1))
+                if not chunk:
+                    break
+                if copied + len(chunk) > limit:
+                    raise SystemExit(f"invalid snapshot size: {source.name} exceeds {limit} bytes")
+                writer.write(chunk)
+                copied += len(chunk)
     if not copied:
         raise SystemExit(f"invalid snapshot size: {source.name} is empty")
 

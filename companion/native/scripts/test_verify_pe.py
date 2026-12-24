@@ -635,6 +635,24 @@ class PackageSnapshotTests(unittest.TestCase):
                     self.assertFalse(out.exists())
                 finally:
                     special.unlink()
+            # Build artifacts must not follow a link to an unrelated executable.
+            candidate = build / names[0]
+            external_exe = repo / "unrelated.exe"
+            external_exe.write_bytes(b"unrelated")
+            candidate.unlink()
+            candidate.symlink_to(external_exe)
+            try:
+                with patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "non-regular snapshot"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                candidate.unlink()
+                candidate.write_bytes(originals[names[0]])
             # A file above the verifier's cap must be refused before verification
             # or publication, not copied in full to the staging directory.
             with patch("verify_pe.MAX_IMAGE_BYTES", 8), \
