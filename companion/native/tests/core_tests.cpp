@@ -605,16 +605,32 @@ int main() {
             auto b = a; b.target = vm.sessionId; b.requestId = "missing-generation-peer-consent";
             const auto peer = detail::dispatch(model, Role::Employee, b, 1001, noRead);
             require(peer.ok, "peer active");
-            for (bool approve : {false, true}) {
+            for (bool approve : {false, true}) for (int trigger = 0; trigger < 4; ++trigger) {
                 auto copy = model;
                 if (approve) require(detail::dispatch(copy, Role::Employee, a, 1001, noRead).ok, "affected session active");
                 require(copy.generations.at("ws-anna") == 0, "initial generation zero");
                 copy.generations.erase("ws-anna");
                 const auto revision = copy.state.revision, sequence = copy.sequence;
                 const auto receipts = copy.receipts.size();
-                require(!detail::modelCan(copy, Role::Employee, "session.consent", ws.sessionId, 1002),
-                        "missing generation must not authorize consent");
-                require(!copy.generations.contains("ws-anna"), "permission query must not recreate generation");
+                // Each entry point must independently fail closed, not rely on
+                // a preceding snapshot or permission query to revoke authority.
+                if (trigger == 0) {
+                    require(!detail::modelCan(copy, Role::Employee, "session.consent", ws.sessionId, 1002),
+                            "missing generation must not authorize consent");
+                } else if (trigger == 1) {
+                    const auto rejected = detail::dispatch(copy, Role::Employee, a, 1002, noRead);
+                    require(!rejected.ok && !rejected.replayed, "direct consent fails closed");
+                } else if (trigger == 2) {
+                    auto historicalRequest = request;
+                    historicalRequest.target = "ws-anna";
+                    historicalRequest.requestId = "missing-generation-request";
+                    const auto rejected = detail::dispatch(copy, Role::Employee, historicalRequest, 1002, noRead);
+                    require(!rejected.ok && !rejected.replayed, "direct historical request fails closed");
+                } else {
+                    const auto snapshot = detail::project(copy, Role::Employee, 1002);
+                    require(byId(snapshot.sessions, ws.sessionId).status == "stopped", "direct snapshot revokes authority");
+                }
+                require(!copy.generations.contains("ws-anna"), "entry point must not recreate generation");
                 require(byId(copy.state.sessions, ws.sessionId).status == "stopped" &&
                         byId(copy.state.sessions, vm.sessionId).status == "active" &&
                         copy.state.revision == revision + 1, "only affected session revoked");
