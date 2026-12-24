@@ -9,6 +9,13 @@ import unittest
 import xml.etree.ElementTree as ET
 
 
+class CTestTreeBuilder(ET.TreeBuilder):
+    """CTest emits no DTD; do not allow declarations to manufacture evidence."""
+
+    def doctype(self, name, pubid, system):
+        raise ValueError("unexpected DOCTYPE in CTest report")
+
+
 def validate(root, required):
     required = tuple(required)
     if (not required or any(not isinstance(name, str) or not name.strip() for name in required)
@@ -115,6 +122,22 @@ class GuardTests(unittest.TestCase):
                         self.assertTrue(result.stderr.strip())
             report.unlink()
             self.assertNotEqual(invoke("core", "layout").returncode, 0)
+
+    def test_cli_rejects_doctype_and_entity_expansion(self):
+        good = '<testsuite tests="2" failures="0" disabled="0" skipped="0"><testcase name="core" status="run"/><testcase name="layout" status="run"/></testsuite>'
+        with tempfile.TemporaryDirectory() as tmp:
+            report = pathlib.Path(tmp) / "report.xml"
+            for body in (
+                '<!DOCTYPE testsuite>' + good,
+                '<!DOCTYPE testsuite [<!ENTITY name "core">]>' + good.replace('name="core"', 'name="&name;"'),
+            ):
+                with self.subTest(body=body):
+                    report.write_text(body, encoding="utf-8")
+                    result = subprocess.run(
+                        [sys.executable, str(pathlib.Path(__file__).resolve()), str(report), "core", "layout"],
+                        capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("DOCTYPE", result.stderr)
 
     def test_ctest_junit_witness(self):
         # Shape observed from CTest 3.31.6 --output-junit. A skipped
@@ -330,6 +353,6 @@ if __name__ == "__main__":
         sys.exit("usage: check_ctest_results.py REPORT REQUIRED_TEST ...")
     else:
         try:
-            validate(ET.parse(sys.argv[1]).getroot(), sys.argv[2:])
+            validate(ET.parse(sys.argv[1], parser=ET.XMLParser(target=CTestTreeBuilder())).getroot(), sys.argv[2:])
         except (OSError, ET.ParseError, ValueError) as exc:
             sys.exit(f"CTest results invalid: {exc}")
