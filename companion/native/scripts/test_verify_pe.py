@@ -607,6 +607,25 @@ class PackageSnapshotTests(unittest.TestCase):
                 (root / "LICENSES/original.txt").unlink()
                 (root / "LICENSES/new.txt").write_text("unverified license")
                 return {"verified": True}
+            # Resolving the output path must not hide a final symlink.
+            import os
+            if os.name != "nt":
+                target = repo / "unrelated-output"
+                target.mkdir()
+                alias = repo / "output-alias"
+                alias.symlink_to(target, target_is_directory=True)
+                try:
+                    with patch("verify_pe.verify_release", return_value={}) as release, \
+                         patch("verify_pe.verify_native_pe"), \
+                         patch.object(sys, "argv", ["package.py", str(build), str(alias)]), \
+                         contextlib.redirect_stdout(io.StringIO()), \
+                         self.assertRaisesRegex(SystemExit, "output directory.*symlink"):
+                        runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                    release.assert_not_called()
+                    self.assertEqual(list(target.iterdir()), [])
+                finally:
+                    alias.unlink()
+                    shutil.rmtree(target)
             # A concurrent writer must not turn a dedicated output directory
             # into an unrelated directory between preflight and publication.
             def create_unexpected_output(*args):

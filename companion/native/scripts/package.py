@@ -17,7 +17,10 @@ repository = root.parent.parent
 if len(sys.argv) != 3:
     raise SystemExit("Usage: package.py BUILD_DIRECTORY OUTPUT_DIRECTORY (requires app, installer, and all test EXEs)")
 build = pathlib.Path(sys.argv[1]).resolve()
-out = pathlib.Path(sys.argv[2]).resolve()
+output_argument = pathlib.Path(sys.argv[2])
+if output_argument.is_symlink():
+    raise SystemExit("Use a dedicated package output directory; symlink not allowed")
+out = output_argument.resolve()
 if root.is_relative_to(build):
     raise SystemExit("Use a dedicated build directory outside the source root or below it")
 version = "0.4.0"
