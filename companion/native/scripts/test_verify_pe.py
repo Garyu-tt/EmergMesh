@@ -79,6 +79,22 @@ class SectionLayoutTests(unittest.TestCase):
                 else:
                     self.assertEqual(verify_native_pe(path)["bytes"], 0x800)
 
+    def test_pe_header_alignment(self):
+        for offset in range(0x80, 0x91):
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x100, 0x1000, 0x200, 0x200)])
+                header = bytes(data[0x80:0x80 + 24 + 0xF0 + 40])
+                data[0x80:0x200] = bytes(0x180)
+                data[offset:offset + len(header)] = header
+                struct.pack_into("<I", data, 0x3C, offset)
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if offset % 8:
+                    with self.assertRaisesRegex(PEVerificationError, "unaligned PE header"):
+                        verify_native_pe(path)
+                else:
+                    self.assertEqual(verify_native_pe(path)["bytes"], 0x800)
+
     def test_image_extent_includes_headers_and_zero_fill(self):
         for size in (0, 0x100, 0x1200, 0x12ff, 0x1300):
             with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:
@@ -277,6 +293,27 @@ class ResourceDirectoryTests(unittest.TestCase):
                         _PE(path).rcdata(101)
                 else:
                     self.assertEqual(len(_PE(path).rcdata(101)), 2)
+
+    def test_resource_payload_must_not_overlap_metadata(self):
+        for address in (0x1000, 0x1040, 0x1060, 0x1090, 0x109e, 0x10a0, 0x1100):
+            with self.subTest(address=address), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x600, 0x1000, 0x600, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                base = 0x200
+                struct.pack_into("<HHII", data, base + 12, 0, 1, 10, 0x80000040)
+                struct.pack_into("<HHII", data, base + 0x40 + 12, 0, 1, 101, 0x80000060)
+                struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0x90)
+                struct.pack_into("<IIII", data, base + 0x90, address, 4, 0, 0)
+                if address >= 0x10a0:
+                    data[base + address - 0x1000:base + address - 0x1000 + 4] = b"test"
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if address < 0x10a0:
+                    with self.assertRaisesRegex(PEVerificationError, "payload overlaps resource metadata"):
+                        _PE(path).rcdata(101)
+                else:
+                    self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])
 
     def test_resource_payload_requires_nonzero_rva(self):
         for address in (0, 0x1100):

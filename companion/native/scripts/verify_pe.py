@@ -54,6 +54,8 @@ class _PE:
         pe = self._u32(data, 0x3C, "PE header offset")
         if pe < 64:
             self._fail("PE header overlaps DOS header")
+        if pe % 8:
+            self._fail("unaligned PE header")
         self._bounds(data, pe, 24, "PE/COFF header")
         if data[pe:pe + 4] != b"PE\0\0":
             self._fail("missing PE signature")
@@ -228,6 +230,7 @@ class _PE:
             self._fail(f"RCDATA {ordinal}: invalid or excessive language count")
         results = []
         leaf_offsets = set()
+        payload_spans = []
         for language, directory, offset in entries:
             if language is None or directory:
                 self._fail(f"RCDATA {ordinal}: expected a numeric language leaf")
@@ -246,7 +249,12 @@ class _PE:
             if reserved:
                 self._fail("resource data entry reserved field is nonzero")
             location = self._rva(address, size)
+            payload_spans.append((address - self.resource_rva, address - self.resource_rva + size))
             results.append((language, memoryview(self.data)[location:location + size]))
+        metadata = spans + [(offset, offset + 16) for offset in leaf_offsets]
+        if any(start < meta_end and meta_start < end
+               for start, end in payload_spans for meta_start, meta_end in metadata):
+            self._fail("payload overlaps resource metadata")
         return results
 
 
