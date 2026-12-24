@@ -581,11 +581,15 @@ class PackageSnapshotTests(unittest.TestCase):
                          repo / ".github/workflows/companion-native.yml"):
                 path.write_text("fixture")
             shutil.copyfile(Path(__file__).with_name("package.py"), scripts / "package.py")
-            build, out = repo / "build", repo / "out"
+            build, out = root / "custom-build", root / "custom-out"
             build.mkdir()
             names = ("EmergMeshCompanion.exe", "EmergMeshSetup.exe",
                      "EmergMeshCoreTests.exe", "EmergMeshLayoutTests.exe",
                      "EmergMeshPlatformTests.exe")
+            (build / "generated-only.txt").write_text("generated, not source")
+            stale_stage = root / ".emergmesh-package-stale"
+            stale_stage.mkdir()
+            (stale_stage / "previous-artifact.exe").write_bytes(b"stale staged output")
             originals = {name: name.encode() for name in names}
             for name, content in originals.items():
                 (build / name).write_bytes(content)
@@ -653,6 +657,37 @@ class PackageSnapshotTests(unittest.TestCase):
             finally:
                 candidate.unlink()
                 candidate.write_bytes(originals[names[0]])
+            # A required repository file can be replaced after preflight.
+            workflow = repo / ".github/workflows/companion-native.yml"
+            def replace_workflow(*args):
+                workflow.unlink()
+                workflow.symlink_to(external)
+                return {"verified": True}
+            try:
+                with patch("verify_pe.verify_release", side_effect=replace_workflow), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source symlink"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                self.assertFalse(out.exists())
+            finally:
+                workflow.unlink()
+                workflow.write_text("fixture")
+            # A source file may be large even though every PE is within its cap.
+            oversized = root / "oversized-source.bin"
+            with oversized.open("wb") as stream:
+                stream.truncate(16 * 1024 * 1024 + 1)
+            try:
+                with patch("verify_pe.verify_release", return_value={}), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source size"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                self.assertFalse(out.exists())
+            finally:
+                oversized.unlink()
             # A file above the verifier's cap must be refused before verification
             # or publication, not copied in full to the staging directory.
             with patch("verify_pe.MAX_IMAGE_BYTES", 8), \
@@ -684,6 +719,7 @@ class PackageSnapshotTests(unittest.TestCase):
                 prefix = "EmergMesh-Companion-0.4.0/companion/native/LICENSES/"
                 self.assertEqual(z.read(prefix + "original.txt"), b"original license")
                 self.assertNotIn(prefix + "new.txt", z.namelist())
+                self.assertFalse(any("/custom-build/" in name or "/custom-out/" in name or "/.emergmesh-package-" in name for name in z.namelist()))
             manifest = json.loads((out / "build-artifacts.json").read_text())
             self.assertTrue(manifest["embedded_resources"]["verified"])
 

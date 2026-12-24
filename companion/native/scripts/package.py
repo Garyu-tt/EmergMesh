@@ -18,6 +18,8 @@ if len(sys.argv) != 3:
     raise SystemExit("Usage: package.py BUILD_DIRECTORY OUTPUT_DIRECTORY (requires app, installer, and all test EXEs)")
 build = pathlib.Path(sys.argv[1]).resolve()
 out = pathlib.Path(sys.argv[2]).resolve()
+if root.is_relative_to(build):
+    raise SystemExit("Use a dedicated build directory outside the source root or below it")
 version = "0.4.0"
 application = build / "EmergMeshCompanion.exe"
 setup = build / "EmergMeshSetup.exe"
@@ -39,14 +41,17 @@ if out.exists():
         raise SystemExit("Use a dedicated package output directory; unexpected entries: " + ", ".join(unexpected))
 # A source distribution must not dereference links into unrelated files.
 # Skip the same generated directories as the source archive.
+# The tracked native tree is about 2 MiB; bound individual source reads.
+MAX_SOURCE_FILE_BYTES = 16 * 1024 * 1024
 excluded_source_dirs = {"build", "dist", "qa", "data", ".git", "__pycache__"}
 
 def source_paths():
     for path in root.rglob("*"):
         relative = path.relative_to(root)
-        if any(part in excluded_source_dirs for part in relative.parts):
+        if any(part in excluded_source_dirs or part.startswith(".emergmesh-package-")
+               for part in relative.parts):
             continue
-        if path.is_relative_to(out):
+        if path.is_relative_to(out) or (build != root and path.is_relative_to(build)):
             continue
         if path.is_symlink():
             raise SystemExit(f"Refusing source symlink: {relative}")
@@ -57,11 +62,33 @@ def source_paths():
 
 # Check before copying legal notices or creating any staged deliverable.
 list(source_paths())
-for name in ("README.md", ".github/workflows/companion-native.yml"):
-    path = repository / name
+def check_source(path):
+    name = path.relative_to(repository)
     if any(item.is_symlink() for item in (path, *path.parents)
            if item != repository and item.is_relative_to(repository)):
         raise SystemExit(f"Refusing source symlink: {name}")
+    if not path.is_file():
+        raise SystemExit(f"Required regular source is missing: {name}")
+
+def read_source(path):
+    # Recheck at consumption, not just at enumeration/preflight. On POSIX,
+    # refuse a swapped final symlink or FIFO at open as well.
+    check_source(path)
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0)
+                     | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError as error:
+        raise SystemExit(f"Cannot open regular source: {path.relative_to(repository)}: {error}") from error
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise SystemExit(f"Refusing non-regular source: {path.relative_to(repository)}")
+        content = stream.read(MAX_SOURCE_FILE_BYTES + 1)
+        if len(content) > MAX_SOURCE_FILE_BYTES:
+            raise SystemExit(f"invalid source size: {path.relative_to(repository)} exceeds {MAX_SOURCE_FILE_BYTES} bytes")
+        return content
+
+for name in ("README.md", ".github/workflows/companion-native.yml"):
+    check_source(repository / name)
 out.parent.mkdir(parents=True, exist_ok=True)
 staging = tempfile.TemporaryDirectory(prefix=".emergmesh-package-", dir=out.parent)
 stage = pathlib.Path(staging.name)
@@ -136,9 +163,9 @@ for path in inputs.joinpath("LICENSES").glob("*"):
     if path.is_file():
         legal["LICENSES/" + path.name] = path.read_bytes()
 files.update(legal)
-files["README.md"] = (root / "README.md").read_bytes()
+files["README.md"] = read_source(root / "README.md")
 for path in root.joinpath("docs").glob("*.md"):
-    files["docs/" + path.name] = path.read_bytes()
+    files["docs/" + path.name] = read_source(path)
 archive(stage / artifact_names[1], files)
 pe(setup)
 shutil.copyfile(setup, stage / artifact_names[2])
@@ -160,14 +187,14 @@ for path in source_paths():
     # binary ZIPs, even if a concurrent build replaces or removes them.
     if relative == pathlib.Path("NOTICE.md") or relative.parent == pathlib.Path("LICENSES"):
         continue
-    source[str(source_prefix / "companion" / "native" / relative)] = path.read_bytes()
+    source[str(source_prefix / "companion" / "native" / relative)] = read_source(path)
 for name, content in legal.items():
     source[str(source_prefix / "companion" / "native" / name)] = content
 for name in ("README.md", ".github/workflows/companion-native.yml"):
     path = repository / name
     if not path.is_file():
         raise SystemExit(f"Required repository source is missing: {name}")
-    source[str(source_prefix / name)] = path.read_bytes()
+    source[str(source_prefix / name)] = read_source(path)
 archive(stage / artifact_names[4], source)
 
 manifest = []
