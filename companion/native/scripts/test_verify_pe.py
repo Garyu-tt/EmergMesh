@@ -895,6 +895,25 @@ class PackageSnapshotTests(unittest.TestCase):
                 runpy.run_path(str(scripts / "package.py"), run_name="__main__")
             release.assert_not_called()
             self.assertFalse(out.exists())
+            # Mutate documentation after writing the portable ZIP, before source packaging.
+            original_zip = zipfile.ZipFile
+            def mutate_docs(path, mode="r", *args, **kwargs):
+                if mode == "w" and str(path).endswith("-Windows-x64-Portable.zip"):
+                    (root / "README.md").write_text("changed between archives")
+                return original_zip(path, mode, *args, **kwargs)
+            with patch("zipfile.ZipFile", side_effect=mutate_docs), \
+                 patch("verify_pe.verify_release", return_value={}), \
+                 patch("verify_pe.verify_native_pe"), \
+                 patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                runpy.run_path(str(package_script), run_name="__main__")
+            with original_zip(out / "EmergMesh-Companion-0.4.0-Windows-x64-Portable.zip") as z:
+                portable_doc = z.read("README.md")
+            with original_zip(out / "EmergMesh-Companion-0.4.0-Source.zip") as z:
+                self.assertEqual(z.read("EmergMesh-Companion-0.4.0/companion/native/README.md"), portable_doc)
+            self.assertEqual(portable_doc, b"fixture")
+            (root / "README.md").write_text("fixture")
+            shutil.rmtree(out)
             with patch("verify_pe.verify_release", side_effect=verify_installer), \
                  patch("verify_pe.verify_native_pe", side_effect=verify_native), \
                  patch.object(sys, "argv", ["package.py", str(build), str(out)]), \

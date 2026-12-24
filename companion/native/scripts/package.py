@@ -242,12 +242,14 @@ for path in inputs.joinpath("LICENSES").glob("*"):
         legal["LICENSES/" + path.name] = path.read_bytes()
 files.update(legal)
 documentation_bytes = 0
+documentation = {}
 for path in (root / "README.md", *root.joinpath("docs").glob("*.md")):
     content = read_source(path)
     documentation_bytes += len(content)
     if documentation_bytes > MAX_SOURCE_TOTAL_BYTES:
         raise SystemExit("invalid total source size: exceeds portable documentation budget")
-    files[path.relative_to(root).as_posix()] = content
+    documentation[path.relative_to(root).as_posix()] = content
+files.update(documentation)
 archive(stage / artifact_names[1], files)
 pe(setup)
 shutil.copyfile(setup, stage / artifact_names[2])
@@ -276,10 +278,11 @@ for path in source_paths():
         continue
     # Keep the direct legal files identical to the verified installer and
     # binary ZIPs, even if a concurrent build replaces or removes them.
-    if relative == pathlib.Path("NOTICE.md") or relative.parent == pathlib.Path("LICENSES"):
+    if (relative == pathlib.Path("NOTICE.md") or relative.parent == pathlib.Path("LICENSES")
+            or relative.as_posix() in documentation):
         continue
     add_source(str(source_prefix / "companion" / "native" / relative), read_source(path))
-for name, content in legal.items():
+for name, content in (legal | documentation).items():
     add_source(str(source_prefix / "companion" / "native" / name), content)
 for name in ("README.md", ".github/workflows/companion-native.yml"):
     path = repository / name
