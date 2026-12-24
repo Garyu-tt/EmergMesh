@@ -79,6 +79,22 @@ class SectionLayoutTests(unittest.TestCase):
                 else:
                     self.assertEqual(verify_native_pe(path)["bytes"], 0x800)
 
+    def test_pe_header_alignment(self):
+        for offset in range(0x80, 0x91):
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x100, 0x1000, 0x200, 0x200)])
+                header = bytes(data[0x80:0x80 + 24 + 0xF0 + 40])
+                data[0x80:0x200] = bytes(0x180)
+                data[offset:offset + len(header)] = header
+                struct.pack_into("<I", data, 0x3C, offset)
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if offset % 8:
+                    with self.assertRaisesRegex(PEVerificationError, "unaligned PE header"):
+                        verify_native_pe(path)
+                else:
+                    self.assertEqual(verify_native_pe(path)["bytes"], 0x800)
+
     def test_image_extent_includes_headers_and_zero_fill(self):
         for size in (0, 0x100, 0x1200, 0x12ff, 0x1300):
             with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:

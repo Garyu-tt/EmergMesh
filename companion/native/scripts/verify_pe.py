@@ -54,6 +54,8 @@ class _PE:
         pe = self._u32(data, 0x3C, "PE header offset")
         if pe < 64:
             self._fail("PE header overlaps DOS header")
+        if pe % 8:
+            self._fail("unaligned PE header")
         self._bounds(data, pe, 24, "PE/COFF header")
         if data[pe:pe + 4] != b"PE\0\0":
             self._fail("missing PE signature")
