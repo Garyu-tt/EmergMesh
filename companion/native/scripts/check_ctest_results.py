@@ -15,6 +15,8 @@ def validate(root, required):
     if any(node.tag.startswith("{") or any(key.startswith("{") for key in node.attrib)
            for node in root.iter()):
         raise ValueError("unexpected XML namespace in CTest report")
+    if len(list(root.iter("testsuite"))) != 1:
+        raise ValueError("unexpected nested testsuite")
     cases = root.findall("testcase")
     if len(cases) != len(list(root.iter("testcase"))):
         raise ValueError("unexpected nested testcase")
@@ -82,6 +84,13 @@ class GuardTests(unittest.TestCase):
         root.set("{urn:unexpected}errors", "1")
         with self.assertRaises(ValueError):
             validate(root, ("core", "layout"))
+
+    def test_nested_suite_totals(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        for nested in ('<testsuite tests="0" failures="1"/>',
+                       '<wrapper><testsuite tests="0" errors="1"/></wrapper>'):
+            with self.subTest(nested=nested), self.assertRaises(ValueError):
+                self.check(good + nested)
 
     def test_suite_level_unsuccessful_outcome(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
