@@ -1564,6 +1564,42 @@ int main() {
             require(detail::dispatch(model, Role::Employee, create, 1002, noRead).ok,
                     "targetless ticket remains supported");
         });
+        test("alias target refusal expires consent without consuming receipt", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending session created");
+            const auto deadline = byId(pending.snapshot.sessions, pending.sessionId).expiresAt;
+            const auto generation = model.generations.at("ws-anna");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            unsigned calls = 0;
+            const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                ++calls; Result result; result.ok = true; return result;
+            };
+            for (const auto* action : {"terminal.execute", "files.read", "support.create"}) {
+                auto candidate = model;
+                Command wrong; wrong.action = action; wrong.target = pending.sessionId;
+                wrong.requestId = "alias-expiry-target";
+                if (wrong.action == "terminal.execute") wrong.input["command"] = "help";
+                if (wrong.action == "files.read") wrong.input["path"] = "/workspace/readme.txt";
+                if (wrong.action == "support.create") wrong.input["title"] = "Support ticket";
+                require(detail::modelCan(candidate, Role::Employee, action, "ws-anna", deadline - 1), "alias allowed for device");
+                const auto denied = detail::dispatch(candidate, Role::Employee, wrong, deadline, adapter);
+                require(!denied.ok && denied.error == "denied" && calls == 0, "alias refuses session target at expiry");
+                require(byId(denied.snapshot.sessions, pending.sessionId).status == "stopped" &&
+                        candidate.generations.at("ws-anna") == generation &&
+                        candidate.state.revision == revision + 1 && candidate.sequence == sequence &&
+                        candidate.receipts.size() == receipts, "expiry commits once without consuming request ID");
+                const auto retry = detail::dispatch(candidate, Role::Employee, wrong, deadline, adapter);
+                require(!retry.ok && candidate.state.revision == revision + 1 && calls == 0, "repeated refusal does not renew or mutate");
+                wrong.target = "ws-anna";
+                const auto valid = detail::dispatch(candidate, Role::Employee, wrong, deadline, adapter);
+                require(valid.ok && !valid.replayed && candidate.receipts.size() == receipts + 1, "correct alias target can reuse unconsumed ID");
+                require(calls == (wrong.action == "support.create" ? 0u : 1u), "only valid read invokes adapter");
+                calls = 0;
+            }
+        });
         test("terminal allowlist contains no OS execution", [] {
             Core core(Mode::Demo, Role::Employee);
             auto result = core.execute(command(core, "terminal.run", "vm-anna", {{"command", "whoami"}})); require(result.ok && result.output == "Анна Мельник", "synthetic actor");
