@@ -52,6 +52,18 @@ def validate(root, required):
     }
     if any(child.tag not in children[node.tag] for node in root.iter() for child in node):
         raise ValueError("unexpected CTest report nesting")
+    # Structural containers have no text payload in CTest JUnit. Only
+    # leaf elements may carry output; non-whitespace tails are invalid.
+    if any((node.tag in ("testsuite", "testcase", "properties") and (node.text or "").strip())
+           or (node.tail or "").strip() for node in root.iter()):
+        raise ValueError("unexpected CTest report text")
+    # CTest emits at most one properties/output block per suite or case.
+    # Repeated blocks have no defined interpretation in this report format.
+    for node in root.iter():
+        if node.tag in ("testsuite", "testcase"):
+            metadata = collections.Counter(child.tag for child in node if child.tag != "testcase")
+            if any(count > 1 for count in metadata.values()):
+                raise ValueError("duplicate CTest metadata block")
     counts = collections.Counter(case.get("name") for case in cases)
     missing = set(required) - counts.keys()
     duplicate = [name for name, count in counts.items() if count != 1]
@@ -248,6 +260,30 @@ class GuardTests(unittest.TestCase):
                       '<system-out><properties/></system-out>'):
             with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, "nesting"):
                 self.check(good + extra)
+
+    def test_report_rejects_text_outside_payload_elements(self):
+        good = '<testcase name="core" status="run"><properties/><system-out>output</system-out></testcase><testcase name="layout" status="run"/>'
+        self.check("\n  " + good + "\n")
+        for body in (
+            "unexpected suite text" + good,
+            good + "unexpected tail",
+            good.replace("<properties/>", "<properties>unexpected text</properties>"),
+            good.replace("<properties/>", "unexpected test text<properties/>"),
+            good.replace("</system-out>", "</system-out>unexpected tail"),
+        ):
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, "unexpected CTest report text"):
+                self.check(body)
+
+    def test_duplicate_metadata_blocks(self):
+        good = '<testcase name="core" status="run"><properties/><system-out>ok</system-out></testcase><testcase name="layout" status="run"/>'
+        self.check(good + '<system-out>suite output</system-out>')
+        for body in (
+            good.replace('<properties/>', '<properties/><properties/>'),
+            good.replace('</system-out>', '</system-out><system-out>other</system-out>'),
+            good + '<system-err/><system-err/>',
+        ):
+            with self.subTest(body=body), self.assertRaisesRegex(ValueError, "duplicate CTest metadata"):
+                self.check(body)
 
     def test_nested_plural_report(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
