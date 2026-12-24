@@ -91,6 +91,20 @@ class SectionLayoutTests(unittest.TestCase):
                 else:
                     self.assertEqual(verify_native_pe(path)["bytes"], 0x800)
 
+    def test_resource_directory_rva_alignment(self):
+        for address in (0x1000, 0x1001, 0x1002, 0x1003, 0x1004):
+            with self.subTest(address=address), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x100, 0x1000, 0x200, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, address, 0x20)
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if address % 4:
+                    with self.assertRaisesRegex(PEVerificationError, "unaligned resource directory RVA"):
+                        verify_native_pe(path)
+                else:
+                    self.assertEqual(verify_native_pe(path)["bytes"], 0x800)
+
     def test_resource_directory_contains_root_header(self):
         for size in (1, 15, 16):
             with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:
