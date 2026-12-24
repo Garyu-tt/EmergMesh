@@ -120,6 +120,7 @@ class _PE:
         # Accumulate spans of successfully inspected RCDATA paths so a
         # payload cannot masquerade as metadata of a different required ID.
         self._resource_metadata_spans: set[tuple[int, int]] = set()
+        self._resource_name_spans: set[tuple[int, int]] = set()
         self._resource_payload_spans: set[tuple[int, int]] = set()
 
     def _fail(self, message: str):
@@ -154,7 +155,7 @@ class _PE:
         self._bounds(self.data, candidates[0], size, "resource data")
         return candidates[0]
 
-    def _directory(self, offset: int) -> list[tuple[int | None, bool, int]]:
+    def _directory(self, offset: int, name_spans: set[tuple[int, int]] | None = None) -> list[tuple[int | None, bool, int]]:
         data = self.resource
         assert data is not None
         if offset % 4:
@@ -181,6 +182,8 @@ class _PE:
                     self._fail("unaligned resource name")
                 length = self._u16(data, string_offset, "resource name length")
                 self._bounds(data, string_offset + 2, length * 2, "resource name")
+                if name_spans is not None:
+                    name_spans.add((string_offset, string_offset + 2 + length * 2))
                 # Compare UTF-16 code units in numeric order, not the
                 # little-endian byte representation or locale collation.
                 name = bytes(data[string_offset + 2:string_offset + 2 + length * 2])
@@ -201,8 +204,8 @@ class _PE:
             entries.append((ordinal, bool(destination & 0x80000000), destination & 0x7FFFFFFF))
         return entries
 
-    def _child(self, offset: int, ordinal: int, label: str) -> int:
-        for identity, directory, destination in self._directory(offset):
+    def _child(self, offset: int, ordinal: int, label: str, name_spans: set[tuple[int, int]]) -> int:
+        for identity, directory, destination in self._directory(offset, name_spans):
             if identity == ordinal:
                 if not directory:
                     self._fail(f"{label}: expected a child resource directory")
@@ -215,11 +218,12 @@ class _PE:
                 self._fail("missing resource data directory")
             offset = self._rva(self.resource_rva, self.resource_size)
             self.resource = memoryview(self.data)[offset:offset + self.resource_size]
-        types = self._child(0, 10, "RCDATA type 10")
-        languages = self._child(types, ordinal, f"RCDATA {ordinal}")
+        name_spans: set[tuple[int, int]] = set()
+        types = self._child(0, 10, "RCDATA type 10", name_spans)
+        languages = self._child(types, ordinal, f"RCDATA {ordinal}", name_spans)
         if types == 0 or languages in (0, types):
             self._fail("cyclic RCDATA directory")
-        entries = self._directory(languages)
+        entries = self._directory(languages, name_spans)
         # The selected directories and their leaf records must be disjoint.
         # Otherwise directory header bytes can double as a data entry.
         spans = []
@@ -264,11 +268,16 @@ class _PE:
                for old_start, old_end in self._resource_metadata_spans):
             self._fail("overlapping resource metadata")
         all_metadata = self._resource_metadata_spans | metadata
+        all_names = self._resource_name_spans | name_spans
+        if any(start < meta_end and meta_start < end
+               for start, end in all_names for meta_start, meta_end in all_metadata):
+            self._fail("resource name overlaps resource metadata")
         all_payloads = self._resource_payload_spans | set(payload_spans)
         if any(start < meta_end and meta_start < end
-               for start, end in all_payloads for meta_start, meta_end in all_metadata):
+               for start, end in all_payloads for meta_start, meta_end in all_metadata | all_names):
             self._fail("payload overlaps resource metadata")
         self._resource_metadata_spans = all_metadata
+        self._resource_name_spans = all_names
         self._resource_payload_spans = all_payloads
         return results
 
