@@ -19,7 +19,7 @@ def validate(root, required):
     if any(node.tag.startswith("{") or any(key.startswith("{") for key in node.attrib)
            for node in root.iter()):
         raise ValueError("unexpected XML namespace in CTest report")
-    if len(list(root.iter("testsuite"))) != 1:
+    if len(list(root.iter("testsuite"))) != 1 or next(root.iter("testsuites"), None) is not None:
         raise ValueError("unexpected nested testsuite")
     cases = root.findall("testcase")
     if len(cases) != len(list(root.iter("testcase"))):
@@ -102,6 +102,13 @@ class GuardTests(unittest.TestCase):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
         for nested in ('<testsuite tests="0" failures="1"/>',
                        '<wrapper><testsuite tests="0" errors="1"/></wrapper>'):
+            with self.subTest(nested=nested), self.assertRaises(ValueError):
+                self.check(good + nested)
+
+    def test_nested_plural_report(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        for nested in ('<testsuites tests="1" failures="1"/>',
+                       '<wrapper><testsuites tests="1" errors="1"/></wrapper>'):
             with self.subTest(nested=nested), self.assertRaises(ValueError):
                 self.check(good + nested)
 
