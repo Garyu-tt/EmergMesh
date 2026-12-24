@@ -1513,6 +1513,25 @@ int main() {
                     "wrong target kind never calls read adapter");
             require(model.state.revision == revision && model.sequence == sequence &&
                     model.receipts.size() == receipts, "wrong target kind leaves counters and receipts intact");
+            // Exercise each supported device command for a principal actually
+            // authorized to use it on this device, not merely a denied role.
+            unsigned qualified = 0;
+            for (const auto* action : {"terminal.run", "files.list", "files.open", "device.restart",
+                                       "device.update", "service.toggle", "network.diagnose"}) {
+                for (const auto role : {Role::Employee, Role::Admin}) {
+                    if (!detail::modelCan(model, role, action, "ws-anna", 1001)) continue;
+                    ++qualified;
+                    Command wrong; wrong.action = action; wrong.target = pending.sessionId;
+                    wrong.requestId = "wrong-kind-matrix";
+                    require(!detail::modelCan(model, role, action, wrong.target, 1001),
+                            "authorized device action rejects session identifier");
+                    const auto result = detail::dispatch(model, role, wrong, 1001, adapter);
+                    require(!result.ok && result.error == "denied", "wrong target rejected before version or adapter");
+                    require(calls == 0 && model.state.revision == revision && model.sequence == sequence &&
+                            model.receipts.size() == receipts, "wrong target has no side effects");
+                }
+            }
+            require(qualified >= 7, "exercise supported device command matrix");
             read.target = "ws-anna";
             require(detail::dispatch(model, Role::Employee, read, 1001, adapter).ok && calls == 1,
                     "same unused receipt ID works with correct device target");
