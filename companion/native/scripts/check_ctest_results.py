@@ -168,6 +168,26 @@ class GuardTests(unittest.TestCase):
                                 tree.set(key, "0")
                         with self.assertRaises(ValueError):
                             validate(tree, ("core", "layout"))
+                    cli = subprocess.run(
+                        [sys.executable, str(pathlib.Path(__file__).resolve()),
+                         str(report), "core", "layout"],
+                        capture_output=True, text=True, timeout=15, check=False)
+                    self.assertEqual(cli.returncode, 0 if expected else 1, cli.stderr)
+
+            # A genuine CTest run can be successful while selecting only a
+            # strict subset of the required tests. The CLI must reject it.
+            filtered = root / "report-filtered.xml"
+            result = subprocess.run(
+                ["ctest", "--test-dir", str(root), "-R", "^core$",
+                 "--no-tests=error", "--output-junit", str(filtered)],
+                capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            cli = subprocess.run(
+                [sys.executable, str(pathlib.Path(__file__).resolve()),
+                 str(filtered), "core", "layout"],
+                capture_output=True, text=True, timeout=15, check=False)
+            self.assertEqual(cli.returncode, 1, cli.stderr)
+            self.assertIn("missing=['layout']", cli.stderr)
 
     def test_valid(self):
         self.check('<testcase name="core" status="run"/><testcase name="layout" status="run"/>')
