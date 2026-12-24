@@ -13,8 +13,11 @@ function fixture(t,objectFormat) {
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const repo=join(root,'repo'),dir=join(root,'copy');
  mkdirSync(repo);mkdirSync(dir);
- const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
- git('init','-q',...(objectFormat?['--object-format='+objectFormat]:[]));git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
+ // Keep fixture setup independent of the runner's Git paths, config and templates.
+ const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^GIT_/i.test(key)));
+ Object.assign(env,{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:join(root,'unused-global-config')});
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,env,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--template=','--object-format='+(objectFormat??'sha1'));git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
  writeFileSync(join(repo,'tracked.txt'),'synthetic\n');git('add','tracked.txt');git('commit','-qm','fixture');
  const commit=git('rev-parse','HEAD'),name='EmergMesh-'+commit+'.tar',archive=join(dir,name);
  git('archive','--format=tar','--prefix=EmergMesh/','--output='+archive,commit);
@@ -202,4 +205,24 @@ test('requires canonical integer manifest fields before numeric conversion',t=>{
  writeFileSync(f.manifest,original);
  const valid=f.run();assert.ifError(valid.error);assert.equal(valid.status,0,valid.stderr);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
+});
+
+test('fixture is independent of inherited Git directory and configuration',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-verify-env-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const config=join(root,'global-config');
+ writeFileSync(config,'[core]\n  hooksPath = '+join(root,'missing-hooks').replaceAll('\\','/')+'\n[init]\n  defaultObjectFormat = sha256\n');
+ const overrides={GIT_DIR:join(root,'missing-git'),GIT_WORK_TREE:root,GIT_CONFIG_GLOBAL:config};
+ const saved=Object.fromEntries(Object.keys(overrides).map(key=>[key,process.env[key]]));
+ try {
+  Object.assign(process.env,overrides);
+  const f=fixture(t,'sha1');
+  assert.equal(f.commit.length,40);
+  const r=f.run();assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+  assert.equal(JSON.parse(r.stdout).commit,f.commit);
+ } finally {
+  for(const [key,value] of Object.entries(saved)){
+   if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+ }
 });
