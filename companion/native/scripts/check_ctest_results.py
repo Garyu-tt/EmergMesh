@@ -1,5 +1,8 @@
 """Require complete, successful CTest JUnit results, not just a zero exit code."""
 import collections
+import pathlib
+import subprocess
+import tempfile
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -65,6 +68,31 @@ class GuardTests(unittest.TestCase):
         for required in ((), ("core", "core"), ("core", " ")):
             with self.subTest(required=required), self.assertRaises(ValueError):
                 validate(root, required)
+
+    def test_cli_exit_status(self):
+        script = pathlib.Path(__file__).resolve()
+        good = '<testsuite tests="2" failures="0" disabled="0" skipped="0"><testcase name="core" status="run"/><testcase name="layout" status="run"/></testsuite>'
+        with tempfile.TemporaryDirectory() as tmp:
+            report = pathlib.Path(tmp) / "report with spaces.xml"
+            def invoke(*required):
+                return subprocess.run(
+                    [sys.executable, str(script), str(report), *required],
+                    capture_output=True, text=True, check=False, timeout=15)
+            for body, required, expected in (
+                (good, ("core", "layout"), 0),
+                (good, ("core", "missing"), 1),
+                (good, (), 1),
+                (good.replace('failures="0"', 'failures="1"'), ("core", "layout"), 1),
+                ("<testsuite>", ("core", "layout"), 1),
+            ):
+                with self.subTest(body=body, required=required):
+                    report.write_text(body, encoding="utf-8")
+                    result = invoke(*required)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    if expected:
+                        self.assertTrue(result.stderr.strip())
+            report.unlink()
+            self.assertNotEqual(invoke("core", "layout").returncode, 0)
 
     def test_valid(self):
         self.check('<testcase name="core" status="run"/><testcase name="layout" status="run"/>')
