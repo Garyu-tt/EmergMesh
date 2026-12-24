@@ -149,6 +149,8 @@ class _PE:
     def _directory(self, offset: int) -> list[tuple[int | None, bool, int]]:
         data = self.resource
         assert data is not None
+        if offset % 4:
+            self._fail("unaligned resource directory")
         self._bounds(data, offset, 16, "resource directory")
         if self._u32(data, offset, "resource directory characteristics"):
             self._fail("reserved resource directory flags are nonzero")
@@ -216,6 +218,8 @@ class _PE:
         for language, directory, offset in entries:
             if language is None or directory:
                 self._fail(f"RCDATA {ordinal}: expected a numeric language leaf")
+            if offset % 4:
+                self._fail("unaligned resource data entry")
             self._bounds(self.resource, offset, 16, "resource data entry")
             address, size, _codepage, reserved = struct.unpack_from("<IIII", self.resource, offset)
             if reserved:
