@@ -119,7 +119,16 @@ Device publicDevice(const Principal& principal, const Device& device) {
 }
 void expire(detail::Model& model, std::int64_t now) {
     bool changed = false;
-    for (auto& session : model.state.sessions) if (active(session) && (session.expiresAt <= now || model.generations[session.deviceId] != session.generation)) { session.status = "stopped"; changed = true; }
+    for (auto& session : model.state.sessions) {
+        if (!active(session)) continue;
+        const auto generation = model.generations.find(session.deviceId);
+        // Missing authority metadata is invalid, not an implicit generation zero.
+        if (session.expiresAt <= now || generation == model.generations.end() ||
+            generation->second != session.generation) {
+            session.status = "stopped";
+            changed = true;
+        }
+    }
     if (changed && model.state.revision < std::numeric_limits<std::uint64_t>::max()) ++model.state.revision;
 }
 }
@@ -277,7 +286,9 @@ Result dispatch(Model& model, Role role, const Command& supplied, std::int64_t n
         result = adapter(principal, *device, command, now);
         if (!result.ok) return finish(std::move(result));
     } else if (command.action == "session.request") {
-        if (next.generations[device->id] == std::numeric_limits<std::uint64_t>::max()) return finish(failure("exhausted", "Поколение согласия исчерпано; подключение запрещено."));
+        const auto generation = next.generations.find(device->id);
+        if (generation == next.generations.end() || generation->second == std::numeric_limits<std::uint64_t>::max())
+            return finish(failure("exhausted", "Поколение согласия недоступно или исчерпано; подключение запрещено."));
         const auto quality = input(command, "quality", "balanced");
         const auto audio = input(command, "audio", "false");
         if (quality != "balanced" && quality != "quality" && quality != "performance") return finish(failure("invalid_request", "Выберите существующий профиль качества."));
@@ -292,7 +303,7 @@ Result dispatch(Model& model, Role role, const Command& supplied, std::int64_t n
                 if (stopped == next.state.sessions.end()) return finish(failure("demo_limit", "Завершите один из действующих демонстрационных сеансов."));
                 next.state.sessions.erase(stopped);
             }
-            Session fresh; fresh.id = "demo-session-" + std::to_string(++next.sequence); fresh.deviceId = device->id; fresh.userId = principal.id; fresh.ownerId = device->ownerId; fresh.organizationId = device->organizationId; fresh.departmentId = device->departmentId; fresh.status = "pending"; fresh.generation = next.generations[device->id]; fresh.createdAt = now; fresh.expiresAt = now + 5 * 60 * 1000; fresh.quality = quality; fresh.audio = audio == "true";
+            Session fresh; fresh.id = "demo-session-" + std::to_string(++next.sequence); fresh.deviceId = device->id; fresh.userId = principal.id; fresh.ownerId = device->ownerId; fresh.organizationId = device->organizationId; fresh.departmentId = device->departmentId; fresh.status = "pending"; fresh.generation = generation->second; fresh.createdAt = now; fresh.expiresAt = now + 5 * 60 * 1000; fresh.quality = quality; fresh.audio = audio == "true";
             result.sessionId = fresh.id; next.state.sessions.push_back(std::move(fresh));
         }
         result.message = "Демозапрос создан. Требуется явное согласие владельца.";
@@ -306,9 +317,10 @@ Result dispatch(Model& model, Role role, const Command& supplied, std::int64_t n
         if (approved == "true") session->expiresAt = now + 60 * 60 * 1000;
         result.sessionId = session->id; result.message = approved == "true" ? "Владелец разрешил демонстрационный сеанс." : "Владелец отклонил демонстрационный запрос.";
     } else if (command.action == "session.stop") {
-        auto& generation = next.generations[device->id];
+        const auto generation = next.generations.find(device->id);
         for (auto& item : next.state.sessions) if (item.deviceId == device->id && active(item)) item.status = "stopped";
-        if (generation < std::numeric_limits<std::uint64_t>::max()) ++generation;
+        if (generation != next.generations.end() && generation->second < std::numeric_limits<std::uint64_t>::max())
+            ++generation->second;
         result.resourceId = device->id; result.message = "Все демосеансы устройства прекращены. Для нового подключения требуется новое согласие.";
     } else if (command.action == "device.update") {
         const auto name = trimmed(input(command, "name"));

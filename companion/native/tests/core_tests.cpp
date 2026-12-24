@@ -592,6 +592,56 @@ int main() {
                     model.state.revision == rev + 2 && model.receipts.size() == receipts,
                     "second expiry independently committed");
         });
+        test("missing consent generation revokes only affected authority", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            request.requestId = "missing-generation-request";
+            const auto ws = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            request.target = "vm-anna"; request.requestId = "missing-generation-peer";
+            const auto vm = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(ws.ok && vm.ok, "two pending sessions");
+            Command a; a.action = "session.consent"; a.target = ws.sessionId; a.requestId = "missing-generation-consent";
+            a.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            auto b = a; b.target = vm.sessionId; b.requestId = "missing-generation-peer-consent";
+            const auto peer = detail::dispatch(model, Role::Employee, b, 1001, noRead);
+            require(peer.ok, "peer active");
+            for (bool approve : {false, true}) {
+                auto copy = model;
+                if (approve) require(detail::dispatch(copy, Role::Employee, a, 1001, noRead).ok, "affected session active");
+                require(copy.generations.at("ws-anna") == 0, "initial generation zero");
+                copy.generations.erase("ws-anna");
+                const auto revision = copy.state.revision, sequence = copy.sequence;
+                const auto receipts = copy.receipts.size();
+                require(!detail::modelCan(copy, Role::Employee, "session.consent", ws.sessionId, 1002),
+                        "missing generation must not authorize consent");
+                require(!copy.generations.contains("ws-anna"), "permission query must not recreate generation");
+                require(byId(copy.state.sessions, ws.sessionId).status == "stopped" &&
+                        byId(copy.state.sessions, vm.sessionId).status == "active" &&
+                        copy.state.revision == revision + 1, "only affected session revoked");
+                const auto stale = detail::dispatch(copy, Role::Employee, a, 1002, noRead);
+                require(!stale.ok && !stale.replayed, "missing generation rejects stale consent");
+                const auto replay = detail::dispatch(copy, Role::Employee, b, 1002, noRead);
+                require(replay.ok && replay.replayed &&
+                        byId(replay.snapshot.sessions, vm.sessionId).expiresAt == byId(peer.snapshot.sessions, vm.sessionId).expiresAt &&
+                        copy.receipts.size() == receipts && copy.sequence == sequence &&
+                        copy.state.revision == revision + 1, "peer replay and counters unchanged");
+                Command fresh; fresh.action = "session.request"; fresh.target = "ws-anna";
+                fresh.requestId = "missing-generation-new";
+                const auto refused = detail::dispatch(copy, Role::Employee, fresh, 1002, noRead);
+                require(!refused.ok && refused.error == "exhausted" && !copy.generations.contains("ws-anna") &&
+                        copy.state.revision == revision + 1 && copy.receipts.size() == receipts,
+                        "new request cannot silently reinitialize authority");
+                fresh.requestId = "missing-generation-request";
+                const auto historical = detail::dispatch(copy, Role::Employee, fresh, 1002, noRead);
+                require(!historical.ok && !historical.replayed, "old request cannot revive authority");
+                Command stop; stop.action = "session.stop"; stop.target = "ws-anna";
+                const auto stopped = detail::dispatch(copy, Role::Employee, stop, 1002, noRead);
+                require(stopped.ok && !copy.generations.contains("ws-anna") &&
+                        byId(stopped.snapshot.sessions, vm.sessionId).status == "active",
+                        "emergency stop remains possible without restoring missing generation");
+
+            }
+        });
         test("request receipt cannot change negotiated media options", [] {
             auto model = detail::demoModel();
             Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "media-receipt";
