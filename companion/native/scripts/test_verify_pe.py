@@ -680,6 +680,29 @@ class PackageSnapshotTests(unittest.TestCase):
             finally:
                 candidate.write_bytes(originals[names[0]])
                 replacement.unlink(missing_ok=True)
+            # Mutating an open build artifact during the copy must not create
+            # a snapshot that never existed as a stable input.
+            import contextlib
+            real_fdopen = os.fdopen
+            @contextlib.contextmanager
+            def mutate_during_copy(fd, *args, **kwargs):
+                with real_fdopen(fd, *args, **kwargs) as stream:
+                    if os.fstat(fd).st_ino == candidate.stat().st_ino:
+                        with candidate.open("ab") as writer:
+                            writer.write(b"concurrent append")
+                    yield stream
+            try:
+                with patch("os.fdopen", side_effect=mutate_during_copy), \
+                     patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source changed during read"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                candidate.write_bytes(originals[names[0]])
             # A required repository file can be replaced after preflight.
             workflow = repo / ".github/workflows/companion-native.yml"
             def replace_workflow(*args):

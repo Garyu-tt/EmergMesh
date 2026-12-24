@@ -82,6 +82,9 @@ def check_source(path):
         raise SystemExit(f"Required regular source is missing: {name}")
     return metadata
 
+def stable_metadata(before, after):
+    return (before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+
 def read_source(path):
     # Recheck at consumption, not just at enumeration/preflight. On POSIX,
     # refuse a swapped final symlink or FIFO at open as well.
@@ -98,6 +101,8 @@ def read_source(path):
         if (metadata.st_dev, metadata.st_ino) != (opened.st_dev, opened.st_ino):
             raise SystemExit(f"source changed before open: {path.relative_to(repository)}")
         data = stream.read(MAX_SOURCE_BYTES + 1)
+        if not stable_metadata(metadata, os.fstat(stream.fileno())):
+            raise SystemExit(f"source changed during read: {path.relative_to(repository)}")
         if len(data) > MAX_SOURCE_BYTES:
             raise SystemExit(f"invalid source size: {path.relative_to(repository)} exceeds {MAX_SOURCE_BYTES} bytes")
         return data
@@ -137,6 +142,8 @@ def snapshot(source, destination, limit):
                     raise SystemExit(f"invalid snapshot size: {source.name} exceeds {limit} bytes")
                 writer.write(chunk)
                 copied += len(chunk)
+        if not stable_metadata(metadata, os.fstat(reader.fileno())):
+            raise SystemExit(f"source changed during read: {source.name}")
     if not copied:
         raise SystemExit(f"invalid snapshot size: {source.name} is empty")
     return copied
