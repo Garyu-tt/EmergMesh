@@ -121,7 +121,7 @@ class SectionLayoutTests(unittest.TestCase):
 class ResourceDirectoryTests(unittest.TestCase):
     def test_duplicate_named_resource_entries(self):
         # Different string offsets must not disguise identical names.
-        for names in ((b"A", b"B"), (b"A", b"A")):
+        for names in (("A", "B"), ("A", "A"), ("B", "A"), ("ÿ", "Ā"), ("Ā", "ÿ"), ("A", "a"), ("a", "A")):
             with self.subTest(names=names), tempfile.TemporaryDirectory() as tmp:
                 data = image([(0x600, 0x1000, 0x600, 0x200)])
                 struct.pack_into("<I", data, 0x98 + 108, 3)
@@ -133,7 +133,7 @@ class ResourceDirectoryTests(unittest.TestCase):
                     struct.pack_into("<II", data, base + 16 + 8*i,
                                      0x80000000 | offset, 0x80000080)
                     struct.pack_into("<H", data, base + offset, 1)
-                    data[base + offset + 2:base + offset + 4] = name + bytes(1)
+                    data[base + offset + 2:base + offset + 4] = name.encode("utf-16-le")
                 struct.pack_into("<II", data, base + 32, 10, 0x80000040)
                 struct.pack_into("<HHII", data, base + 0x40 + 12, 0, 1, 101, 0x80000060)
                 struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0x90)
@@ -143,6 +143,9 @@ class ResourceDirectoryTests(unittest.TestCase):
                 path.write_bytes(data)
                 if names[0] == names[1]:
                     with self.assertRaisesRegex(PEVerificationError, "duplicate named resource"):
+                        _PE(path).rcdata(101)
+                elif names[0] > names[1]:
+                    with self.assertRaisesRegex(PEVerificationError, "resource name ordering"):
                         _PE(path).rcdata(101)
                 else:
                     self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])

@@ -159,7 +159,7 @@ class _PE:
         self._bounds(data, offset + 16, count * 8, "resource directory entries")
         entries = []
         previous_id = -1
-        seen_names: set[memoryview] = set()
+        previous_name: bytes | None = None
         for index in range(count):
             name, destination = struct.unpack_from("<II", data, offset + 16 + index * 8)
             is_named = bool(name & 0x80000000)
@@ -171,10 +171,17 @@ class _PE:
                     self._fail("unaligned resource name")
                 length = self._u16(data, string_offset, "resource name length")
                 self._bounds(data, string_offset + 2, length * 2, "resource name")
-                name_bytes = data[string_offset + 2:string_offset + 2 + length * 2]
-                if name_bytes in seen_names:
-                    self._fail("duplicate named resource entry")
-                seen_names.add(name_bytes)
+                # Compare UTF-16 code units in numeric order, not the
+                # little-endian byte representation or locale collation.
+                name = bytes(data[string_offset + 2:string_offset + 2 + length * 2])
+                sort_key = name.decode("utf-16-le", errors="surrogatepass").encode(
+                    "utf-16-be", errors="surrogatepass")
+                if previous_name is not None:
+                    if sort_key == previous_name:
+                        self._fail("duplicate named resource entry")
+                    if sort_key < previous_name:
+                        self._fail("invalid resource name ordering")
+                previous_name = sort_key
                 ordinal = None
             else:
                 ordinal = name
