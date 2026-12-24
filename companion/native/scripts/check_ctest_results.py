@@ -18,6 +18,10 @@ def validate(root, required):
         actual = root.get(key)
         if actual is not None and actual != str(expected):
             raise ValueError(f"invalid testsuite {key}: {actual!r}, expected {expected}")
+    # A suite-level failure (including a fixture/reporting error) must not
+    # be hidden by successful required cases.
+    if any(node.tag in ("failure", "error", "skipped") for node in root.iter()):
+        raise ValueError("unsuccessful outcome in CTest report")
     counts = collections.Counter(case.get("name") for case in cases)
     missing = set(required) - counts.keys()
     duplicate = [name for name, count in counts.items() if count != 1]
@@ -53,6 +57,13 @@ class GuardTests(unittest.TestCase):
                 validate(ET.fromstring(report), ("core", "layout"))
         validate(ET.fromstring(f'<testsuite tests="2" failures="0" disabled="0" skipped="0">{good}</testsuite>'),
                  ("core", "layout"))
+
+    def test_suite_level_unsuccessful_outcome(self):
+        good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
+        for tag in ("failure", "error", "skipped"):
+            for outcome in (f'<{tag}/>', f'<wrapper><{tag}/></wrapper>'):
+                with self.subTest(outcome=outcome), self.assertRaises(ValueError):
+                    self.check(good + outcome)
 
     def test_nested_unsuccessful_case(self):
         good = '<testcase name="core" status="run"/><testcase name="layout" status="run"/>'
