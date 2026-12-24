@@ -732,6 +732,23 @@ class PackageSnapshotTests(unittest.TestCase):
                 finally:
                     second.unlink()
             first.unlink()
+            # Windows extraction cannot represent these POSIX file names faithfully.
+            for bad_name in (() if os.name == "nt" else ("CON.txt", "trail.", "ads:stream", "back\\slash", "LPT¹.txt", "trail ")):
+                bad = root / bad_name
+                try:
+                    bad.write_text("invalid Windows member")
+                except OSError:
+                    continue
+                try:
+                    with patch("verify_pe.verify_release", return_value={}), \
+                         patch("verify_pe.verify_native_pe"), \
+                         patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                         contextlib.redirect_stdout(io.StringIO()), \
+                         self.assertRaisesRegex(SystemExit, "unsafe Windows archive member"):
+                        runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                    self.assertFalse(out.exists())
+                finally:
+                    bad.unlink()
             # A sparse oversized ordinary source must not be buffered or published.
             oversized = root / "oversized-source.txt"
             with oversized.open("wb") as stream:

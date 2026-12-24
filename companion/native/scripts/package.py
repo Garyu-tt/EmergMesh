@@ -184,6 +184,15 @@ def archive(path, files):
     entries = {}
     for name in files:
         parts = pathlib.PurePosixPath(name).parts
+        for part in parts:
+            # Reject names which Win32 normalizes, interprets as device names,
+            # alternate data streams or path separators during extraction.
+            stem = part.split(".", 1)[0].rstrip(" ").upper()
+            reserved = stem in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} or (
+                len(stem) == 4 and stem[:3] in {"COM", "LPT"} and stem[3] in "123456789¹²³")
+            if (part in {".", ".."} or part.endswith((" ", ".")) or reserved
+                    or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in part)):
+                raise SystemExit(f"unsafe Windows archive member: {name}")
         for index in range(1, len(parts) + 1):
             prefix = "/".join(parts[:index])
             identity = (prefix, index == len(parts))
