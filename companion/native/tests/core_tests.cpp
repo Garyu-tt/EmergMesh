@@ -1493,6 +1493,33 @@ int main() {
                     model.generations.at("vm-anna") == generation + 1 &&
                     model.generations.at("ws-anna") == max, "peer remains independently revocable");
         });
+        test("device commands cannot use a session identifier as a device target", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            const auto pending = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(pending.ok, "pending session created");
+            unsigned calls = 0;
+            const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command&, std::int64_t) {
+                ++calls; Result result; result.ok = true; return result;
+            };
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            Command read; read.action = "terminal.run"; read.target = pending.sessionId;
+            read.requestId = "wrong-target-kind"; read.input["command"] = "whoami";
+            require(!detail::modelCan(model, Role::Employee, read.action, read.target, 1001),
+                    "device permission query refuses session ID");
+            const auto rejected = detail::dispatch(model, Role::Employee, read, 1001, adapter);
+            require(!rejected.ok && rejected.error == "denied" && calls == 0,
+                    "wrong target kind never calls read adapter");
+            require(model.state.revision == revision && model.sequence == sequence &&
+                    model.receipts.size() == receipts, "wrong target kind leaves counters and receipts intact");
+            read.target = "ws-anna";
+            require(detail::dispatch(model, Role::Employee, read, 1001, adapter).ok && calls == 1,
+                    "same unused receipt ID works with correct device target");
+            Command stop; stop.action = "session.stop"; stop.target = pending.sessionId;
+            require(detail::dispatch(model, Role::Employee, stop, 1002, noRead).ok,
+                    "session-target stop remains supported");
+        });
         test("terminal allowlist contains no OS execution", [] {
             Core core(Mode::Demo, Role::Employee);
             auto result = core.execute(command(core, "terminal.run", "vm-anna", {{"command", "whoami"}})); require(result.ok && result.output == "Анна Мельник", "synthetic actor");

@@ -225,7 +225,8 @@ bool modelCan(Model& model, Role role, std::string_view requestedAction, std::st
         if (!device || !deviceActionAllowed(principal, action, *device)) return false;
         if (action == "session.request") return target == device->id;
         if (action == "session.consent") return session && active(*session) && (session->userId == principal.id || session->ownerId == principal.id);
-        return true;
+        // Only stop accepts either a session or a device identifier.
+        return action == "session.stop" || target == device->id;
     }
     if (action == "task.toggle") { const auto* value = find(model.state.tasks, target); return value && permitted(principal, "tasks.manage", *value); }
     if (action == "request.resolve") { const auto* value = find(model.state.requests, target); return value && permitted(principal, "requests.manage", *value); }
