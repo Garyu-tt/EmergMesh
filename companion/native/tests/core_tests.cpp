@@ -835,9 +835,29 @@ int main() {
             const auto activeVm = detail::dispatch(model, Role::Employee, peerConsent, 1001, noRead);
             require(activeVm.ok, "VM active");
             const auto peerDeadline = byId(activeVm.snapshot.sessions, vm.sessionId).expiresAt;
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            unsigned calls = 0;
+            const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command& cmd, std::int64_t) {
+                ++calls; Result r; r.ok = true; r.output = cmd.requestId; return r;
+            };
+            for (int i = 0; i < 252; ++i) {
+                read.requestId = "generation-fill-" + std::to_string(i);
+                require(detail::dispatch(model, Role::Admin, read, 1001, adapter).ok, "fill receipt journal");
+            }
+            require(model.receipts.size() == 256 && calls == 252, "full receipt journal");
             const auto revision = model.state.revision, sequence = model.sequence;
             const auto receipts = model.receipts.size();
             ++model.generations.at("ws-anna"); // Simulate an external authority generation change.
+            // Independently trigger generation revocation via an unrelated historical receipt.
+            auto copy = model;
+            const auto history = detail::dispatch(copy, Role::Admin, read, 1002, adapter);
+            require(history.ok && history.replayed && history.output == read.requestId && calls == 252,
+                    "historical receipt survives generation change without adapter replay");
+            require(byId(history.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                    byId(history.snapshot.sessions, vm.sessionId).status == "active" &&
+                    byId(history.snapshot.sessions, vm.sessionId).expiresAt == peerDeadline &&
+                    copy.state.revision == revision + 1 && copy.sequence == sequence && copy.receipts.size() == receipts,
+                    "historical replay atomically revokes stale generation at capacity");
             const auto refused = detail::dispatch(model, Role::Employee, consent, 1002, noRead);
             require(!refused.ok && !refused.replayed, "stale generation cannot replay approval");
             require(byId(refused.snapshot.sessions, ws.sessionId).status == "stopped" &&
