@@ -891,6 +891,25 @@ int main() {
                     byId(old.snapshot.sessions, vm.sessionId).expiresAt == late &&
                     model.state.revision == rev + 1 && model.sequence == seq &&
                     model.receipts.size() == 256 && calls == 252, "oldest receipt preserves live peer");
+            // On an independent copy, a conflicting receipt is the first command
+            // at the second deadline, rather than merely observing prior expiry.
+            auto conflictModel = model;
+            auto conflicting = oldest; conflicting.input["command"] = "uptime";
+            for (int attempt = 0; attempt < 2; ++attempt) {
+                const auto conflict = detail::dispatch(conflictModel, Role::Admin, conflicting, late, adapter);
+                require(!conflict.ok && !conflict.replayed && conflict.error == "conflict" &&
+                        byId(conflict.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                        byId(conflict.snapshot.sessions, vm.sessionId).status == "stopped" &&
+                        conflictModel.state.revision == rev + 2 && conflictModel.sequence == seq &&
+                        conflictModel.receipts.size() == 256 && calls == 252,
+                        "historical conflict expires only remaining peer, exactly once");
+            }
+            const auto restored = detail::dispatch(conflictModel, Role::Admin, oldest, late, adapter);
+            require(restored.ok && restored.replayed && restored.output == oldest.requestId &&
+                    byId(restored.snapshot.sessions, vm.sessionId).status == "stopped" &&
+                    conflictModel.state.revision == rev + 2 && conflictModel.sequence == seq &&
+                    conflictModel.receipts.size() == 256 && calls == 252,
+                    "original receipt survives conflict at second deadline");
             const auto history = detail::dispatch(model, Role::Admin, read, late, adapter);
             require(history.ok && history.replayed && history.output == read.requestId && calls == 252 &&
                     byId(history.snapshot.sessions, vm.sessionId).status == "stopped" &&
