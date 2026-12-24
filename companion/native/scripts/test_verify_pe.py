@@ -607,12 +607,30 @@ class PackageSnapshotTests(unittest.TestCase):
                 (root / "LICENSES/original.txt").unlink()
                 (root / "LICENSES/new.txt").write_text("unverified license")
                 return {"verified": True}
+            # A concurrent writer must not turn a dedicated output directory
+            # into an unrelated directory between preflight and publication.
+            def create_unexpected_output(*args):
+                out.mkdir()
+                (out / "unrelated.txt").write_text("keep")
+                return {}
+            with patch("verify_pe.verify_release", side_effect=create_unexpected_output), \
+                 patch("verify_pe.verify_native_pe"), \
+                 patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 self.assertRaisesRegex(SystemExit, "unexpected entries"):
+                runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ["unrelated.txt"])
+            self.assertEqual((out / "unrelated.txt").read_text(), "keep")
+            shutil.rmtree(out)
             # Generated trees must not even be enumerated.
             import os
             real_scandir = os.scandir
+            output_checks = []
             def guarded_scandir(path):
-                if not isinstance(path, int) and Path(path) in (build, stale_stage, out):
+                if not isinstance(path, int) and Path(path) in (build, stale_stage):
                     raise AssertionError("enumerated excluded source tree")
+                if not isinstance(path, int) and Path(path) == out:
+                    output_checks.append(path)
                 return real_scandir(path)
             with patch("os.scandir", side_effect=guarded_scandir), \
                  patch("verify_pe.verify_release", return_value={}), \
@@ -620,6 +638,7 @@ class PackageSnapshotTests(unittest.TestCase):
                  patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
                  contextlib.redirect_stdout(io.StringIO()):
                 runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+            self.assertEqual(len(output_checks), 1)  # publication check only
             shutil.rmtree(out)
             # A source symlink must not disclose an unrelated file in the source ZIP.
             external = repo / "external.txt"

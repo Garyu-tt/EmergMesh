@@ -35,10 +35,17 @@ metadata_names = ("SHA256SUMS.txt", "build-artifacts.json")
 for path in (application, setup, *(build / name for name in test_names)):
     if not path.is_file():
         raise SystemExit(f"Required build output is missing: {path.name}")
-if out.exists():
-    unexpected = [path.name for path in out.iterdir() if path.name not in artifact_names + metadata_names or not path.is_file()]
-    if unexpected:
-        raise SystemExit("Use a dedicated package output directory; unexpected entries: " + ", ".join(unexpected))
+def check_output():
+    if out.is_symlink() or (out.exists() and not out.is_dir()):
+        raise SystemExit("Use a dedicated package output directory; not a regular directory")
+    if out.exists():
+        unexpected = [path.name for path in out.iterdir()
+                      if path.name not in artifact_names + metadata_names
+                      or path.is_symlink() or not path.is_file()]
+        if unexpected:
+            raise SystemExit("Use a dedicated package output directory; unexpected entries: " + ", ".join(sorted(unexpected)))
+
+check_output()
 # A source distribution must not dereference links into unrelated files.
 # Skip the same generated directories as the source archive.
 # Source ZIP members are buffered in memory; cap each ordinary source file.
@@ -285,6 +292,8 @@ for name in sorted(artifact_names):
 (stage / "SHA256SUMS.txt").write_text("".join(f"{record['sha256']}  {record['file']}\n" for record in manifest), encoding="utf-8")
 (stage / "build-artifacts.json").write_text(json.dumps({"version": version, "format": "native Windows PE32+ x86_64", "artifacts": manifest, "embedded_resources": verification}, indent=2)+"\n", encoding="utf-8")
 out.mkdir(parents=True, exist_ok=True)
+# Revalidate after staging; concurrent changes may invalidate the preflight.
+check_output()
 for name in artifact_names + metadata_names:
     os.replace(stage / name, out / name)
 staging.cleanup()
