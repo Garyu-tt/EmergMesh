@@ -76,6 +76,30 @@ class ResourceDirectoryTests(unittest.TestCase):
                 else:
                     self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])
 
+    def test_named_resource_strings_are_word_aligned(self):
+        for offset in (0xA0, 0xA1):
+            with self.subTest(offset=offset), tempfile.TemporaryDirectory() as tmp:
+                data = image([(0x600, 0x1000, 0x600, 0x200)])
+                struct.pack_into("<I", data, 0x98 + 108, 3)
+                struct.pack_into("<II", data, 0x98 + 112 + 16, 0x1000, 0x100)
+                base = 0x200
+                struct.pack_into("<HH", data, base + 12, 1, 1)
+                struct.pack_into("<II", data, base + 16,
+                                 0x80000000 | offset, 0x80000080)
+                struct.pack_into("<HH", data, base + offset, 1, ord("A"))
+                struct.pack_into("<II", data, base + 24, 10, 0x80000040)
+                struct.pack_into("<HHII", data, base + 0x40 + 12, 0, 1, 101, 0x80000060)
+                struct.pack_into("<HHII", data, base + 0x60 + 12, 0, 1, 1033, 0x90)
+                struct.pack_into("<IIII", data, base + 0x90, 0x1100, 4, 0, 0)
+                data[base + 0x100:base + 0x104] = b"test"
+                path = Path(tmp) / "fixture.exe"
+                path.write_bytes(data)
+                if offset % 2:
+                    with self.assertRaisesRegex(PEVerificationError, "unaligned resource name"):
+                        _PE(path).rcdata(101)
+                else:
+                    self.assertEqual(_PE(path).rcdata(101), [(1033, b"test")])
+
     def test_numeric_resource_ids_are_sorted(self):
         # Root has two numeric resource types; RCDATA points to a valid
         # one-ID/one-language tree with a four-byte payload.

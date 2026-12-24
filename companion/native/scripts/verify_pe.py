@@ -152,6 +152,8 @@ class _PE:
                 self._fail("resource name/ID ordering is malformed")
             if is_named:
                 string_offset = name & 0x7FFFFFFF
+                if string_offset % 2:
+                    self._fail("unaligned resource name")
                 length = self._u16(data, string_offset, "resource name length")
                 self._bounds(data, string_offset + 2, length * 2, "resource name")
                 name_bytes = data[string_offset + 2:string_offset + 2 + length * 2]
