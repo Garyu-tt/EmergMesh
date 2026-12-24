@@ -658,6 +658,57 @@ int main() {
 
             }
         });
+        test("missing generation at full receipt capacity preserves emergency stop", [] {
+            auto model = detail::demoModel();
+            Command req; req.action = "session.request"; req.target = "ws-anna"; req.requestId = "missing-full-ws";
+            const auto ws = detail::dispatch(model, Role::Employee, req, 1000, noRead);
+            req.target = "vm-anna"; req.requestId = "missing-full-vm";
+            const auto vm = detail::dispatch(model, Role::Employee, req, 1000, noRead);
+            require(ws.ok && vm.ok, "two sessions");
+            Command consent; consent.action = "session.consent"; consent.target = ws.sessionId;
+            consent.requestId = "missing-full-ca"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            auto peer = consent; peer.target = vm.sessionId; peer.requestId = "missing-full-cb";
+            require(detail::dispatch(model, Role::Employee, consent, 1001, noRead).ok, "workstation active");
+            const auto approved = detail::dispatch(model, Role::Employee, peer, 1001, noRead);
+            require(approved.ok, "peer active");
+            const auto deadline = byId(approved.snapshot.sessions, vm.sessionId).expiresAt;
+            Command read; read.action = "terminal.run"; read.target = "pve-core"; read.input["command"] = "help";
+            unsigned calls = 0;
+            const detail::ReadAdapter adapter = [&](const Principal&, const Device&, const Command& cmd, std::int64_t) {
+                ++calls; Result r; r.ok = true; r.output = cmd.requestId; return r;
+            };
+            for (int i = 0; i < 252; ++i) {
+                read.requestId = "missing-full-fill-" + std::to_string(i);
+                require(detail::dispatch(model, Role::Admin, read, 1001, adapter).ok, "fill receipt store");
+            }
+            require(model.receipts.size() == 256 && calls == 252, "full store");
+            model.generations.erase("ws-anna");
+            const auto revision = model.state.revision, sequence = model.sequence;
+            auto copy = model;
+            auto overflow = read; overflow.requestId = "missing-full-overflow";
+            const auto refused = detail::dispatch(copy, Role::Admin, overflow, 1002, adapter);
+            require(!refused.ok && refused.error == "demo_limit" && calls == 252 &&
+                    copy.state.revision == revision + 1, "full-store refusal still revokes missing authority");
+            require(byId(copy.state.sessions, ws.sessionId).status == "stopped" &&
+                    byId(copy.state.sessions, vm.sessionId).status == "active", "only affected session revoked");
+            const auto stale = detail::dispatch(copy, Role::Employee, consent, 1001, adapter);
+            require(!stale.ok && !stale.replayed, "old consent cannot restore authority");
+            const auto replay = detail::dispatch(copy, Role::Admin, read, 1001, adapter);
+            require(replay.ok && replay.replayed && replay.output == read.requestId && calls == 252 &&
+                    copy.state.revision == revision + 1 && copy.sequence == sequence &&
+                    copy.receipts.size() == 256 && !copy.generations.contains("ws-anna"), "history unchanged");
+            // Stop is independently permitted at capacity, even before any other expiry trigger.
+            Command stop; stop.action = "session.stop"; stop.target = "ws-anna"; stop.requestId = "missing-full-stop";
+            const auto stopped = detail::dispatch(model, Role::Employee, stop, 1002, adapter);
+            require(stopped.ok && !model.generations.contains("ws-anna") &&
+                    byId(stopped.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                    model.receipts.size() == 256, "stop succeeds without recreating generation or reserving receipt");
+            const auto peerReplay = detail::dispatch(model, Role::Employee, peer, 1002, adapter);
+            require(peerReplay.ok && peerReplay.replayed &&
+                    byId(peerReplay.snapshot.sessions, vm.sessionId).expiresAt == deadline &&
+                    byId(peerReplay.snapshot.sessions, vm.sessionId).status == "active" && calls == 252,
+                    "peer authority and deadline survive stop");
+        });
         test("request receipt cannot change negotiated media options", [] {
             auto model = detail::demoModel();
             Command request; request.action = "session.request"; request.target = "ws-anna"; request.requestId = "media-receipt";
