@@ -819,6 +819,36 @@ int main() {
             const auto wsAgain = detail::dispatch(model, Role::Employee, stop, deadline, noRead);
             require(wsAgain.ok && wsAgain.replayed && wsAgain.snapshot.revision == next.snapshot.revision, "new peer generation cannot invalidate workstation receipt");
         });
+        test("generation invalidation precedes receipt replay on one endpoint", [] {
+            auto model = detail::demoModel();
+            Command request; request.action = "session.request"; request.target = "ws-anna";
+            request.requestId = "generation-ws-request";
+            const auto ws = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            request.target = "vm-anna"; request.requestId = "generation-vm-request";
+            const auto vm = detail::dispatch(model, Role::Employee, request, 1000, noRead);
+            require(ws.ok && vm.ok, "two pending endpoints");
+            Command consent; consent.action = "session.consent"; consent.target = ws.sessionId;
+            consent.requestId = "generation-ws-consent"; consent.input = {{"approved", "true"}, {"demoOwnerConsent", "true"}};
+            const auto activeWs = detail::dispatch(model, Role::Employee, consent, 1001, noRead);
+            require(activeWs.ok, "workstation active");
+            auto peerConsent = consent; peerConsent.target = vm.sessionId; peerConsent.requestId = "generation-vm-consent";
+            const auto activeVm = detail::dispatch(model, Role::Employee, peerConsent, 1001, noRead);
+            require(activeVm.ok, "VM active");
+            const auto peerDeadline = byId(activeVm.snapshot.sessions, vm.sessionId).expiresAt;
+            const auto revision = model.state.revision, sequence = model.sequence;
+            const auto receipts = model.receipts.size();
+            ++model.generations.at("ws-anna"); // Simulate an external authority generation change.
+            const auto refused = detail::dispatch(model, Role::Employee, consent, 1002, noRead);
+            require(!refused.ok && !refused.replayed, "stale generation cannot replay approval");
+            require(byId(refused.snapshot.sessions, ws.sessionId).status == "stopped" &&
+                    byId(refused.snapshot.sessions, vm.sessionId).status == "active", "only stale generation revoked");
+            const auto peer = detail::dispatch(model, Role::Employee, peerConsent, 1003, noRead);
+            require(peer.ok && peer.replayed && byId(peer.snapshot.sessions, vm.sessionId).expiresAt == peerDeadline,
+                    "unaffected approval replays without renewal");
+            const auto repeated = detail::dispatch(model, Role::Employee, consent, 1004, noRead);
+            require(!repeated.ok && !repeated.replayed && model.state.revision == revision + 1 &&
+                    model.sequence == sequence && model.receipts.size() == receipts, "revocation published exactly once");
+        });
         test("active sessions expire independently", [] {
             auto model = detail::demoModel();
             Command req; req.action = "session.request"; req.target = "ws-anna";
