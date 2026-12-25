@@ -774,6 +774,35 @@ class PackageSnapshotTests(unittest.TestCase):
                         saved.rename(queued)
                     queued.rmdir()
                     foreign.rmdir()
+            # A queued directory can also be replaced by a different ordinary
+            # directory without ever introducing a symlink.
+            queued = root / "queued-regular"
+            saved = repo / "saved-regular"
+            queued.mkdir()
+            @contextlib.contextmanager
+            def swap_regular_after_scan(path):
+                with real_scandir(path) as entries:
+                    yield entries
+                if not isinstance(path, int) and Path(path) == root and not saved.exists():
+                    queued.rename(saved)
+                    queued.mkdir()
+                    (queued / "foreign.txt").write_text("not original source")
+            try:
+                with patch("os.scandir", side_effect=swap_regular_after_scan), \
+                     patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source directory changed"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                shutil.rmtree(queued)
+                if saved.exists():
+                    shutil.rmtree(saved)
+                if out.exists():
+                    shutil.rmtree(out)
             # A special file is not a source artifact and must not silently
             # disappear from the source distribution.
             import os

@@ -69,14 +69,18 @@ excluded_source_dirs = {"build", "dist", "qa", "data", ".git", "__pycache__"}
 
 def source_paths():
     count = 0
-    pending = [root]
+    initial = root.lstat()
+    pending = [(root, (initial.st_dev, initial.st_ino))]
     while pending:
-        directory = pending.pop()
+        directory, identity = pending.pop()
         # Directory entries may change after their parent was enumerated.
         # Reject redirected ancestry before walking even an empty directory.
         if any(item.is_symlink() for item in (directory, *directory.parents)
                if item != repository and item.is_relative_to(repository)):
             raise SystemExit(f"Refusing source symlink: {directory.relative_to(repository)}")
+        current = directory.lstat()
+        if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != identity:
+            raise SystemExit(f"source directory changed: {directory.relative_to(repository)}")
         with os.scandir(directory) as entries:
             for entry in entries:
                 path = pathlib.Path(entry.path)
@@ -91,7 +95,10 @@ def source_paths():
                 if count > MAX_SOURCE_FILES:
                     raise SystemExit("invalid source file count: exceeds source entry budget")
                 if entry.is_dir(follow_symlinks=False):
-                    pending.append(path)
+                    metadata = entry.stat(follow_symlinks=False)
+                    if not stat.S_ISDIR(metadata.st_mode):
+                        raise SystemExit(f"source directory changed: {relative}")
+                    pending.append((path, (metadata.st_dev, metadata.st_ino)))
                 elif entry.is_file(follow_symlinks=False):
                     yield path
                 else:
