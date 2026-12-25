@@ -41,6 +41,28 @@ class MarkdownLinkCheck(unittest.TestCase):
             (root / "present.md").write_text("ok", encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
 
+    def test_ignores_inline_code_spans_but_checks_live_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "Example `[not a link](missing.md)` and "
+                "``[also not](../outside.md)``. "
+                "[live](present.md)\n",
+                encoding="utf-8",
+            )
+            (root / "present.md").write_text("ok", encoding="utf-8")
+            self.assertEqual(local_link_errors(root), [])
+
+    def test_unmatched_backtick_does_not_hide_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "` unmatched [missing](absent.md)\n", encoding="utf-8"
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing local target", errors[0])
+
     def test_ignores_fragment_only_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
