@@ -1,6 +1,6 @@
 # Status and evidence
 
-Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
+Snapshot: 25 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
 
 ## Source ledger
 
@@ -14,6 +14,22 @@ Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidate
 | Distributed voice, Draft #1571 | [`343fe82326c7855b59086853906d63e895ffc9f8`](https://github.com/Garyu-tt/EmergMesh/pull/1571) | Separate consent-scoped R02 experiment; not a shipped subsystem |
 
 Open review branches continue moving. These pins identify the material inspected, not a promise that a branch has stopped receiving changes.
+
+
+## Active review work — 25 December 2026
+
+The default branch remains a documentation and project-definition snapshot. The current Markdown-link validation work is being reviewed as a stack rather than as independent main-branch changes:
+
+| PR | Scope | Integration state |
+| --- | --- | --- |
+| [#1721](https://github.com/Garyu-tt/EmergMesh/pull/1721) | Offline repository-local link validation | Open, targets `main` |
+| [#1722](https://github.com/Garyu-tt/EmergMesh/pull/1722) | Ignore fenced code examples | Draft, stacked |
+| [#1723](https://github.com/Garyu-tt/EmergMesh/pull/1723) | Ignore inline code spans | Draft, stacked |
+| [#1724](https://github.com/Garyu-tt/EmergMesh/pull/1724) | Balanced parentheses in destinations | Draft, stacked |
+| [#1725–#1726](https://github.com/Garyu-tt/EmergMesh/pulls) | Escaping-symlink regression coverage | Draft, stacked |
+| [#1727–#1728](https://github.com/Garyu-tt/EmergMesh/pulls) | Invalid UTF-8 diagnostics and symlink-source rejection | Draft, stacked |
+
+These are open proposals, not merged capabilities. PR descriptions contain contributor-reported local checks; they are not independent acceptance evidence. No production or deployment claim follows from this workstream.
 
 ## Laboratory boundaries
 
