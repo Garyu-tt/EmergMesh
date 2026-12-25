@@ -252,3 +252,23 @@ test('concurrent verification of independent copies preserves both results and d
   assert.deepEqual(readdirSync(f.dir).sort(),snapshots[i].entries);
  }
 });
+
+// Read-only verification also supports multiple consumers of the same copy.
+test('parallel readers of one evidence copy return identical receipts',async t=>{
+ for(const format of ['sha1','sha256']){
+  const f=fixture(t,format),manifest=readFileSync(f.manifest),entries=readdirSync(f.dir).sort();
+  const run=()=>new Promise((resolve,reject)=>{
+   execFile(process.execPath,[script,f.dir,f.commit,f.sha256],{encoding:'utf8',timeout:15000,windowsHide:true},
+    (error,stdout,stderr)=>error?reject(error):resolve({stdout,stderr}));
+  });
+  const results=await Promise.all([run(),run(),run()]);
+  for(const r of results){
+   assert.equal(r.stderr,'');
+   assert.equal(r.stdout,results[0].stdout);
+   assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }
+  assert.deepEqual(readFileSync(f.manifest),manifest);
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+  assert.deepEqual(readdirSync(f.dir).sort(),entries);
+ }
+});
