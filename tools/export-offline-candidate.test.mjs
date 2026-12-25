@@ -449,3 +449,45 @@ for (const format of ['sha1','sha256']) test('preserves pinned executable mode i
  assert.match(git('ls-files','--stage','plain.txt'),/^100755 /);
  assert.equal(evidence.commit,pinned);
 });
+
+// Export substitution must use the requested commit, including historic revisions.
+for (const format of ['sha1','sha256']) test('substitutes pinned commit metadata in '+format, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-subst-tree-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture');
+ const script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--object-format='+format);
+ git('config','commit.gpgsign','false');
+ git('config','core.autocrlf','false');
+ git('config','user.name','Offline test');
+ git('config','user.email','fixture@example.invalid');
+ const placeholder='$Format:%H$\n';
+ writeFileSync(join(repo,'.gitattributes'),'revision.txt export-subst\n');
+ writeFileSync(join(repo,'revision.txt'),placeholder);
+ git('add','.gitattributes','revision.txt');
+ git('commit','-qm','first revision');
+ const first=git('rev-parse','HEAD');
+ git('commit','--allow-empty','-qm','second revision');
+ const second=git('rev-parse','HEAD');
+ const hashes=[];
+ for(const commit of [first,second,first]){
+  const result=spawnSync(process.execPath,[script,commit],{
+   cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+   env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr);
+  const evidence=JSON.parse(result.stdout);
+  const archive=join(evidence.directory,evidence.archive);
+  assert.equal(execFileSync('tar',['-xOf',archive,'EmergMesh/revision.txt'],
+   {encoding:'utf8',timeout:10000,windowsHide:true}),commit+'\n');
+  assert.equal(evidence.commit,commit);
+  hashes.push(evidence.sha256);
+ }
+ assert.notEqual(hashes[0],hashes[1]);
+ assert.equal(hashes[0],hashes[2]);
+ assert.equal(readFileSync(join(repo,'revision.txt'),'utf8'),placeholder);
+});
