@@ -22,7 +22,12 @@ test('exported '+format+' evidence verifies from an independent copied directory
  copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),exporter);
  const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
  git('init','-q','--object-format='+format);git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');
- writeFileSync(join(repo,'fixture.txt'),'synthetic\n');git('add','fixture.txt');git('commit','-qm','candidate');
+ writeFileSync(join(repo,'fixture.txt'),'synthetic\n');
+ mkdirSync(join(repo,'nested'));
+ const binary=Buffer.from([0,255,13,10,128,42]);
+ writeFileSync(join(repo,'nested','payload.bin'),binary);
+ writeFileSync(join(repo,'nested','empty.dat'),Buffer.alloc(0));
+ git('add','fixture.txt','nested');git('commit','-qm','candidate');
  const commit=git('rev-parse','HEAD');
  assert.equal(commit.length,format==='sha1'?40:64);
  // The requested commit, rather than HEAD, index or working tree, defines the export.
@@ -50,8 +55,11 @@ test('exported '+format+' evidence verifies from an independent copied directory
  const trustedDigest=createHash('sha256').update(bytes).digest('hex');
  const archivePath=join(exportedDirectory,name);
  const tar=(...args)=>execFileSync('tar',args,{cwd:root,encoding:'utf8',timeout:10000,windowsHide:true});
- assert.deepEqual(tar('-tf',archivePath).trim().split(/\r?\n/),['EmergMesh/','EmergMesh/fixture.txt']);
+ assert.deepEqual(tar('-tf',archivePath).trim().split(/\r?\n/),['EmergMesh/','EmergMesh/fixture.txt','EmergMesh/nested/','EmergMesh/nested/empty.dat','EmergMesh/nested/payload.bin']);
  assert.equal(tar('-xOf',archivePath,'EmergMesh/fixture.txt'),'synthetic\n');
+ const extractBytes=name=>execFileSync('tar',['-xOf',archivePath,'EmergMesh/nested/'+name],{cwd:root,timeout:10000,windowsHide:true});
+ assert.deepEqual(extractBytes('payload.bin'),binary);
+ assert.deepEqual(extractBytes('empty.dat'),Buffer.alloc(0));
  assert.equal(git('rev-parse','HEAD'),head);
  assert.equal(git('status','--porcelain'),status);
  assert.equal(readFileSync(join(repo,'fixture.txt'),'utf8'),'unstaged edit\n');
