@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import pathlib
+import stat
 import sys
 import urllib.parse
 
@@ -21,7 +22,12 @@ deps = pathlib.Path(sys.argv[1]).resolve()
 pins = json.loads((project / "DEPENDENCIES.lock.json").read_text())
 for name, record in pins.items():
     archive = deps / pathlib.Path(urllib.parse.urlsplit(record["url"]).path).name
-    with archive.open("rb") as stream:
+    # A FIFO must not block the Linux build preflight. Validate the
+    # opened descriptor, not a separate pre-open path observation.
+    fd = os.open(archive, os.O_RDONLY | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise SystemExit(f"Dependency archive is not a regular file: {name}")
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     if digest != record["sha256"]:
         raise SystemExit(f"Dependency digest mismatch: {name}")

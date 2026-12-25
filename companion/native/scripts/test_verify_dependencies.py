@@ -1,6 +1,7 @@
 """Test dependency preflight without downloading or executing toolchains."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -46,7 +47,7 @@ class DependencyPreflight(unittest.TestCase):
 
     def run_check(self):
         return subprocess.run([sys.executable, str(self.script), str(self.deps)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, timeout=3)
 
     def test_complete_fixture(self):
         self.assertEqual(self.run_check().returncode, 0)
@@ -68,6 +69,14 @@ class DependencyPreflight(unittest.TestCase):
         tool.unlink()
         tool.mkdir()
         self.assertNotEqual(self.run_check().returncode, 0)
+
+    def test_archive_fifo_is_refused_without_blocking(self):
+        archive = self.deps / "ninja.zip"
+        archive.unlink()
+        os.mkfifo(archive)
+        result = self.run_check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("regular file", result.stderr)
 
     def test_corrupt_archive(self):
         (self.deps / "ninja.zip").write_bytes(b"bad")
