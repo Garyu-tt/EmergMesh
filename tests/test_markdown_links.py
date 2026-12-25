@@ -88,6 +88,40 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("docs/missing(v3).md", errors[0])
 
+    def test_checks_reference_definitions_with_normalized_labels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "docs" / "guide.md").write_text("ok", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[explicit][User Guide] [collapsed][] [User Guide]\n\n"
+                "[user   guide]: <docs/guide.md> \"reference title\"\n"
+                "[collapsed]: docs/guide.md\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(local_link_errors(root), [])
+
+    def test_reports_unused_reference_definition_with_missing_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "[unused]: docs/not-found.md\n", encoding="utf-8"
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing local target", errors[0])
+
+    def test_reports_missing_reference_definition_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "[broken][missing]\n\n[missing]: docs/not-found.md\n",
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing local target", errors[0])
+
     def test_rejects_symlink_targets_that_escape_repository(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
