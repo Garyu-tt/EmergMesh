@@ -797,6 +797,40 @@ class PackageSnapshotTests(unittest.TestCase):
                 self.assertFalse(out.exists())
             finally:
                 candidate.write_bytes(originals[names[0]])
+            # A direct legal-file snapshot must not follow a parent symlink
+            # introduced after enumeration, even if restored before packaging.
+            if os.name != "nt":
+                legal_dir = root / "LICENSES"
+                saved_legal = repo / "saved-licenses"
+                foreign_legal = repo / "foreign-licenses"
+                foreign_legal.mkdir()
+                (foreign_legal / "original.txt").write_text("foreign license")
+                def swap_legal_parent(path, *args, **kwargs):
+                    if path == candidate and not saved_legal.exists():
+                        legal_dir.rename(saved_legal)
+                        legal_dir.symlink_to(foreign_legal, target_is_directory=True)
+                    return real_open(path, *args, **kwargs)
+                def restore_legal_parent(*args):
+                    legal_dir.unlink()
+                    saved_legal.rename(legal_dir)
+                    return {}
+                try:
+                    with patch("os.open", side_effect=swap_legal_parent), \
+                         patch("verify_pe.verify_release", side_effect=restore_legal_parent) as release, \
+                         patch("verify_pe.verify_native_pe"), \
+                         patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                         contextlib.redirect_stdout(io.StringIO()), \
+                         self.assertRaisesRegex(SystemExit, "source symlink"):
+                        runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                    release.assert_not_called()
+                    self.assertFalse(out.exists())
+                finally:
+                    if legal_dir.is_symlink():
+                        legal_dir.unlink()
+                        saved_legal.rename(legal_dir)
+                    if out.exists():
+                        shutil.rmtree(out)
+                    shutil.rmtree(foreign_legal)
             # A required repository file can be replaced after preflight.
             workflow = repo / ".github/workflows/companion-native.yml"
             def replace_workflow(*args):

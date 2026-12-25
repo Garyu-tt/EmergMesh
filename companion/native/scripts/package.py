@@ -181,6 +181,8 @@ application, setup = inputs / application.name, inputs / setup.name
 legal_bytes = 0
 def snapshot_legal(source, destination):
     global legal_bytes
+    # The source enumeration is not a guarantee at consumption time.
+    check_source(source)
     remaining = MAX_SOURCE_TOTAL_BYTES - legal_bytes
     if remaining <= 0:
         raise SystemExit("invalid total source size: exceeds legal snapshot budget")
