@@ -49,6 +49,9 @@ export function runAcceptance({runStage=run,log=console.log,error=console.error,
   let result;
   try{
    result=runStage([...args],results[index].timeoutMs);
+   if(!result||typeof result!=='object'||Array.isArray(result)){
+    throw Error('Invalid stage result');
+   }
   }catch(cause){
    result={status:null,error:cause instanceof Error?cause:Error(String(cause))};
   }

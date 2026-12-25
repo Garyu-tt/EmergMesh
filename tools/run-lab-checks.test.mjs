@@ -658,3 +658,20 @@ test('a thrown stage launcher exception still produces a failed report and stops
  assert.ok(Number.isSafeInteger(report.stages[2].durationMs));
  assert.ok(report.stages.slice(3).every(s=>!Object.hasOwn(s,'durationMs')));
 });
+
+test('an absent or invalid stage result produces a failed report rather than an exception',()=>{
+ for(const value of [undefined,null,0,'done',[]]){
+  let calls=0,report;
+  const errors=[];
+  const status=runAcceptance({
+   runStage:()=>++calls===2?value:{status:0},
+   log:()=>{},error:s=>errors.push(s),report:r=>{report=r}
+  });
+  assert.equal(status,1);
+  assert.equal(calls,2);
+  assert.equal(report.exitCode,1);
+  assert.deepEqual(report.stages.map(s=>s.status),['pass','fail','not_run','not_run','not_run','not_run','not_run']);
+  assert.equal(report.stages[1].failureKind,'launch');
+  assert.match(errors[0],/invalid stage result/i);
+ }
+});
