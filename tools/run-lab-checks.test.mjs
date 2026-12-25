@@ -138,7 +138,7 @@ test('report distinguishes failure causes and shows the configured budget even f
 
 // Exercise the actual CLI without recursively running this acceptance suite.
 // Every child gate is a disposable fixture, never a real repository or lab.
-function cliFixture(t,{fail=false}={}){
+function cliFixture(t,{fail=false,failPath=fail?'tools/check-architecture.mjs':null}={}){
  const root=mkdtempSync(join(tmpdir(),'emergmesh report '));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const runner=join(root,'tools','run-lab-checks.mjs');
@@ -150,7 +150,7 @@ function cliFixture(t,{fail=false}={}){
   for(const path of args.filter(arg=>arg.endsWith('.mjs'))){
    const target=join(root,path);
    mkdirSync(dirname(target),{recursive:true});
-   const code=path==='tools/check-architecture.mjs'&&fail
+   const code=path===failPath
     ? 'console.log("fixture stdout"); console.error("fixture stderr"); process.exitCode=7;\n'
     : 'console.log("fixture stdout"); console.error("fixture stderr");\n';
    writeFileSync(target,code);
@@ -221,4 +221,16 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.equal(invalid.stdout,'');
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
+});
+
+test('CLI report preserves completed gates when standalone recovery fails',t=>{
+ const result=cliFixture(t,{failPath:'tools/verify-lab-recovery.mjs'})('--report');
+ assert.equal(result.status,7);
+ const report=parseSingleReport(result);
+ assert.deepEqual(report.stages.map(s=>s.status),[...Array(5).fill('pass'),'fail','not_run']);
+ assert.equal(report.stages[5].failureKind,'exit');
+ assert.equal(report.stages[6].name,'candidate evidence');
+ assert.equal(Object.hasOwn(report.stages[6],'failureKind'),false);
+ assert.match(result.stderr,/FAILED: standalone recovery \(exit 7\)/);
+ assert.doesNotMatch(result.stderr,/Checking candidate evidence|PASS: all/);
 });
