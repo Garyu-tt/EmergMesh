@@ -641,3 +641,20 @@ test('Unix socket gate paths fail before any sibling launches and permit a regul
   else process.env.NODE_TEST_CONTEXT=saved;
  }
 });
+
+test('a thrown stage launcher exception still produces a failed report and stops',()=>{
+ const errors=[];let report,calls=0;
+ const failure=Object.assign(Error('synthetic launcher exception'),{code:'ENOENT'});
+ const status=runAcceptance({
+  runStage:()=>{if(++calls===3)throw failure;return {status:0}},
+  log:()=>{},error:s=>errors.push(s),report:r=>{report=r}
+ });
+ assert.equal(status,1);
+ assert.equal(calls,3);
+ assert.equal(report.exitCode,1);
+ assert.deepEqual(report.stages.map(s=>s.status),['pass','pass','fail','not_run','not_run','not_run','not_run']);
+ assert.equal(report.stages[2].failureKind,'launch');
+ assert.match(errors[0],/FAILED: simulation .*synthetic launcher exception/);
+ assert.ok(Number.isSafeInteger(report.stages[2].durationMs));
+ assert.ok(report.stages.slice(3).every(s=>!Object.hasOwn(s,'durationMs')));
+});
