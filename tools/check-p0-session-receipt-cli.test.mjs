@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {checkSessionReceipt,maxSessionReceiptBytes} from './check-p0-session-receipt.mjs';
 import {fileURLToPath} from 'node:url';
 const cli=fileURLToPath(new URL('./check-p0-session-receipt-cli.mjs',import.meta.url));
 const make=()=>{
@@ -93,7 +94,8 @@ test('required SIP diagnostics preserve privacy and distinguish incomplete evide
  }
 });
 
-test('stdin byte limit is inclusive for structurally valid receipts',()=>{
+test('direct API and stdin share the inclusive byte limit for structurally valid receipts',()=>{
+ assert.equal(maxSessionReceiptBytes,65536);
  const receipt=make();
  receipt.environment='e'.repeat(40);receipt.workspace='w'.repeat(40);receipt.session='s'.repeat(40);
  receipt.sip={required:true,status:'PASS',evidence:[]};
@@ -116,6 +118,9 @@ test('stdin byte limit is inclusive for structurally valid receipts',()=>{
   const json=JSON.stringify(receipt);
   assert.equal(Buffer.byteLength(json),bytes);
   const result=expect(json,status,status===0,status===0);
+  assert.deepEqual(checkSessionReceipt(json),status===0?result:{
+   consistent:false,allRowsReportedPass:false,errors:['invalid receipt input']
+  });
   if(status===1)assert.deepEqual(result.errors,['unreadable, invalid UTF-8 or oversized receipt']);
  }
 });
