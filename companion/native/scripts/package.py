@@ -354,6 +354,7 @@ for name in artifact_names + metadata_names:
     check_output_identity()
     if output_identity() != initial_output_identity:
         raise SystemExit("package output directory changed since preflight")
+    check_output()
     os.replace(stage / name, out / name)
 staging.cleanup()
 print(json.dumps(manifest, indent=2))

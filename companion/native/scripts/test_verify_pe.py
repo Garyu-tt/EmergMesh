@@ -688,6 +688,25 @@ class PackageSnapshotTests(unittest.TestCase):
                 shutil.rmtree(out)
                 if displaced.exists():
                     shutil.rmtree(displaced)
+            # Unexpected entries introduced during publication must stop later writes.
+            out.mkdir()
+            def insert_foreign_entry(source, destination):
+                result = real_replace(source, destination)
+                if Path(destination) == out / names[0]:
+                    (out / "foreign.txt").write_text("preserve")
+                return result
+            try:
+                with patch("os.replace", side_effect=insert_foreign_entry), \
+                     patch("verify_pe.verify_release", return_value={}), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "unexpected entries"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                self.assertEqual(sorted(p.name for p in out.iterdir()), sorted([names[0], "foreign.txt"]))
+                self.assertEqual((out / "foreign.txt").read_text(), "preserve")
+            finally:
+                shutil.rmtree(out)
             # Changing an ancestor alias must not silently publish at the
             # old resolved destination while the requested path points elsewhere.
             if os.name != "nt":
@@ -726,7 +745,7 @@ class PackageSnapshotTests(unittest.TestCase):
                  patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
                  contextlib.redirect_stdout(io.StringIO()):
                 runpy.run_path(str(scripts / "package.py"), run_name="__main__")
-            self.assertEqual(len(output_checks), 1)  # publication check only
+            self.assertEqual(len(output_checks), 8)  # initial publication and seven renames
             shutil.rmtree(out)
             # A source symlink must not disclose an unrelated file in the source ZIP.
             external = repo / "external.txt"
