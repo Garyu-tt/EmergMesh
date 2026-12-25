@@ -221,3 +221,17 @@ test('verifies moved copies with literal Unicode paths for both Git object forma
   assert.deepEqual(readFileSync(join(moved,f.m.archive)),f.bytes);
  }
 });
+
+test('verifies two independent evidence directories in either order',t=>{
+ const a=fixture(t,'sha1'),b=fixture(t,'sha256');
+ const before=[a,b].map(f=>({manifest:readFileSync(f.manifest),archive:readFileSync(f.archive),entries:readdirSync(f.dir).sort()}));
+ for(const f of [a,b,b,a]){
+  const r=f.run();assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');
+  assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ }
+ for(const [i,f] of [a,b].entries()){
+  assert.deepEqual(readFileSync(f.manifest),before[i].manifest);
+  assert.deepEqual(readFileSync(f.archive),before[i].archive);
+  assert.deepEqual(readdirSync(f.dir).sort(),before[i].entries);
+ }
+});
