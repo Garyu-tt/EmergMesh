@@ -364,3 +364,45 @@ for (const format of ['sha1','sha256']) test(`exports empty ${format} trees with
  assert.notEqual(hashes[0],hashes[1]);
  assert.equal(hashes[0],hashes[2]);
 });
+
+// Binary payloads and nested paths are part of the pinned tree, not the worktree.
+for (const format of ['sha1','sha256']) test('exports exact binary bytes and nested paths in '+format, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-binary-tree-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture');
+ const script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--object-format='+format);
+ git('config','commit.gpgsign','false');
+ git('config','core.autocrlf','false');
+ git('config','user.name','Offline test');
+ git('config','user.email','fixture@example.invalid');
+ const name='nested directory/payload.bin';
+ const payload=Buffer.from([0,255,13,10,128,1,0,42]);
+ mkdirSync(join(repo,'nested directory'));
+ writeFileSync(join(repo,name),payload);
+ git('add','--',name);
+ git('commit','-qm','binary fixture');
+ const pinned=git('rev-parse','HEAD');
+ writeFileSync(join(repo,name),Buffer.from([9,8,7]));
+ git('add','--',name);
+ const result=spawnSync(process.execPath,[script,pinned],{
+  cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+  env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
+ });
+ assert.ifError(result.error);
+ assert.equal(result.status,0,result.stderr);
+ const evidence=JSON.parse(result.stdout);
+ const archive=join(evidence.directory,evidence.archive);
+ const member='EmergMesh/'+name;
+ const tar=(...args)=>execFileSync('tar',args,{timeout:10000,windowsHide:true});
+ assert.deepEqual(tar('-tf',archive).toString('utf8').trim().split(/\r?\n/),
+  ['EmergMesh/','EmergMesh/nested directory/',member]);
+ assert.deepEqual(tar('-xOf',archive,member),payload);
+ assert.deepEqual(readFileSync(join(repo,name)),Buffer.from([9,8,7]));
+ assert.equal(git('diff','--cached','--name-only'),name);
+ assert.equal(evidence.commit,pinned);
+ assert.equal(evidence.sha256,createHash('sha256').update(readFileSync(archive)).digest('hex'));
+});
