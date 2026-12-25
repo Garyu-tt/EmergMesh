@@ -41,6 +41,23 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
   assert.equal(result.status,status,result.stderr);
   assert.equal(result.stdout,'');
  }
+ // An annotated tag is not a commit ID even when it points to the pinned commit.
+ git('tag','-a','fixture-tag','-m','fixture tag',pinned);
+ const tag=git('rev-parse','refs/tags/fixture-tag');
+ assert.equal(git('cat-file','-t',tag),'tag');
+ const beforeTag=readdirSync(root);
+ const tagResult=run(tag);
+ assert.ifError(tagResult.error);
+ assert.equal(tagResult.status,1,tagResult.stderr);
+ assert.equal(tagResult.stdout,'');
+ assert.match(tagResult.stderr,/expected the exact ID of a local commit/);
+ assert.deepEqual(readdirSync(root),beforeTag);
+ const wrongFormat=run('0'.repeat(objectFormat==='sha1'?64:40));
+ assert.ifError(wrongFormat.error);
+ assert.equal(wrongFormat.status,1,wrongFormat.stderr);
+ assert.equal(wrongFormat.stdout,'');
+ assert.match(wrongFormat.stderr,/expected the exact ID of a local commit/);
+ assert.deepEqual(readdirSync(root),beforeTag);
  const hashes = [];
  for (const mask of ['0000','0077']) {
   // Local Git configuration must not change the committed archive permissions.
