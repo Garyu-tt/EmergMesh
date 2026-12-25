@@ -63,9 +63,20 @@ test('exported '+format+' evidence verifies from an independent copied directory
  const verified=run(verifier,[copy,commit,trustedDigest]);
  assert.ifError(verified.error);assert.equal(verified.status,0,verified.stderr);
  assert.deepEqual(JSON.parse(verified.stdout),{version:1,mode:'offline-source-verification',commit,sha256:trustedDigest,bytes:bytes.length});
+ const manifestPath=join(copy,'manifest.json');
+ const manifest=readFileSync(manifestPath);
  const altered=Buffer.from(bytes);altered[altered.length-1]^=1;
  writeFileSync(join(copy,name),altered);
  const refused=run(verifier,[copy,commit,trustedDigest]);
  assert.ifError(refused.error);assert.equal(refused.status,1,refused.stderr);
  assert.equal(refused.stdout,'');assert.match(refused.stderr,/digest mismatch/);
+ assert.deepEqual(readFileSync(manifestPath),manifest);
+ assert.deepEqual(readFileSync(join(copy,name)),altered);
+ // Restoring the original archive must recover verification without a new manifest.
+ writeFileSync(join(copy,name),bytes);
+ const recovered=run(verifier,[copy,commit,trustedDigest]);
+ assert.ifError(recovered.error);assert.equal(recovered.status,0,recovered.stderr);
+ assert.equal(recovered.stdout,verified.stdout);
+ assert.deepEqual(readFileSync(manifestPath),manifest);
+ assert.deepEqual(readFileSync(join(copy,name)),bytes);
 });
