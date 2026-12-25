@@ -11,6 +11,32 @@ from urllib.parse import unquote, urlsplit
 LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
 
 
+
+def without_fenced_code(text: str) -> str:
+    """Mask fenced code blocks so examples are not treated as live links."""
+    output = []
+    fence_char = None
+    fence_size = 0
+    for line in text.splitlines(keepends=True):
+        if fence_char is None:
+            opening = re.match(r"^ {0,3}([\x60]{3,}|~{3,})", line)
+            if opening:
+                fence_char = opening.group(1)[0]
+                fence_size = len(opening.group(1))
+                output.append("\n" if line.endswith("\n") else "")
+                continue
+            output.append(line)
+            continue
+        closing = re.match(
+            r"^ {0,3}(" + re.escape(fence_char) + r"{" + str(fence_size) + r",})[ \t]*(?:\r?\n)?$",
+            line,
+        )
+        output.append("\n" if line.endswith("\n") else "")
+        if closing:
+            fence_char = None
+            fence_size = 0
+    return "".join(output)
+
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors: list[str] = []
@@ -18,7 +44,7 @@ def local_link_errors(root: Path) -> list[str]:
         if ".git" in source.parts:
             continue
         text = source.read_text(encoding="utf-8")
-        for match in LINK.finditer(text):
+        for match in LINK.finditer(without_fenced_code(text)):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
