@@ -167,6 +167,9 @@ test('documented extraction mkdir is exclusive and treats paths literally',t=>{
  const file=join(root,'file');writeFileSync(file,'untouched');
  r=run(file);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(readFileSync(file,'utf8'),'untouched');
  const missing=join(root,'missing','child');r=run(missing);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(existsSync(missing),false);
+ const alias=join(root,'existing-directory-link');symlinkSync(dest,alias,'dir');
+ r=run(alias);assert.ifError(r.error);assert.notEqual(r.status,0);
+ assert.equal(lstatSync(alias).isSymbolicLink(),true);assert.equal(readFileSync(marker,'utf8'),'untouched');
 });
 
 test('native Windows documented extraction accepts literal paths and refuses existing destinations',{skip:process.platform!=='win32'},t=>{
