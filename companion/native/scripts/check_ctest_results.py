@@ -1,7 +1,9 @@
 """Require complete, successful CTest JUnit results, not just a zero exit code."""
 import collections
+import os
 import pathlib
 import shutil
+import stat
 import subprocess
 import tempfile
 import sys
@@ -106,6 +108,17 @@ class GuardTests(unittest.TestCase):
         for required in ((), ("core", "core"), ("core", " ")):
             with self.subTest(required=required), self.assertRaises(ValueError):
                 validate(root, required)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX FIFO unavailable")
+    def test_cli_rejects_fifo_without_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            report = pathlib.Path(tmp) / "report.xml"
+            os.mkfifo(report)
+            result = subprocess.run(
+                [sys.executable, str(pathlib.Path(__file__).resolve()), str(report), "core"],
+                capture_output=True, text=True, timeout=3)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("regular file", result.stderr)
 
     def test_cli_rejects_oversized_report(self):
         script = pathlib.Path(__file__).resolve()
@@ -392,7 +405,11 @@ if __name__ == "__main__":
     else:
         try:
             # Bound the actual read rather than relying on a prior stat size.
-            with pathlib.Path(sys.argv[1]).open("rb") as report:
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+            fd = os.open(sys.argv[1], flags)
+            with os.fdopen(fd, "rb") as report:
+                if not stat.S_ISREG(os.fstat(report.fileno()).st_mode):
+                    raise ValueError("CTest report must be a regular file")
                 data = report.read(MAX_REPORT_BYTES + 1)
             if len(data) > MAX_REPORT_BYTES:
                 raise ValueError("CTest report exceeds size limit")
