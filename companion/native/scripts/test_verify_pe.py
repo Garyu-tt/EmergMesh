@@ -862,6 +862,35 @@ class PackageSnapshotTests(unittest.TestCase):
                     if out.exists():
                         shutil.rmtree(out)
                     shutil.rmtree(foreign_legal)
+            # Preserve the file identity established by legal ancestry validation.
+            notice = root / "NOTICE.md"
+            substitute = build / "substitute-notice"
+            substitute.write_text("unrelated notice")
+            real_lstat = Path.lstat
+            notice_checks = 0
+            def replace_after_legal_check(path, *args, **kwargs):
+                nonlocal notice_checks
+                metadata = real_lstat(path, *args, **kwargs)
+                if path == notice:
+                    notice_checks += 1
+                    if notice_checks == 2:
+                        os.replace(substitute, notice)
+                return metadata
+            try:
+                with patch.object(Path, "lstat", replace_after_legal_check), \
+                     patch("verify_pe.verify_release", return_value={}) as release, \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "source changed before open"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                release.assert_not_called()
+                self.assertFalse(out.exists())
+            finally:
+                notice.write_text("fixture")
+                substitute.unlink(missing_ok=True)
+                if out.exists():
+                    shutil.rmtree(out)
             # A required repository file can be replaced after preflight.
             workflow = repo / ".github/workflows/companion-native.yml"
             def replace_workflow(*args):

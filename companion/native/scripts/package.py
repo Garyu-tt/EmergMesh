@@ -148,9 +148,10 @@ stage = pathlib.Path(staging.name)
 # replacing an input after verification must not change the deliverables.
 inputs = stage / "inputs"
 inputs.mkdir()
-def snapshot(source, destination, limit):
+def snapshot(source, destination, limit, *, metadata=None):
     copied = 0
-    metadata = source.lstat()
+    if metadata is None:
+        metadata = source.lstat()
     if not stat.S_ISREG(metadata.st_mode):
         raise SystemExit(f"Refusing non-regular snapshot: {source.name}")
     # Never block on a FIFO swapped in after the initial check; reject links
@@ -187,13 +188,13 @@ legal_bytes = 0
 def snapshot_legal(source, destination):
     global legal_bytes
     # The source enumeration is not a guarantee at consumption time.
-    check_source(source)
+    metadata = check_source(source)
     remaining = MAX_SOURCE_TOTAL_BYTES - legal_bytes
     if remaining <= 0:
         raise SystemExit("invalid total source size: exceeds legal snapshot budget")
     # Bound staging and subsequent in-memory legal data before verification.
     try:
-        legal_bytes += snapshot(source, destination, min(MAX_NOTICE_BYTES, remaining))
+        legal_bytes += snapshot(source, destination, min(MAX_NOTICE_BYTES, remaining), metadata=metadata)
     except SystemExit as error:
         if remaining < MAX_NOTICE_BYTES and str(error).startswith("invalid snapshot size:") and "exceeds" in str(error):
             raise SystemExit("invalid total source size: exceeds legal snapshot budget") from error
