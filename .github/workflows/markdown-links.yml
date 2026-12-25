@@ -1,0 +1,42 @@
+name: Markdown link validation
+
+on:
+  push:
+    branches:
+      - chat/slot11-dec26-markdown-test-newline
+      - qa/slot12-dec26-case-insensitive-markdown
+    paths:
+      - tools/check_markdown_links.py
+      - tests/test_markdown_links.py
+      - .github/workflows/markdown-links.yml
+  pull_request:
+    branches:
+      - qa/slot12-dec26-case-insensitive-markdown
+    paths:
+      - tools/check_markdown_links.py
+      - tests/test_markdown_links.py
+      - .github/workflows/markdown-links.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: markdown-link-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Run focused regressions
+        run: python -m unittest discover -s tests -p 'test_markdown_links.py' -v
+      - name: Validate repository Markdown links
+        run: python tools/check_markdown_links.py
