@@ -19,21 +19,23 @@ def without_fenced_code(text: str) -> str:
     fence_size = 0
     for line in text.splitlines(keepends=True):
         if fence_char is None:
-            opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+            opening = re.match(r"^ {0,3}([\x60]{3,}|~{3,})", line)
             if opening:
                 fence_char = opening.group(1)[0]
                 fence_size = len(opening.group(1))
-                output.append("\\n" if line.endswith("\\n") else "")
+                output.append("\n" if line.endswith("\n") else "")
                 continue
             output.append(line)
             continue
-        closing = re.match(r"^ {0,3}(" + re.escape(fence_char) + r"{" + str(fence_size) + r",})[ \\t]*(?:\\r?\\n)?$", line)
-        output.append("\\n" if line.endswith("\\n") else "")
+        closing = re.match(
+            r"^ {0,3}(" + re.escape(fence_char) + r"{" + str(fence_size) + r",})[ \t]*(?:\r?\n)?$",
+            line,
+        )
+        output.append("\n" if line.endswith("\n") else "")
         if closing:
             fence_char = None
             fence_size = 0
     return "".join(output)
-
 
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
