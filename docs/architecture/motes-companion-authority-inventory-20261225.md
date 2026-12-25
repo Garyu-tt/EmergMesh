@@ -1,6 +1,6 @@
 # Motes and Companion authority inventory
 
-**Snapshot:** 2026-12-25  
+**Snapshot:** 2026-12-25
 **Status:** design/inventory only; no production authority or deployment is established by this document.
 
 ## Purpose
