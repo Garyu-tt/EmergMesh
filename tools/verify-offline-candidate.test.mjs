@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,readdirSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -166,7 +166,13 @@ test('documented extraction mkdir is exclusive and treats paths literally',t=>{
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(readFileSync(marker,'utf8'),'untouched');
  const file=join(root,'file');writeFileSync(file,'untouched');
  r=run(file);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(readFileSync(file,'utf8'),'untouched');
+ const empty=join(root,'empty');mkdirSync(empty);
+ r=run(empty);assert.ifError(r.error);assert.notEqual(r.status,0);
+ assert.deepEqual(readdirSync(empty),[]);
  const missing=join(root,'missing','child');r=run(missing);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(existsSync(missing),false);
+ mkdirSync(join(root,'missing'));
+ r=run(missing);assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(readdirSync(missing),[]);
 });
 
 test('native Windows documented extraction accepts literal paths and refuses existing destinations',{skip:process.platform!=='win32'},t=>{
