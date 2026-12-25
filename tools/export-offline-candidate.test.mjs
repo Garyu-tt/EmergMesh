@@ -609,3 +609,40 @@ for (const format of ['sha1','sha256']) test('exports identical archives from li
  assert.equal(readFileSync(join(linked,'payload.txt'),'utf8'),'working copy only\n');
  assert.equal(readFileSync(join(repo,'payload.txt'),'utf8'),'pinned payload\n');
 });
+
+
+// Archive permission policy is fixed by the exporter, not the source checkout.
+for (const format of ['sha1','sha256']) test('archive permission policy is independent of source tar.umask in '+format, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-tar-mode-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture'), script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--object-format='+format);
+ git('config','commit.gpgsign','false');
+ git('config','user.name','Offline test');
+ git('config','user.email','fixture@example.invalid');
+ writeFileSync(join(repo,'payload.txt'),'fixture\n');
+ git('add','payload.txt');
+ git('commit','-qm','fixture');
+ const pinned=git('rev-parse','HEAD');
+ const archives=[];
+ for(const mask of ['0077','0000']){
+  git('config','tar.umask',mask);
+  const result=spawnSync(process.execPath,[script,pinned],{
+   cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+   env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr);
+  const evidence=JSON.parse(result.stdout);
+  const archive=join(evidence.directory,evidence.archive);
+  const bytes=readFileSync(archive);
+  assert.equal(evidence.commit,pinned);
+  assert.equal(evidence.sha256,createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(git('config','tar.umask'),mask);
+  archives.push(bytes);
+ }
+ assert.deepEqual(archives[0],archives[1]);
+});
