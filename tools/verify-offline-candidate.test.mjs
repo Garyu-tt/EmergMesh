@@ -322,3 +322,21 @@ test('fixture object formats are explicit and independent of Git configuration',
  }
  assert.equal(readFileSync(config,'utf8'),contents);
 });
+
+// A malformed global configuration must not break synthetic fixture creation.
+test('fixture setup recovers from malformed inherited Git configuration',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-fixture-invalid-config-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const config=join(root,'gitconfig'),contents='[unterminated\n';
+ writeFileSync(config,contents);
+ const env={...process.env,GIT_CONFIG_GLOBAL:config,GIT_CONFIG_NOSYSTEM:'1'};
+ const control=spawnSync('git',['config','--global','--list'],{cwd:root,env,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.ifError(control.error);assert.notEqual(control.status,0);
+ for(const format of ['sha1','sha256']){
+  const f=fixture(t,format,env),r=f.run();
+  assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  assert.deepEqual(readFileSync(f.archive),f.bytes);
+ }
+ assert.equal(readFileSync(config,'utf8'),contents);
+});
