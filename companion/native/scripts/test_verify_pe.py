@@ -641,6 +641,26 @@ class PackageSnapshotTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["unrelated.txt"])
             self.assertEqual((out / "unrelated.txt").read_text(), "keep")
             shutil.rmtree(out)
+            # A directory can be swapped without changing its resolved path.
+            out.mkdir()
+            displaced = root / "displaced-output"
+            def swap_output_directory(*args):
+                out.rename(displaced)
+                out.mkdir()
+                (out / names[0]).write_bytes(b"unrelated executable")
+                return {}
+            try:
+                with patch("verify_pe.verify_release", side_effect=swap_output_directory), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "output directory.*changed"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                self.assertEqual((out / names[0]).read_bytes(), b"unrelated executable")
+                self.assertEqual(list(displaced.iterdir()), [])
+            finally:
+                shutil.rmtree(out)
+                shutil.rmtree(displaced)
             # Changing an ancestor alias must not silently publish at the
             # old resolved destination while the requested path points elsewhere.
             if os.name != "nt":

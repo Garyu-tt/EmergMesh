@@ -49,6 +49,16 @@ def check_output():
             raise SystemExit("Use a dedicated package output directory; unexpected entries: " + ", ".join(sorted(unexpected)))
 
 check_output()
+def output_identity():
+    try:
+        metadata = out.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise SystemExit("package output directory changed since preflight")
+    return (metadata.st_dev, metadata.st_ino)
+
+initial_output_identity = output_identity()
 # A source distribution must not dereference links into unrelated files.
 # Skip the same generated directories as the source archive.
 # Source ZIP members are buffered in memory; cap each ordinary source file.
@@ -308,10 +318,22 @@ def check_output_identity():
         raise SystemExit("package output directory changed since preflight")
 
 check_output_identity()
-out.mkdir(parents=True, exist_ok=True)
+# A pathname alone does not identify a directory. Never publish into a
+# replacement directory (even one containing only expected filenames).
+check_output()
+if output_identity() != initial_output_identity:
+    raise SystemExit("package output directory changed since preflight")
+if initial_output_identity is None:
+    try:
+        out.mkdir(parents=True, exist_ok=False)
+    except FileExistsError as error:
+        raise SystemExit("package output directory changed since preflight") from error
+    initial_output_identity = output_identity()
 # Revalidate after staging; concurrent changes may invalidate the preflight.
 check_output_identity()
 check_output()
+if initial_output_identity is None or output_identity() != initial_output_identity:
+    raise SystemExit("package output directory changed since preflight")
 for name in artifact_names + metadata_names:
     os.replace(stage / name, out / name)
 staging.cleanup()
