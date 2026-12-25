@@ -62,6 +62,16 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+ const isolated=createPool(),roles=["compute"],capacity={ram:8,cpu:4,disk:40,gpu:0},capabilities=["kvm"];
+ check("invite snapshots caller roles",invite(isolated,"copy-ticket",roles,100));
+ roles[0]="admin";
+ const request={invite:"copy-ticket",id:"copy-node",identity:"copy-key",domain:"copy-domain",capacity,capabilities,compatible:true,identityVerified:true};
+ check("join accepts copied invite",join(isolated,request,1));
+ capacity.ram=0;capabilities[0]="unsafe";
+ const copied=isolated.nodes[0];
+ check("joined node snapshots caller capacity",copied.capacity.ram===8);
+ check("joined node snapshots caller capabilities",copied.capabilities.length===1&&copied.capabilities[0]==="kvm");
+ check("joined node retains invite roles snapshot",copied.roles.length===1&&copied.roles[0]==="compute");
  return tests
 }
 
