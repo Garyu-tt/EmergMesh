@@ -9,6 +9,9 @@ import unittest
 import xml.etree.ElementTree as ET
 
 
+MAX_REPORT_BYTES = 32 * 1024 * 1024
+
+
 class CTestTreeBuilder(ET.TreeBuilder):
     """CTest emits no DTD; do not allow declarations to manufacture evidence."""
 
@@ -103,6 +106,20 @@ class GuardTests(unittest.TestCase):
         for required in ((), ("core", "core"), ("core", " ")):
             with self.subTest(required=required), self.assertRaises(ValueError):
                 validate(root, required)
+
+    def test_cli_rejects_oversized_report(self):
+        script = pathlib.Path(__file__).resolve()
+        good = '<testsuite tests="2" failures="0" disabled="0" skipped="0"><testcase name="core" status="run"/><testcase name="layout" status="run"/></testsuite>'
+        with tempfile.TemporaryDirectory() as tmp:
+            report = pathlib.Path(tmp) / "report.xml"
+            with report.open("wb") as stream:
+                stream.write(good.encode())
+                stream.truncate(MAX_REPORT_BYTES + 1)
+            result = subprocess.run(
+                [sys.executable, str(script), str(report), "core", "layout"],
+                capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("size limit", result.stderr)
 
     def test_cli_exit_status(self):
         script = pathlib.Path(__file__).resolve()
@@ -374,6 +391,11 @@ if __name__ == "__main__":
         sys.exit("usage: check_ctest_results.py REPORT REQUIRED_TEST ...")
     else:
         try:
-            validate(ET.parse(sys.argv[1], parser=ET.XMLParser(target=CTestTreeBuilder())).getroot(), sys.argv[2:])
+            # Bound the actual read rather than relying on a prior stat size.
+            with pathlib.Path(sys.argv[1]).open("rb") as report:
+                data = report.read(MAX_REPORT_BYTES + 1)
+            if len(data) > MAX_REPORT_BYTES:
+                raise ValueError("CTest report exceeds size limit")
+            validate(ET.fromstring(data, parser=ET.XMLParser(target=CTestTreeBuilder())), sys.argv[2:])
         except (OSError, ET.ParseError, ValueError) as exc:
             sys.exit(f"CTest results invalid: {exc}")
