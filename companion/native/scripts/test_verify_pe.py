@@ -716,6 +716,37 @@ class PackageSnapshotTests(unittest.TestCase):
                 self.assertFalse(out.exists())
             finally:
                 link.unlink()
+            # A queued source directory can become a symlink after its parent
+            # has been enumerated. Even an empty foreign target must be rejected.
+            if os.name != "nt":
+                queued = root / "queued-source"
+                saved = repo / "saved-source"
+                foreign = repo / "foreign-empty"
+                queued.mkdir()
+                foreign.mkdir()
+                @contextlib.contextmanager
+                def swap_after_scan(path):
+                    with real_scandir(path) as entries:
+                        yield entries
+                    if not isinstance(path, int) and Path(path) == root and not saved.exists():
+                        queued.rename(saved)
+                        queued.symlink_to(foreign, target_is_directory=True)
+                try:
+                    with patch("os.scandir", side_effect=swap_after_scan), \
+                         patch("verify_pe.verify_release", return_value={}) as release, \
+                         patch("verify_pe.verify_native_pe"), \
+                         patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                         contextlib.redirect_stdout(io.StringIO()), \
+                         self.assertRaisesRegex(SystemExit, "source symlink"):
+                        runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                    release.assert_not_called()
+                    self.assertFalse(out.exists())
+                finally:
+                    if queued.is_symlink():
+                        queued.unlink()
+                        saved.rename(queued)
+                    queued.rmdir()
+                    foreign.rmdir()
             # A special file is not a source artifact and must not silently
             # disappear from the source distribution.
             import os

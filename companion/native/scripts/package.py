@@ -72,6 +72,11 @@ def source_paths():
     pending = [root]
     while pending:
         directory = pending.pop()
+        # Directory entries may change after their parent was enumerated.
+        # Reject redirected ancestry before walking even an empty directory.
+        if any(item.is_symlink() for item in (directory, *directory.parents)
+               if item != repository and item.is_relative_to(repository)):
+            raise SystemExit(f"Refusing source symlink: {directory.relative_to(repository)}")
         with os.scandir(directory) as entries:
             for entry in entries:
                 path = pathlib.Path(entry.path)
