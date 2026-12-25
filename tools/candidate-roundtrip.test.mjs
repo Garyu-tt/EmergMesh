@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -60,9 +60,17 @@ test('exported '+format+' evidence verifies from an independent copied directory
  assert.equal(evidence.sha256,trustedDigest);
  for(const file of [name,'manifest.json'])copyFileSync(join(exportedDirectory,file),join(copy,file));
  rmSync(exportedDirectory,{recursive:true,force:true});
+ const copiedManifest=readFileSync(join(copy,'manifest.json'));
  const verified=run(verifier,[copy,commit,trustedDigest]);
  assert.ifError(verified.error);assert.equal(verified.status,0,verified.stderr);
  assert.deepEqual(JSON.parse(verified.stdout),{version:1,mode:'offline-source-verification',commit,sha256:trustedDigest,bytes:bytes.length});
+ // Repeated verification is deterministic and read-only for the copied evidence.
+ const repeated=run(verifier,[copy,commit,trustedDigest]);
+ assert.ifError(repeated.error);assert.equal(repeated.status,0,repeated.stderr);
+ assert.deepEqual(JSON.parse(repeated.stdout),JSON.parse(verified.stdout));
+ assert.deepEqual(readdirSync(copy).sort(),[name,'manifest.json'].sort());
+ assert.deepEqual(readFileSync(join(copy,name)),bytes);
+ assert.deepEqual(readFileSync(join(copy,'manifest.json')),copiedManifest);
  const altered=Buffer.from(bytes);altered[altered.length-1]^=1;
  writeFileSync(join(copy,name),altered);
  const refused=run(verifier,[copy,commit,trustedDigest]);
