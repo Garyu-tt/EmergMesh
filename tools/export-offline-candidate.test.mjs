@@ -208,6 +208,15 @@ for (const objectFormat of ['sha1','sha256']) test(`exports the pinned ${objectF
  const exported=JSON.parse(committed.stdout);
  const entries=execFileSync('tar',['-tf',exported.archive],{cwd:exported.directory,encoding:'utf8',timeout:10000,windowsHide:true}).trim().split(/\r?\n/);
  assert.deepEqual(entries,['EmergMesh/','EmergMesh/.gitattributes']);
+ // A newer committed attributes file must not affect an older export.
+ const historical=run(pinned);
+ assert.ifError(historical.error);
+ assert.equal(historical.status,0,historical.stderr);
+ const historicalEvidence=JSON.parse(historical.stdout);
+ assert.equal(historicalEvidence.sha256,hashes[0]);
+ assert.equal(historicalEvidence.commit,pinned);
+ assert.equal(execFileSync('tar',['-xOf',historicalEvidence.archive,'EmergMesh/tracked.txt'],
+  {cwd:historicalEvidence.directory,encoding:'utf8',timeout:10000,windowsHide:true}).trim(),'committed');
 });
 
 test('refuses an extracted source nested inside an unrelated Git checkout', t => {
