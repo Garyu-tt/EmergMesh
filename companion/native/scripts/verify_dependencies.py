@@ -20,6 +20,11 @@ REQUIRED_TOOLS = {
 project = pathlib.Path(__file__).resolve().parents[1]
 deps = pathlib.Path(sys.argv[1]).resolve()
 pins = json.loads((project / "DEPENDENCIES.lock.json").read_text())
+if not isinstance(pins, dict):
+    raise SystemExit("Dependency lock must be a JSON object")
+missing = REQUIRED_TOOLS.keys() - pins.keys()
+if missing:
+    raise SystemExit(f"Missing required dependency pins: {', '.join(sorted(missing))}")
 for name, record in pins.items():
     archive = deps / pathlib.Path(urllib.parse.urlsplit(record["url"]).path).name
     # A FIFO must not block the Linux build preflight. Validate the

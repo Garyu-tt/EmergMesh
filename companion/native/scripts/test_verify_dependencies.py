@@ -52,6 +52,16 @@ class DependencyPreflight(unittest.TestCase):
     def test_complete_fixture(self):
         self.assertEqual(self.run_check().returncode, 0)
 
+    def test_missing_required_pins(self):
+        lock = self.script.parent.parent / "DEPENDENCIES.lock.json"
+        pins = json.loads(lock.read_text())
+        for missing in (set(TOOLS), *({name} for name in TOOLS)):
+            with self.subTest(missing=missing):
+                lock.write_text(json.dumps({k: v for k, v in pins.items() if k not in missing}))
+                result = self.run_check()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Missing required dependency pins", result.stderr)
+
     def test_missing_compiler(self):
         (self.deps / "llvm_mingw/bin/x86_64-w64-mingw32-clang++").unlink()
         result = self.run_check()
