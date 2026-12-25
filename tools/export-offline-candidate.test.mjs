@@ -322,3 +322,45 @@ require('node:module').syncBuiltinESMExports();
  assert.equal(readFileSync(started,'utf8'),'started');
  assert.deepEqual(readdirSync(root).sort(),[...before,'started'].sort());
 });
+
+// Two commits with identical trees still have distinct archive provenance.
+for (const format of ['sha1','sha256']) test(`exports empty ${format} trees with exact commit provenance`, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-empty-tree-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture with spaces');
+ const script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--object-format='+format);
+ git('config','commit.gpgsign','false');
+ git('config','user.name','Offline test');
+ git('config','user.email','fixture@example.invalid');
+ git('commit','--allow-empty','-qm','empty first');
+ const first=git('rev-parse','HEAD');
+ git('commit','--allow-empty','-qm','empty second');
+ const second=git('rev-parse','HEAD');
+ assert.notEqual(first,second);
+ assert.equal(git('rev-parse',first+'^{tree}'),git('rev-parse',second+'^{tree}'));
+ const hashes=[];
+ for(const commit of [first,second,first]){
+  const result=spawnSync(process.execPath,[script,commit],{
+   cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+   env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr);
+  const {directory,...evidence}=JSON.parse(result.stdout);
+  const archive=join(directory,evidence.archive);
+  const data=readFileSync(archive);
+  assert.equal(evidence.commit,commit);
+  assert.deepEqual(evidence,JSON.parse(readFileSync(join(directory,'manifest.json'),'utf8')));
+  assert.equal(evidence.bytes,data.length);
+  assert.equal(evidence.sha256,createHash('sha256').update(data).digest('hex'));
+  assert.equal(execFileSync('git',['get-tar-commit-id'],{input:data,encoding:'utf8',timeout:10000}).trim(),commit);
+  assert.equal(execFileSync('tar',['-tf',archive],{encoding:'utf8',timeout:10000}).trim(),'EmergMesh/');
+  hashes.push(evidence.sha256);
+ }
+ assert.notEqual(hashes[0],hashes[1]);
+ assert.equal(hashes[0],hashes[2]);
+});
