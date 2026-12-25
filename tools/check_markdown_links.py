@@ -8,8 +8,6 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|((?:\\.|[^\s()]|\([^()]*\))+))(?:\s+[^)]*)?\)")
-
 
 def without_fenced_code(text: str) -> str:
     """Mask fenced code blocks so examples are not treated as live links."""
@@ -18,7 +16,7 @@ def without_fenced_code(text: str) -> str:
     fence_size = 0
     for line in text.splitlines(keepends=True):
         if fence_char is None:
-            opening = re.match(r"^ {0,3}([`]{3,}|~{3,})", line)
+            opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
             if opening:
                 fence_char = opening.group(1)[0]
                 fence_size = len(opening.group(1))
@@ -47,6 +45,73 @@ def without_inline_code(text: str) -> str:
     return pattern.sub(mask, text)
 
 
+def link_targets(text: str):
+    """Yield inline Markdown destinations, honoring escaped and nested parentheses."""
+    cursor = 0
+    while True:
+        marker = text.find("](", cursor)
+        if marker < 0:
+            return
+        i = marker + 2
+        cursor = i
+        if i < len(text) and text[i] == "<":
+            i += 1
+            target = []
+            while i < len(text):
+                if text[i] == "\\" and i + 1 < len(text):
+                    target.append(text[i + 1])
+                    i += 2
+                elif text[i] == ">":
+                    i += 1
+                    break
+                else:
+                    target.append(text[i])
+                    i += 1
+            else:
+                continue
+            if i < len(text) and text[i] == ")":
+                yield "".join(target)
+                cursor = i + 1
+            else:
+                close = text.find(")", i)
+                if close >= 0:
+                    yield "".join(target)
+                    cursor = close + 1
+            continue
+
+        target = []
+        depth = 0
+        while i < len(text):
+            char = text[i]
+            if char == "\\" and i + 1 < len(text):
+                target.append(text[i + 1])
+                i += 2
+                continue
+            if char == "(":
+                depth += 1
+                target.append(char)
+            elif char == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+                target.append(char)
+            elif char.isspace() and depth == 0:
+                break
+            else:
+                target.append(char)
+            i += 1
+        if not target or depth:
+            continue
+        if i < len(text) and text[i] == ")":
+            yield "".join(target)
+            cursor = i + 1
+        elif i < len(text) and text[i].isspace():
+            close = text.find(")", i)
+            if close >= 0:
+                yield "".join(target)
+                cursor = close + 1
+
+
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors: list[str] = []
@@ -55,8 +120,7 @@ def local_link_errors(root: Path) -> list[str]:
             continue
         text = source.read_text(encoding="utf-8")
         text = without_inline_code(without_fenced_code(text))
-        for match in LINK.finditer(text):
-            target = match.group(1) or match.group(2)
+        for target in link_targets(text):
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
                 continue
