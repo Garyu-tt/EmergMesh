@@ -14,7 +14,7 @@ LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors: list[str] = []
-    for source in sorted(root.rglob("*.md")):
+    for source in sorted(p for p in root.rglob("*") if p.is_file() or p.is_symlink() if p.suffix.lower() == ".md"):
         if ".git" in source.parts:
             continue
         if source.is_symlink():
