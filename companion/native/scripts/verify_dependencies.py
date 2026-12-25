@@ -26,10 +26,11 @@ for name, record in pins.items():
     if digest != record["sha256"]:
         raise SystemExit(f"Dependency digest mismatch: {name}")
     extracted = deps / record["directory"]
-    if not extracted.is_dir():
+    if not extracted.is_dir() or not extracted.resolve().is_relative_to(deps):
         raise SystemExit(f"Extracted dependency missing: {name}")
     for relative in REQUIRED_TOOLS.get(name, ()):
         tool = extracted / relative
-        if not tool.is_file() or not os.access(tool, os.X_OK):
+        if (not tool.is_file() or not tool.resolve().is_relative_to(extracted.resolve())
+                or not os.access(tool, os.X_OK)):
             raise SystemExit(f"Extracted executable missing or not executable: {name}/{relative}")
     print(f"Verified {name} {record['version']}")

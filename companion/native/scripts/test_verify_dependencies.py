@@ -69,6 +69,26 @@ class DependencyPreflight(unittest.TestCase):
         tool.mkdir()
         self.assertNotEqual(self.run_check().returncode, 0)
 
+    def test_external_tool_link_is_refused(self):
+        tool = self.deps / "ninja/ninja"
+        outside = self.deps.parent / "external-ninja"
+        tool.rename(outside)
+        tool.symlink_to(outside)
+        self.assertNotEqual(self.run_check().returncode, 0)
+
+    def test_internal_tool_link_is_allowed(self):
+        tool = self.deps / "ninja/ninja"
+        tool.rename(tool.with_name("real-ninja"))
+        tool.symlink_to("real-ninja")
+        self.assertEqual(self.run_check().returncode, 0)
+
+    def test_external_extracted_directory_is_refused(self):
+        directory = self.deps / "ninja"
+        outside = self.deps.parent / "external-dir"
+        directory.rename(outside)
+        directory.symlink_to(outside, target_is_directory=True)
+        self.assertNotEqual(self.run_check().returncode, 0)
+
     def test_corrupt_archive(self):
         (self.deps / "ninja.zip").write_bytes(b"bad")
         self.assertNotEqual(self.run_check().returncode, 0)
