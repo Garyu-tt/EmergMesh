@@ -17,6 +17,9 @@ def local_link_errors(root: Path) -> list[str]:
     for source in sorted(root.rglob("*.md")):
         if ".git" in source.parts:
             continue
+        if source.is_symlink():
+            errors.append(f"{source.relative_to(root)}: symlinked Markdown source is not scanned")
+            continue
         try:
             text = source.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
