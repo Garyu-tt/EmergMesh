@@ -729,6 +729,31 @@ class PackageSnapshotTests(unittest.TestCase):
                 self.assertFalse((old_parent / "release").exists())
                 self.assertFalse((new_parent / "release").exists())
                 alias.unlink()
+            # Refuse at the first unexpected entry, without exhausting a
+            # potentially enormous output directory.
+            out.mkdir()
+            (out / "foreign.txt").write_text("preserve")
+            original_scandir = os.scandir
+            @contextlib.contextmanager
+            def bounded_output_scan(path):
+                with original_scandir(path) as entries:
+                    if Path(path) != out:
+                        yield entries
+                    else:
+                        def unexpected_then_fail():
+                            yield next(entries)
+                            raise AssertionError("enumerated after unexpected entry")
+                        yield unexpected_then_fail()
+            try:
+                with patch("os.scandir", side_effect=bounded_output_scan), \
+                     patch("verify_pe.verify_release") as release, \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     self.assertRaisesRegex(SystemExit, "unexpected entries"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                release.assert_not_called()
+                self.assertEqual((out / "foreign.txt").read_text(), "preserve")
+            finally:
+                shutil.rmtree(out)
             # Generated trees must not even be enumerated.
             import os
             real_scandir = os.scandir

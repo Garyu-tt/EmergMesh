@@ -42,11 +42,13 @@ def check_output():
     if out.is_symlink() or (out.exists() and not out.is_dir()):
         raise SystemExit("Use a dedicated package output directory; not a regular directory")
     if out.exists():
-        unexpected = [path.name for path in out.iterdir()
-                      if path.name not in artifact_names + metadata_names
-                      or path.is_symlink() or not path.is_file()]
-        if unexpected:
-            raise SystemExit("Use a dedicated package output directory; unexpected entries: " + ", ".join(sorted(unexpected)))
+        # A valid destination has only the seven known names. Stop at
+        # the first mismatch instead of collecting arbitrary directory entries.
+        with os.scandir(out) as entries:
+            for entry in entries:
+                if (entry.name not in artifact_names + metadata_names
+                        or not entry.is_file(follow_symlinks=False)):
+                    raise SystemExit("Use a dedicated package output directory; unexpected entries: " + repr(entry.name))
 
 check_output()
 def output_identity():
