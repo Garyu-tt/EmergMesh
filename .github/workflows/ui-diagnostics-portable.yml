@@ -1,0 +1,44 @@
+name: Companion UI diagnostics portable
+
+on:
+  push:
+    branches:
+      - chat/slot11-dec26-ui-diagnostics-ci
+      - companion/idle-diagnostics-070
+    paths:
+      - companion/native/include/emergmesh/ui_diagnostics.hpp
+      - companion/native/tests/ui_diagnostics_tests.cpp
+      - .github/workflows/ui-diagnostics-portable.yml
+  pull_request:
+    branches:
+      - companion/idle-diagnostics-070
+    paths:
+      - companion/native/include/emergmesh/ui_diagnostics.hpp
+      - companion/native/tests/ui_diagnostics_tests.cpp
+      - .github/workflows/ui-diagnostics-portable.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-diagnostics-portable-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile bounded diagnostics controls without ExoUI
+        run: |
+          c++ --version
+          c++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror \
+            -I companion/native/include \
+            companion/native/tests/ui_diagnostics_tests.cpp \
+            -o /tmp/emergmesh-ui-diagnostics-tests
+      - name: Run bounded diagnostics controls
+        run: /tmp/emergmesh-ui-diagnostics-tests
