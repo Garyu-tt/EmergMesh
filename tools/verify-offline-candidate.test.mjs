@@ -203,3 +203,21 @@ test('relative copy path gives repeatable evidence without adding files',t=>{
  assert.deepEqual(readFileSync(f.manifest),before);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
+
+// A moved evidence directory must not depend on the original path or Git hash format.
+test('verifies moved copies with literal Unicode paths for both Git object formats',t=>{
+ for(const format of ['sha1','sha256']){
+  const f=fixture(t,format),root=join(f.dir,'..'),moved=join(root,"evidence [résumé] ' copy");
+  const before=readFileSync(f.manifest),entries=readdirSync(f.dir).sort();
+  renameSync(f.dir,moved);
+  for(const path of [moved, "evidence [résumé] ' copy"]){
+   const r=spawnSync(process.execPath,[script,path,f.commit,f.sha256],{cwd:root,encoding:'utf8',timeout:15000,windowsHide:true});
+   assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');
+   assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  }
+  assert.equal(existsSync(f.dir),false);
+  assert.deepEqual(readdirSync(moved).sort(),entries);
+  assert.deepEqual(readFileSync(join(moved,'manifest.json')),before);
+  assert.deepEqual(readFileSync(join(moved,f.m.archive)),f.bytes);
+ }
+});
