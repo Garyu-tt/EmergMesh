@@ -1045,7 +1045,11 @@ class PackageSnapshotTests(unittest.TestCase):
             first.unlink()
             # Windows cannot faithfully extract these POSIX member names.
             if os.name != "nt":
-                for invalid in ("trailing.", "trailing ", "NUL.txt", "stream:alt", "back\\slash"):
+                invalid_names = ["trailing.", "trailing ", "NUL.txt", "stream:alt", "back\\slash"]
+                undecodable = os.fsdecode(b"invalid-\xff.txt")
+                if any(0xD800 <= ord(c) <= 0xDFFF for c in undecodable):
+                    invalid_names.append(undecodable)
+                for invalid in invalid_names:
                     path = root / invalid
                     path.write_text("invalid name")
                     try:

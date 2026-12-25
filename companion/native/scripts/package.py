@@ -242,7 +242,7 @@ def archive(path, files):
                         or (len(stem) == 4 and stem[:3] in {"COM", "LPT"}
                             and stem[3] in "123456789¹²³"))
             if (part.endswith((".", " ")) or reserved
-                    or any(ord(c) < 32 or c in '<>:"/\\|?*' for c in part)):
+                    or any(ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF or c in '<>:"/\\|?*' for c in part)):
                 raise SystemExit(f"invalid Windows archive component: {part!r}")
         for index in range(1, len(parts) + 1):
             prefix = "/".join(parts[:index])
