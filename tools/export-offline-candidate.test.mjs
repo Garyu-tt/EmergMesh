@@ -533,3 +533,40 @@ for (const format of ['sha1','sha256']) test('preserves long UTF-8 archive names
  assert.equal(hashes[0],hashes[1]);
  assert.equal(readFileSync(join(repo,name),'utf8'),'changed');
 });
+
+// Packed object storage must not change the archive produced for a pinned revision.
+for (const format of ['sha1','sha256']) test('exports the same pinned tree after repacking '+format, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-packed-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture');
+ const script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--object-format='+format);
+ git('config','commit.gpgsign','false');
+ git('config','user.name','Offline test');
+ git('config','user.email','fixture@example.invalid');
+ writeFileSync(join(repo,'payload.txt'),'pinned content\n');
+ git('add','payload.txt');
+ git('commit','-qm','fixture');
+ const pinned=git('rev-parse','HEAD');
+ const run=()=>{
+  const result=spawnSync(process.execPath,[script,pinned],{
+   cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+   env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr);
+  const {directory,archive,...manifest}=JSON.parse(result.stdout);
+  const bytes=readFileSync(join(directory,archive));
+  assert.equal(manifest.sha256,createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(manifest.commit,pinned);
+  return {bytes,manifest};
+ };
+ const before=run();
+ git('repack','-ad');
+ git('prune-packed');
+ assert.ok(readdirSync(join(repo,'.git','objects','pack')).some(name=>name.endsWith('.pack')));
+ assert.deepEqual(run(),before);
+});
