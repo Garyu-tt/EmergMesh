@@ -343,6 +343,10 @@ check_output()
 if initial_output_identity is None or output_identity() != initial_output_identity:
     raise SystemExit("package output directory changed since preflight")
 for name in artifact_names + metadata_names:
+    # A previous rename does not establish the destination for later ones.
+    check_output_identity()
+    if output_identity() != initial_output_identity:
+        raise SystemExit("package output directory changed since preflight")
     os.replace(stage / name, out / name)
 staging.cleanup()
 print(json.dumps(manifest, indent=2))

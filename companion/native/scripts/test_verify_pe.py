@@ -661,6 +661,33 @@ class PackageSnapshotTests(unittest.TestCase):
             finally:
                 shutil.rmtree(out)
                 shutil.rmtree(displaced)
+            # A replacement between individual publications must not receive
+            # any remaining artifacts or metadata.
+            out.mkdir()
+            displaced = root / "mid-publication-output"
+            real_replace = os.replace
+            def redirect_after_first(source, destination):
+                result = real_replace(source, destination)
+                if Path(destination) == out / names[0]:
+                    out.rename(displaced)
+                    out.mkdir()
+                    (out / names[0]).write_bytes(b"foreign executable")
+                return result
+            try:
+                with patch("os.replace", side_effect=redirect_after_first), \
+                     patch("verify_pe.verify_release", return_value={}), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "output directory.*changed"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                self.assertEqual(sorted(p.name for p in out.iterdir()), [names[0]])
+                self.assertEqual((out / names[0]).read_bytes(), b"foreign executable")
+                self.assertEqual(sorted(p.name for p in displaced.iterdir()), [names[0]])
+            finally:
+                shutil.rmtree(out)
+                if displaced.exists():
+                    shutil.rmtree(displaced)
             # Changing an ancestor alias must not silently publish at the
             # old resolved destination while the requested path points elsewhere.
             if os.name != "nt":
