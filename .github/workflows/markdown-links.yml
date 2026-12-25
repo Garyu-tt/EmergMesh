@@ -1,0 +1,25 @@
+name: Markdown link validation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  markdown-links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Markdown link checker tests
+        run: python -m unittest discover -s tests -p "test_markdown_links.py"
+      - name: Validate repository-local Markdown links
+        run: python tools/check_markdown_links.py .
