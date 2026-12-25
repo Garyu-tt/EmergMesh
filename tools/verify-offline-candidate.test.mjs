@@ -193,3 +193,15 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
 });
+
+// Verify an ordinary relocated copy: paths are not part of the evidence identity.
+test('verifies the same candidate after moving its copy to a path with spaces and Unicode',t=>{
+ const f=fixture(t),before=readFileSync(f.manifest);
+ const moved=f.dir+' relocated Ω [copy]';
+ renameSync(f.dir,moved);
+ const r=spawnSync(process.execPath,[script,moved,f.commit,f.sha256],{encoding:'utf8',timeout:15000,windowsHide:true});
+ assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+ assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ assert.deepEqual(readFileSync(join(moved,'manifest.json')),before);
+ assert.deepEqual(readFileSync(join(moved,f.m.archive)),f.bytes);
+});
