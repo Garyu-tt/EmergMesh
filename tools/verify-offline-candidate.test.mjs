@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFile,execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -257,11 +257,15 @@ test('concurrent verification of independent copies preserves both results and d
 test('parallel readers of one evidence copy return identical receipts',async t=>{
  for(const format of ['sha1','sha256']){
   const f=fixture(t,format),manifest=readFileSync(f.manifest),entries=readdirSync(f.dir).sort();
-  const run=()=>new Promise((resolve,reject)=>{
-   execFile(process.execPath,[script,f.dir,f.commit,f.sha256],{encoding:'utf8',timeout:15000,windowsHide:true},
+  const metadata=()=>[f.manifest,f.archive].map(path=>{
+   const {size,mtimeNs}=statSync(path,{bigint:true});return {size,mtimeNs};
+  });
+  const before=metadata(),root=join(f.dir,'..');
+  const run=(cwd,path)=>new Promise((resolve,reject)=>{
+   execFile(process.execPath,[script,path,f.commit,f.sha256],{cwd,encoding:'utf8',timeout:15000,windowsHide:true},
     (error,stdout,stderr)=>error?reject(error):resolve({stdout,stderr}));
   });
-  const results=await Promise.all([run(),run(),run()]);
+  const results=await Promise.all([run(root,f.dir),run(root,'copy'),run(f.dir,'.')]);
   for(const r of results){
    assert.equal(r.stderr,'');
    assert.equal(r.stdout,results[0].stdout);
@@ -270,5 +274,6 @@ test('parallel readers of one evidence copy return identical receipts',async t=>
   assert.deepEqual(readFileSync(f.manifest),manifest);
   assert.deepEqual(readFileSync(f.archive),f.bytes);
   assert.deepEqual(readdirSync(f.dir).sort(),entries);
+  assert.deepEqual(metadata(),before);
  }
 });
