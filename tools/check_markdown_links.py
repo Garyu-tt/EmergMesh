@@ -17,7 +17,17 @@ def local_link_errors(root: Path) -> list[str]:
     for source in sorted(root.rglob("*.md")):
         if ".git" in source.parts:
             continue
-        text = source.read_text(encoding="utf-8")
+        try:
+            text = source.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            errors.append(
+                f"{source.relative_to(root)}: invalid UTF-8 Markdown source at byte {exc.start}"
+            )
+            continue
+        except OSError as exc:
+            detail = exc.strerror or exc.__class__.__name__
+            errors.append(f"{source.relative_to(root)}: cannot read Markdown source: {detail}")
+            continue
         for match in LINK.finditer(text):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
