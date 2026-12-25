@@ -48,6 +48,15 @@ test('exported '+format+' evidence verifies from an independent copied directory
  assert.notEqual(exportedDirectory,copy);
  const bytes=readFileSync(join(exportedDirectory,name));
  const trustedDigest=createHash('sha256').update(bytes).digest('hex');
+ // A repeated export of the same commit must be independently owned and byte-identical.
+ const again=run(exporter,[commit]);
+ assert.ifError(again.error);assert.equal(again.status,0,again.stderr);
+ const second=JSON.parse(again.stdout),secondDir=realpathSync(second.directory);
+ assert.equal(dirname(secondDir),root);assert.notEqual(secondDir,exportedDirectory);
+ assert.equal(second.archive,name);assert.equal(second.sha256,trustedDigest);
+ assert.deepEqual(readFileSync(join(secondDir,name)),bytes);
+ rmSync(secondDir,{recursive:true,force:true});
+ assert.deepEqual(readFileSync(join(exportedDirectory,name)),bytes);
  const archivePath=join(exportedDirectory,name);
  const tar=(...args)=>execFileSync('tar',args,{cwd:root,encoding:'utf8',timeout:10000,windowsHide:true});
  assert.deepEqual(tar('-tf',archivePath).trim().split(/\r?\n/),['EmergMesh/','EmergMesh/fixture.txt']);
