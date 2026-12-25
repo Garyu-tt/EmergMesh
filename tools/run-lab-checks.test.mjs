@@ -703,3 +703,18 @@ test('deterministic per-gate timing and fail-fast report at every gate',()=>{
   }
  }
 });
+
+// Each invocation owns its report, including after a failed run.
+test('failed acceptance followed by success preserves the earlier report',()=>{
+ const reports=[];let calls=0;
+ const options={log:()=>{},error:()=>{},report:r=>reports.push(r)};
+ assert.equal(runAcceptance({...options,runStage:()=>({status:++calls===7?4:0})}),4);
+ const earlier=JSON.stringify(reports[0]);
+ assert.equal(runAcceptance({...options,runStage:()=>({status:0})}),0);
+ assert.equal(reports.length,2);
+ assert.equal(JSON.stringify(reports[0]),earlier);
+ assert.deepEqual(reports[0].stages.map(s=>s.status),[...Array(6).fill('pass'),'fail']);
+ assert.deepEqual(reports[1].stages.map(s=>s.status),Array(7).fill('pass'));
+ assert.notEqual(reports[0].stages,reports[1].stages);
+ for(let i=0;i<7;i++)assert.notEqual(reports[0].stages[i],reports[1].stages[i]);
+});
