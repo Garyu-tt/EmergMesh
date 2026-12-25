@@ -675,3 +675,31 @@ test('an absent or invalid stage result produces a failed report rather than an 
   assert.match(errors[0],/invalid stage result/i);
  }
 });
+
+// Contract: the reported duration belongs only to the gate that actually ran,
+// including failed gates. A failure at any position must stop later clock reads.
+test('deterministic per-gate timing and fail-fast report at every gate',()=>{
+ const elapsed=[0,0.49,0.5,1.49,1.5,59999.6,42.8];
+ const expected=[0,0,1,1,2,60000,43];
+ for(let failure=0;failure<=elapsed.length;failure++){
+  let calls=0,reads=0,report;
+  const ticks=elapsed.flatMap((duration,i)=>[i*100000,i*100000+duration]);
+  const count=Math.min(failure+1,elapsed.length);
+  const status=runAcceptance({
+   now:()=>ticks[reads++],
+   runStage:()=>({status:calls++===failure?7:0}),
+   log:()=>{},error:()=>{},report:r=>{report=r}
+  });
+  assert.equal(status,failure===elapsed.length?0:7);
+  assert.equal(report.exitCode,status);
+  assert.equal(calls,count);
+  assert.equal(reads,count*2);
+  for(const [i,stage] of report.stages.entries()){
+   assert.equal(stage.status,i===failure?'fail':i<failure?'pass':'not_run');
+   if(i<count)assert.equal(stage.durationMs,expected[i]);
+   else assert.equal(Object.hasOwn(stage,'durationMs'),false);
+   if(i===failure)assert.equal(stage.failureKind,'exit');
+   else assert.equal(Object.hasOwn(stage,'failureKind'),false);
+  }
+ }
+});
