@@ -45,6 +45,33 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertIn("invalid UTF-8 Markdown source", errors[0])
             self.assertIn("missing local target", errors[1])
 
+    def test_rejects_symlinked_markdown_source_without_reading_target(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            root = Path(tmp)
+            external = Path(outside) / "outside.md"
+            external.write_text("[missing](secret-target.md)\n", encoding="utf-8")
+            link = root / "linked.md"
+            try:
+                link.symlink_to(external)
+            except (OSError, NotImplementedError):
+                self.skipTest("file symlinks unavailable")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("symlinked Markdown source is not scanned", errors[0])
+            self.assertNotIn("secret-target.md", errors[0])
+
+    def test_does_not_recurse_into_symlinked_markdown_directories(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            root = Path(tmp)
+            external = Path(outside)
+            (external / "guide.md").write_text("[missing](secret-target.md)\n", encoding="utf-8")
+            link = root / "external-docs"
+            try:
+                link.symlink_to(external, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("directory symlinks unavailable")
+            self.assertEqual(local_link_errors(root), [])
+
 
 if __name__ == "__main__":
     unittest.main()
