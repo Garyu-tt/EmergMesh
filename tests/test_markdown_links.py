@@ -63,6 +63,20 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("missing local target", errors[0])
 
+
+    def test_resolves_balanced_parentheses_in_destinations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "docs" / "guide(v2).md").write_text("ok", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[nested](docs/guide(v2).md) [missing](docs/missing(v3).md)\\n",
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("docs/missing(v3).md", errors[0])
+
     def test_ignores_fragment_only_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
