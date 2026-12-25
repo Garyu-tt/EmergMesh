@@ -297,8 +297,20 @@ for name in sorted(artifact_names):
     manifest.append({"file": path.name, "bytes": path.stat().st_size, "sha256": sha(path)})
 (stage / "SHA256SUMS.txt").write_text("".join(f"{record['sha256']}  {record['file']}\n" for record in manifest), encoding="utf-8")
 (stage / "build-artifacts.json").write_text(json.dumps({"version": version, "format": "native Windows PE32+ x86_64", "artifacts": manifest, "embedded_resources": verification}, indent=2)+"\n", encoding="utf-8")
+def check_output_identity():
+    # The caller's path may have been redirected via a parent directory
+    # alias since staging began. Do not publish to the stale resolved path.
+    try:
+        unchanged = not output_argument.is_symlink() and output_argument.resolve() == out
+    except (OSError, RuntimeError):
+        unchanged = False
+    if not unchanged:
+        raise SystemExit("package output directory changed since preflight")
+
+check_output_identity()
 out.mkdir(parents=True, exist_ok=True)
 # Revalidate after staging; concurrent changes may invalidate the preflight.
+check_output_identity()
 check_output()
 for name in artifact_names + metadata_names:
     os.replace(stage / name, out / name)

@@ -641,6 +641,28 @@ class PackageSnapshotTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["unrelated.txt"])
             self.assertEqual((out / "unrelated.txt").read_text(), "keep")
             shutil.rmtree(out)
+            # Changing an ancestor alias must not silently publish at the
+            # old resolved destination while the requested path points elsewhere.
+            if os.name != "nt":
+                old_parent = repo / "original-destination"
+                new_parent = repo / "replacement-destination"
+                old_parent.mkdir()
+                new_parent.mkdir()
+                alias = repo / "destination-alias"
+                alias.symlink_to(old_parent, target_is_directory=True)
+                def redirect_output(*args):
+                    alias.unlink()
+                    alias.symlink_to(new_parent, target_is_directory=True)
+                    return {}
+                with patch("verify_pe.verify_release", side_effect=redirect_output), \
+                     patch("verify_pe.verify_native_pe"), \
+                     patch.object(sys, "argv", ["package.py", str(build), str(alias / "release")]), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     self.assertRaisesRegex(SystemExit, "output directory.*changed"):
+                    runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+                self.assertFalse((old_parent / "release").exists())
+                self.assertFalse((new_parent / "release").exists())
+                alias.unlink()
             # Generated trees must not even be enumerated.
             import os
             real_scandir = os.scandir
