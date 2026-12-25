@@ -406,3 +406,46 @@ for (const format of ['sha1','sha256']) test('exports exact binary bytes and nes
  assert.equal(evidence.commit,pinned);
  assert.equal(evidence.sha256,createHash('sha256').update(readFileSync(archive)).digest('hex'));
 });
+
+// Executability comes from the pinned Git tree, not the current index.
+for (const format of ['sha1','sha256']) test('preserves pinned executable mode in '+format, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-mode-tree-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture');
+ const script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--object-format='+format);
+ git('config','commit.gpgsign','false');
+ git('config','core.filemode','false');
+ git('config','user.name','Offline test');
+ git('config','user.email','fixture@example.invalid');
+ writeFileSync(join(repo,'run.sh'),'echo fixture\n');
+ writeFileSync(join(repo,'plain.txt'),'fixture\n');
+ git('add','run.sh','plain.txt');
+ git('update-index','--chmod=+x','run.sh');
+ git('update-index','--chmod=-x','plain.txt');
+ git('commit','-qm','fixture modes');
+ const pinned=git('rev-parse','HEAD');
+ git('update-index','--chmod=-x','run.sh');
+ git('update-index','--chmod=+x','plain.txt');
+ const result=spawnSync(process.execPath,[script,pinned],{
+  cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+  env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
+ });
+ assert.ifError(result.error);
+ assert.equal(result.status,0,result.stderr);
+ const evidence=JSON.parse(result.stdout);
+ const archive=join(evidence.directory,evidence.archive);
+ const listing=execFileSync('tar',['-tvf',archive],{encoding:'utf8',timeout:10000,windowsHide:true});
+ const lines=listing.trimEnd().split(/\r?\n/);
+ for(const [name,mode] of [['run.sh','-rwxrwxr-x'],['plain.txt','-rw-rw-r--']]){
+  const matches=lines.filter(line=>line.endsWith('EmergMesh/'+name));
+  assert.equal(matches.length,1,listing);
+  assert.equal(matches[0].slice(0,10),mode,listing);
+ }
+ assert.match(git('ls-files','--stage','run.sh'),/^100644 /);
+ assert.match(git('ls-files','--stage','plain.txt'),/^100755 /);
+ assert.equal(evidence.commit,pinned);
+});
