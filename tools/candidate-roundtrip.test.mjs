@@ -25,6 +25,13 @@ test('exported '+format+' evidence verifies from an independent copied directory
  writeFileSync(join(repo,'fixture.txt'),'synthetic\n');git('add','fixture.txt');git('commit','-qm','candidate');
  const commit=git('rev-parse','HEAD');
  assert.equal(commit.length,format==='sha1'?40:64);
+ // The requested commit, rather than HEAD, index or working tree, defines the export.
+ writeFileSync(join(repo,'fixture.txt'),'later commit\n');git('add','fixture.txt');git('commit','-qm','later');
+ writeFileSync(join(repo,'fixture.txt'),'staged edit\n');git('add','fixture.txt');
+ writeFileSync(join(repo,'fixture.txt'),'unstaged edit\n');
+ writeFileSync(join(repo,'untracked.txt'),'untracked\n');
+ const head=git('rev-parse','HEAD'),status=git('status','--porcelain');
+ assert.notEqual(head,commit);
  // Neither tool may use caller-selected Git repository or object paths.
  const overrides=redirect?{GIT_DIR:join(root,'missing.git'),GIT_WORK_TREE:copy,
   GIT_OBJECT_DIRECTORY:join(root,'missing-objects'),GIT_INDEX_FILE:join(root,'missing-index')}:{};
@@ -41,6 +48,15 @@ test('exported '+format+' evidence verifies from an independent copied directory
  assert.notEqual(exportedDirectory,copy);
  const bytes=readFileSync(join(exportedDirectory,name));
  const trustedDigest=createHash('sha256').update(bytes).digest('hex');
+ const archivePath=join(exportedDirectory,name);
+ const tar=(...args)=>execFileSync('tar',args,{cwd:root,encoding:'utf8',timeout:10000,windowsHide:true});
+ assert.deepEqual(tar('-tf',archivePath).trim().split(/\r?\n/),['EmergMesh/','EmergMesh/fixture.txt']);
+ assert.equal(tar('-xOf',archivePath,'EmergMesh/fixture.txt'),'synthetic\n');
+ assert.equal(git('rev-parse','HEAD'),head);
+ assert.equal(git('status','--porcelain'),status);
+ assert.equal(readFileSync(join(repo,'fixture.txt'),'utf8'),'unstaged edit\n');
+ assert.equal(git('show',':fixture.txt'),'staged edit');
+ assert.equal(readFileSync(join(repo,'untracked.txt'),'utf8'),'untracked\n');
  assert.equal(evidence.sha256,trustedDigest);
  for(const file of [name,'manifest.json'])copyFileSync(join(exportedDirectory,file),join(copy,file));
  rmSync(exportedDirectory,{recursive:true,force:true});
