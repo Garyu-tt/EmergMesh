@@ -8,8 +8,7 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
-
+LINK = re.compile(r"! ?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)".replace("! ?", "!?"))
 
 
 def without_fenced_code(text: str) -> str:
@@ -19,7 +18,7 @@ def without_fenced_code(text: str) -> str:
     fence_size = 0
     for line in text.splitlines(keepends=True):
         if fence_char is None:
-            opening = re.match(r"^ {0,3}([\x60]{3,}|~{3,})", line)
+            opening = re.match(r"^ {0,3}([`]{3,}|~{3,})", line)
             if opening:
                 fence_char = opening.group(1)[0]
                 fence_size = len(opening.group(1))
@@ -37,6 +36,17 @@ def without_fenced_code(text: str) -> str:
             fence_size = 0
     return "".join(output)
 
+
+def without_inline_code(text: str) -> str:
+    """Mask CommonMark backtick code spans while preserving source offsets."""
+    pattern = re.compile(r"(?<!`)(`+)(?!`)(.*?)\1(?!`)", re.DOTALL)
+
+    def mask(match: re.Match[str]) -> str:
+        return "".join("\n" if char == "\n" else " " for char in match.group(0))
+
+    return pattern.sub(mask, text)
+
+
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors: list[str] = []
@@ -44,7 +54,8 @@ def local_link_errors(root: Path) -> list[str]:
         if ".git" in source.parts:
             continue
         text = source.read_text(encoding="utf-8")
-        for match in LINK.finditer(without_fenced_code(text)):
+        text = without_inline_code(without_fenced_code(text))
+        for match in LINK.finditer(text):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
