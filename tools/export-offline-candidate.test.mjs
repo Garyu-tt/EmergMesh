@@ -533,3 +533,45 @@ for (const format of ['sha1','sha256']) test('preserves long UTF-8 archive names
  assert.equal(hashes[0],hashes[1]);
  assert.equal(readFileSync(join(repo,name),'utf8'),'changed');
 });
+
+// A zero-length tracked file is a real archive member, not an omitted entry.
+for (const format of ['sha1','sha256']) test('preserves empty tracked files in '+format, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-empty-file-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture');
+ const script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--object-format='+format);
+ git('config','commit.gpgsign','false');
+ git('config','core.autocrlf','false');
+ git('config','user.name','Offline test');
+ git('config','user.email','fixture@example.invalid');
+ mkdirSync(join(repo,'nested'));
+ const empty='nested/empty.txt', sibling='nested/value.txt';
+ writeFileSync(join(repo,empty),Buffer.alloc(0));
+ writeFileSync(join(repo,sibling),'value');
+ git('add','--',empty,sibling);
+ git('commit','-qm','empty file fixture');
+ const pinned=git('rev-parse','HEAD');
+ writeFileSync(join(repo,empty),'later');
+ git('add','--',empty);
+ git('commit','-qm','nonempty later revision');
+ const result=spawnSync(process.execPath,[script,pinned],{
+  cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+  env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
+ });
+ assert.ifError(result.error);
+ assert.equal(result.status,0,result.stderr);
+ const evidence=JSON.parse(result.stdout);
+ const archive=join(evidence.directory,evidence.archive);
+ const tar=(...args)=>execFileSync('tar',args,{timeout:10000,windowsHide:true});
+ const names=tar('-tf',archive).toString('utf8').trim().split(/\r?\n/);
+ assert.deepEqual(names,['EmergMesh/','EmergMesh/nested/','EmergMesh/'+empty,'EmergMesh/'+sibling]);
+ assert.deepEqual(tar('-xOf',archive,'EmergMesh/'+empty),Buffer.alloc(0));
+ assert.deepEqual(tar('-xOf',archive,'EmergMesh/'+sibling),Buffer.from('value'));
+ assert.equal(readFileSync(join(repo,empty),'utf8'),'later');
+ assert.equal(evidence.commit,pinned);
+ assert.equal(evidence.sha256,createHash('sha256').update(readFileSync(archive)).digest('hex'));
+});
