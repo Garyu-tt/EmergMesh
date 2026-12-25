@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -186,4 +186,20 @@ test('native Windows documented extraction accepts literal paths and refuses exi
  const marker=join(dest,'marker');writeFileSync(marker,'untouched');
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.match(r.stderr,/Choose a new extraction directory/);assert.equal(readFileSync(marker,'utf8'),'untouched');
  assert.deepEqual(readFileSync(archive),f.bytes);
+});
+
+// Repeat verification from the parent using the documented relative directory argument.
+test('relative copy path gives repeatable evidence without adding files',t=>{
+ const f=fixture(t),root=join(f.dir,'..'),before=readFileSync(f.manifest);
+ const entries=readdirSync(f.dir).sort();
+ const run=()=>spawnSync(process.execPath,[script,'copy',f.commit,f.sha256],{cwd:root,encoding:'utf8',timeout:15000,windowsHide:true});
+ const first=run(),second=run();
+ for(const r of [first,second]){
+  assert.ifError(r.error);assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');
+  assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ }
+ assert.equal(first.stdout,second.stdout);
+ assert.deepEqual(readdirSync(f.dir).sort(),entries);
+ assert.deepEqual(readFileSync(f.manifest),before);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
 });
