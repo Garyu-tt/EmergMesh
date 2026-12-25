@@ -277,3 +277,25 @@ test('parallel readers of one evidence copy return identical receipts',async t=>
   assert.deepEqual(metadata(),before);
  }
 });
+// Concurrent clients with different trusted inputs must have independent outcomes.
+test('parallel correct and incorrect trusted digests do not affect each other',async t=>{
+ const f=fixture(t),manifest=readFileSync(f.manifest),entries=readdirSync(f.dir).sort();
+ const wrong=(f.sha256[0]==='0'?'1':'0')+f.sha256.slice(1);
+ const run=digest=>new Promise((resolve,reject)=>{
+  execFile(process.execPath,[script,f.dir,f.commit,digest],{encoding:'utf8',timeout:15000,windowsHide:true},
+   (error,stdout,stderr)=>{
+    if(error && typeof error.code!=='number')return reject(error);
+    resolve({status:error?error.code:0,stdout,stderr});
+   });
+ });
+ const [good,bad,again]=await Promise.all([run(f.sha256),run(wrong),run(f.sha256)]);
+ for(const r of [good,again]){
+  assert.equal(r.status,0,r.stderr);assert.equal(r.stderr,'');
+  assert.deepEqual(JSON.parse(r.stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+ }
+ assert.equal(good.stdout,again.stdout);
+ assert.equal(bad.status,1);assert.equal(bad.stdout,'');assert.match(bad.stderr,/manifest mismatch/);
+ assert.deepEqual(readFileSync(f.manifest),manifest);
+ assert.deepEqual(readFileSync(f.archive),f.bytes);
+ assert.deepEqual(readdirSync(f.dir).sort(),entries);
+});
