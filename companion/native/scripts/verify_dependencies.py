@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Verify the same pinned tool archives used by Exoboot Companion."""
+import argparse
 import hashlib
 import json
 import os
 import pathlib
 import stat
-import sys
 import urllib.parse
 
 # Match the executables selected by build_server.sh and windows-x64.cmake.
@@ -18,7 +18,13 @@ REQUIRED_TOOLS = {
 }
 
 project = pathlib.Path(__file__).resolve().parents[1]
-deps = pathlib.Path(sys.argv[1]).resolve()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("deps", type=pathlib.Path)
+parser.add_argument("--build-layout", nargs=3, metavar=("LLVM_MINGW", "CMAKE", "NINJA"),
+                    help="directory names selected by the build entrypoint")
+args = parser.parse_args()
+deps = args.deps.resolve()
+
 def unique_lock_object(pairs):
     result = {}
     for key, value in pairs:
@@ -35,6 +41,10 @@ if not isinstance(pins, dict):
 missing = REQUIRED_TOOLS.keys() - pins.keys()
 if missing:
     raise SystemExit(f"Missing required dependency pins: {', '.join(sorted(missing))}")
+if args.build_layout is not None:
+    for name, expected in zip(REQUIRED_TOOLS, args.build_layout):
+        if not isinstance(pins[name], dict) or pins[name].get("directory") != expected:
+            raise SystemExit(f"Build layout differs from dependency lock: {name}")
 for name, record in pins.items():
     archive = deps / pathlib.Path(urllib.parse.urlsplit(record["url"]).path).name
     # A FIFO must not block the Linux build preflight. Validate the

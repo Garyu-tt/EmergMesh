@@ -45,8 +45,8 @@ class DependencyPreflight(unittest.TestCase):
                 tool.chmod(0o755)
         (root / "DEPENDENCIES.lock.json").write_text(json.dumps(pins))
 
-    def run_check(self):
-        return subprocess.run([sys.executable, str(self.script), str(self.deps)],
+    def run_check(self, *args):
+        return subprocess.run([sys.executable, str(self.script), str(self.deps), *args],
                               capture_output=True, text=True, timeout=3)
 
     def test_complete_fixture(self):
@@ -76,6 +76,17 @@ class DependencyPreflight(unittest.TestCase):
                 result = self.run_check()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Duplicate dependency lock key", result.stderr)
+
+    def test_build_layout_must_match_verified_directories(self):
+        valid = ("--build-layout", "llvm_mingw", "cmake", "ninja")
+        self.assertEqual(self.run_check(*valid).returncode, 0)
+        for index in range(1, 4):
+            with self.subTest(index=index):
+                args = list(valid)
+                args[index] += "-unverified"
+                result = self.run_check(*args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Build layout differs from dependency lock", result.stderr)
 
     def test_missing_compiler(self):
         (self.deps / "llvm_mingw/bin/x86_64-w64-mingw32-clang++").unlink()
