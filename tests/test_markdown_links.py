@@ -33,9 +33,9 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "```markdown\\n[example](missing.md)\\n```\\n"
-                "~~~text\\n[another](../outside.md)\\n~~~\\n"
-                "[real](present.md)\\n",
+                "\x60\x60\x60markdown\n[example](missing.md)\n\x60\x60\x60\n"
+                "~~~text\n[another](../outside.md)\n~~~\n"
+                "[real](present.md)\n",
                 encoding="utf-8",
             )
             (root / "present.md").write_text("ok", encoding="utf-8")
