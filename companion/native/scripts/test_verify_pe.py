@@ -641,6 +641,24 @@ class PackageSnapshotTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in out.iterdir()), ["unrelated.txt"])
             self.assertEqual((out / "unrelated.txt").read_text(), "keep")
             shutil.rmtree(out)
+            # Replacing an existing dedicated directory at the same path
+            # must not silently redirect publication to the replacement.
+            out.mkdir()
+            saved = repo / "saved-output"
+            def swap_output(*args):
+                out.rename(saved)
+                out.mkdir()
+                return {}
+            with patch("verify_pe.verify_release", side_effect=swap_output), \
+                 patch("verify_pe.verify_native_pe"), \
+                 patch.object(sys, "argv", ["package.py", str(build), str(out)]), \
+                 contextlib.redirect_stdout(io.StringIO()), \
+                 self.assertRaisesRegex(SystemExit, "output directory.*changed"):
+                runpy.run_path(str(scripts / "package.py"), run_name="__main__")
+            self.assertEqual(list(out.iterdir()), [])
+            self.assertEqual(list(saved.iterdir()), [])
+            out.rmdir()
+            saved.rmdir()
             # Changing an ancestor alias must not silently publish at the
             # old resolved destination while the requested path points elsewhere.
             if os.name != "nt":

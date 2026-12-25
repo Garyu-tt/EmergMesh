@@ -49,6 +49,16 @@ def check_output():
             raise SystemExit("Use a dedicated package output directory; unexpected entries: " + ", ".join(sorted(unexpected)))
 
 check_output()
+def output_directory_identity():
+    try:
+        metadata = out.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISDIR(metadata.st_mode):
+        raise SystemExit("package output directory changed since preflight")
+    return metadata.st_dev, metadata.st_ino
+
+initial_output_identity = output_directory_identity()
 # A source distribution must not dereference links into unrelated files.
 # Skip the same generated directories as the source archive.
 # Source ZIP members are buffered in memory; cap each ordinary source file.
@@ -308,11 +318,24 @@ def check_output_identity():
         raise SystemExit("package output directory changed since preflight")
 
 check_output_identity()
-out.mkdir(parents=True, exist_ok=True)
-# Revalidate after staging; concurrent changes may invalidate the preflight.
+check_output()
+if output_directory_identity() != initial_output_identity:
+    raise SystemExit("package output directory changed since preflight")
+if initial_output_identity is None:
+    try:
+        out.mkdir(parents=True, exist_ok=False)
+    except FileExistsError as error:
+        raise SystemExit("package output directory changed since preflight") from error
+expected_output_identity = output_directory_identity()
+if expected_output_identity is None or (initial_output_identity is not None
+                                       and expected_output_identity != initial_output_identity):
+    raise SystemExit("package output directory changed since preflight")
+# Revalidate before publication, including same-path directory replacement.
 check_output_identity()
 check_output()
 for name in artifact_names + metadata_names:
+    if output_directory_identity() != expected_output_identity:
+        raise SystemExit("package output directory changed during publication")
     os.replace(stage / name, out / name)
 staging.cleanup()
 print(json.dumps(manifest, indent=2))
