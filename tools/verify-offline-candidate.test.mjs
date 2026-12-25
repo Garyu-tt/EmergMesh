@@ -279,7 +279,10 @@ test('parallel readers of one evidence copy return identical receipts',async t=>
 });
 // Concurrent clients with different trusted inputs must have independent outcomes.
 test('parallel correct and incorrect trusted digests do not affect each other',async t=>{
- const f=fixture(t),manifest=readFileSync(f.manifest),entries=readdirSync(f.dir).sort();
+ for(const format of ['sha1','sha256']){
+ const f=fixture(t,format),manifest=readFileSync(f.manifest),entries=readdirSync(f.dir).sort();
+ const metadata=()=>[f.manifest,f.archive].map(path=>{const {size,mtimeNs}=statSync(path,{bigint:true});return {size,mtimeNs};});
+ const before=metadata();
  const wrong=(f.sha256[0]==='0'?'1':'0')+f.sha256.slice(1);
  const run=digest=>new Promise((resolve,reject)=>{
   execFile(process.execPath,[script,f.dir,f.commit,digest],{encoding:'utf8',timeout:15000,windowsHide:true},
@@ -298,4 +301,6 @@ test('parallel correct and incorrect trusted digests do not affect each other',a
  assert.deepEqual(readFileSync(f.manifest),manifest);
  assert.deepEqual(readFileSync(f.archive),f.bytes);
  assert.deepEqual(readdirSync(f.dir).sort(),entries);
+ assert.deepEqual(metadata(),before);
+ }
 });
