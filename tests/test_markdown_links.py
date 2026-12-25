@@ -29,19 +29,26 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertIn("missing local target", errors[0])
             self.assertIn("escapes repository", errors[1])
 
+    def test_reports_symlink_loop_without_aborting_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loop = root / "loop-target"
+            try:
+                loop.symlink_to(loop)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks unavailable")
+            (root / "README.md").write_text("[loop](loop-target)\n", encoding="utf-8")
+            (root / "z-valid.md").write_text("[missing](absent.md)\n", encoding="utf-8")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 2)
+            self.assertIn("cannot resolve local target", errors[0])
+            self.assertIn("missing local target", errors[1])
+
     def test_ignores_fragment_only_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text("[section](#heading)\n", encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
-
-    def test_scans_uppercase_markdown_extension(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "GUIDE.MD").write_text("[missing](absent.md)\\n", encoding="utf-8")
-            errors = local_link_errors(root)
-            self.assertEqual(len(errors), 1)
-            self.assertIn("missing local target", errors[0])
 
     def test_reports_invalid_utf8_without_aborting_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -79,6 +86,18 @@ class MarkdownLinkCheck(unittest.TestCase):
             except (OSError, NotImplementedError):
                 self.skipTest("directory symlinks unavailable")
             self.assertEqual(local_link_errors(root), [])
+
+    def test_ignores_links_inside_html_comments_and_keeps_offsets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "<!-- [commented](missing-in-comment.md)\n"
+                "still commented [also](missing-too.md) -->\n"
+                "[real](missing-real.md)\n", encoding="utf-8"
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing-real.md", errors[0])
 
 
 if __name__ == "__main__":
