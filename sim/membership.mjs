@@ -18,10 +18,10 @@ function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for
 function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(!w.allowedDomains||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
 
 function schedule(p,w){
- if(!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||!Array.isArray(w.requires)||p.workloads.some(x=>x.id===w.id))return null;
+ if(!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||!Array.isArray(w.requires)||!w.requires.every(c=>typeof c==="string"&&c.length>0)||(w.allowedDomains!==undefined&&(!Array.isArray(w.allowedDomains)||!w.allowedDomains.every(d=>typeof d==="string"&&d.length>0)))||p.workloads.some(x=>x.id===w.id))return null;
  const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
  if(!choices.length)return null;
- const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],node:id,epoch:1});p.revision++;return id
+ const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],...(w.allowedDomains===undefined?{}:{allowedDomains:[...w.allowedDomains]}),node:id,epoch:1});p.revision++;return id
 }
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
@@ -62,6 +62,17 @@ function runMembershipTests(){
  p.quorum=false;check("quorum loss blocks scheduling",schedule(p,w(5))===null);
  p.quorum=true;for(let i=6;i<22;i++)if(!add(i))throw Error("scale");
  check("arbitrary node count",poolHealth(p).nodes===18);
+ const domains=createPool();
+ const addDomain=(id,domain)=>invite(domains,"invite-"+id,["compute"],100)&&join(domains,{invite:"invite-"+id,id,identity:"identity-"+id,domain,capacity:{ram:8,cpu:4,disk:40,gpu:0},capabilities:["kvm"],compatible:true,identityVerified:true},1)&&ready(domains,id,{checksPassed:true,identity:"identity-"+id});
+ check("domain fixture nodes ready",addDomain("prod-a","prod-1")&&addDomain("prod-b","prod-10"));
+ const allowlist=["prod-1"],domainWork={id:"domain-bound",role:"compute",requires:["kvm"],resources:{ram:1,cpu:1,disk:1,gpu:0},allowedDomains:allowlist};
+ check("domain allowlist schedules exact domain",schedule(domains,domainWork)==="prod-a");
+ allowlist[0]="prod-10";
+ check("scheduled domain allowlist is immutable snapshot",domains.workloads[0].allowedDomains[0]==="prod-1"&&!move(domains,"domain-bound","prod-b",{workload:"domain-bound",source:"prod-a",epoch:1,sourceStopped:true,stateVerified:true}));
+ const invalidDomainWork={id:"domain-substring",role:"compute",requires:["kvm"],resources:{ram:1,cpu:1,disk:1,gpu:0},allowedDomains:"prod-10"};
+ check("string domain allowlist rejected instead of substring match",schedule(domains,invalidDomainWork)===null);
+ const malformedDomainWork={id:"domain-malformed",role:"compute",requires:["kvm"],resources:{ram:1,cpu:1,disk:1,gpu:0},allowedDomains:["prod-1",7]};
+ check("malformed domain allowlist rejected",schedule(domains,malformedDomainWork)===null);
  return tests
 }
 
