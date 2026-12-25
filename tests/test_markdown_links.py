@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.check_markdown_links import local_link_errors
+from tools.check_markdown_links import link_targets, local_link_errors
 
 
 class MarkdownLinkCheck(unittest.TestCase):
@@ -33,7 +33,7 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "\x60\x60\x60markdown\n[example](missing.md)\n\x60\x60\x60\n"
+                "```markdown\n[example](missing.md)\n```\n"
                 "~~~text\n[another](../outside.md)\n~~~\n"
                 "[real](present.md)\n",
                 encoding="utf-8",
@@ -63,6 +63,17 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("missing local target", errors[0])
 
+    def test_supports_arbitrarily_nested_and_escaped_parentheses(self):
+        self.assertEqual(
+            list(link_targets("[deep](docs/a(b(c)).md) [escaped](docs/a\\(b\\).md)")),
+            ["docs/a(b(c)).md", "docs/a(b).md"],
+        )
+
+    def test_angle_destinations_and_optional_titles(self):
+        self.assertEqual(
+            list(link_targets('[angle](<docs/a b.md>) [title](docs/a.md "title")')),
+            ["docs/a b.md", "docs/a.md"],
+        )
 
     def test_resolves_balanced_parentheses_in_destinations(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -70,7 +81,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             (root / "docs").mkdir()
             (root / "docs" / "guide(v2).md").write_text("ok", encoding="utf-8")
             (root / "README.md").write_text(
-                "[nested](docs/guide(v2).md) [missing](docs/missing(v3).md)\\n",
+                "[nested](docs/guide(v2).md) [missing](docs/missing(v3).md)\n",
                 encoding="utf-8",
             )
             errors = local_link_errors(root)
