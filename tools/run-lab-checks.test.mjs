@@ -222,3 +222,29 @@ test('CLI help and invalid report arguments do not execute gates',t=>{
  assert.match(invalid.stderr,/Usage:.*--report/);
  assert.doesNotMatch(invalid.stderr,/Checking|fixture/);
 });
+
+test('every gate failure stops acceptance at that exact stage',()=>{
+ for(let failureIndex=0;failureIndex<7;failureIndex++){
+  const calls=[],logs=[],errors=[],reports=[];
+  const status=runAcceptance({
+   runStage:(args,timeout)=>{
+    calls.push({args,timeout});
+    return {status:calls.length===failureIndex+1?13:0};
+   },
+   log:s=>logs.push(s),error:s=>errors.push(s),report:r=>reports.push(r)
+  });
+  assert.equal(status,13);
+  assert.equal(calls.length,failureIndex+1);
+  assert.equal(reports.length,1);
+  const report=reports[0];
+  assert.equal(report.exitCode,13);
+  assert.equal(report.stages.length,7);
+  assert.deepEqual(report.stages.map(s=>s.status),
+   Array.from({length:7},(_,i)=>i<failureIndex?'pass':i===failureIndex?'fail':'not_run'));
+  assert.equal(report.stages[failureIndex].failureKind,'exit');
+  assert.equal(errors.length,1);
+  assert.ok(errors[0].startsWith('FAILED: '+report.stages[failureIndex].name+' ('));
+  assert.equal(logs.some(s=>s.startsWith('PASS:')),false);
+  assert.ok(report.stages.slice(failureIndex+1).every(s=>!Object.hasOwn(s,'durationMs')));
+ }
+});
