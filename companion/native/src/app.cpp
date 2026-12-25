@@ -162,7 +162,7 @@ public:
         if(diagnosticsFile==INVALID_HANDLE_VALUE)return true;
         bool ok=false;
         try{
-            const auto graphicsState=graphics.diagnostics();std::ostringstream out;
+            const auto graphicsState=graphics.diagnostics();std::ostringstream out;out.imbue(std::locale::classic());
             out<<"{\"schema\":1,\"pid\":"<<GetCurrentProcessId()<<",\"completed\":"<<(completed?"true":"false")
                <<",\"hardware\":"<<(graphicsState.hardware?"true":"false")<<",\"final_frame_number\":"<<graphicsState.frameNumber
                <<",\"final_presented_frames\":"<<graphicsState.presentedFrames
