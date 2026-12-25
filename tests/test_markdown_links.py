@@ -38,7 +38,7 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_scans_uppercase_markdown_extension(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "GUIDE.MD").write_text("[missing](absent.md)\\n", encoding="utf-8")
+            (root / "GUIDE.MD").write_text("[missing](absent.md)\n", encoding="utf-8")
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
             self.assertIn("missing local target", errors[0])
