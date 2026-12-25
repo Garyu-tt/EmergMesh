@@ -19,7 +19,17 @@ REQUIRED_TOOLS = {
 
 project = pathlib.Path(__file__).resolve().parents[1]
 deps = pathlib.Path(sys.argv[1]).resolve()
-pins = json.loads((project / "DEPENDENCIES.lock.json").read_text())
+def unique_lock_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise SystemExit(f"Duplicate dependency lock key: {key}")
+        result[key] = value
+    return result
+
+
+pins = json.loads((project / "DEPENDENCIES.lock.json").read_text(),
+                  object_pairs_hook=unique_lock_object)
 if not isinstance(pins, dict):
     raise SystemExit("Dependency lock must be a JSON object")
 missing = REQUIRED_TOOLS.keys() - pins.keys()

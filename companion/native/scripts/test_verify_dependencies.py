@@ -62,6 +62,21 @@ class DependencyPreflight(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Missing required dependency pins", result.stderr)
 
+    def test_duplicate_lock_keys_are_refused(self):
+        lock = self.script.parent.parent / "DEPENDENCIES.lock.json"
+        pins = json.loads(lock.read_text())
+        original = json.dumps(pins)
+        variants = [
+            original[:-1] + ', "ninja": ' + json.dumps(pins["ninja"]) + '}',
+            original.replace('"version": "test"', '"version": "other", "version": "test"', 1),
+        ]
+        for raw in variants:
+            with self.subTest(raw=raw):
+                lock.write_text(raw)
+                result = self.run_check()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Duplicate dependency lock key", result.stderr)
+
     def test_missing_compiler(self):
         (self.deps / "llvm_mingw/bin/x86_64-w64-mingw32-clang++").unlink()
         result = self.run_check()
