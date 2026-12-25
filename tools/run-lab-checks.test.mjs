@@ -734,3 +734,46 @@ test('stage launcher argument mutation cannot alter the next acceptance run',()=
  assert.equal(original.length,7);
  assert.deepEqual(retry,original);
 });
+
+// Integrate the existing Dec 16 report-consumer isolation regression.
+test('consumer mutation and reentrant acceptance cannot contaminate later reports',()=>{
+ for(let index=0;index<7;index++)for(const kind of ['timeout','launch','signal','exit']){
+  const failure=kind==='timeout'?{error:Object.assign(Error('timeout'),{code:'ETIMEDOUT'})}:kind==='launch'?{error:Error('launch')}:kind==='signal'?{signal:'SIGTERM'}:{status:7};
+  let calls=0,tick=0,nestedTick=0;const reports=[];const expected=kind==='exit'?7:1;
+  const quiet={log:()=>{},error:()=>{}};
+  const fresh=()=>runAcceptance({...quiet,now:()=>nestedTick++,runStage:()=>({status:0}),report:r=>reports.push(r)});
+  assert.equal(runAcceptance({...quiet,now:()=>tick++,runStage:()=>calls++===index?failure:{status:0},report:r=>{
+   assert.equal(r.stages[index].failureKind,kind);
+   const metadata=r.stages.map(({name,timeoutMs})=>({name,timeoutMs}));
+   r.stages[index].name='consumer mutation';r.stages.length=0;r.exitCode=0;
+   assert.equal(fresh(),0);
+   assert.deepEqual(reports[0].stages,metadata.map(s=>({...s,status:'pass',durationMs:1})));
+  }}),expected);
+  assert.equal(calls,index+1);
+  const prior=JSON.stringify(reports[0]);
+  assert.equal(fresh(),0);assert.equal(JSON.stringify(reports[0]),prior);
+  assert.deepEqual(reports[1],reports[0]);assert.notEqual(reports[1].stages,reports[0].stages);
+ }
+});
+
+// Reentrancy during a gate must not change the outer run's independent state.
+test('nested failure inside each successful outer gate preserves the outer report',()=>{
+ const quiet={log:()=>{},error:()=>{}};
+ for(let index=0;index<7;index++){
+  let outerCalls=0,innerCalls=0,outerTick=0,innerTick=0,outer,inner;
+  const result=runAcceptance({...quiet,now:()=>outerTick++,report:r=>{outer=r},runStage:()=>{
+   if(outerCalls++===index){
+    assert.equal(runAcceptance({...quiet,now:()=>innerTick++,report:r=>{inner=r},
+     runStage:()=>({status:++innerCalls===3?9:0})}),9);
+   }
+   return {status:0};
+  }});
+  assert.equal(result,0);assert.equal(outerCalls,7);assert.equal(innerCalls,3);
+  assert.equal(outer.exitCode,0);assert.equal(inner.exitCode,9);
+  assert.deepEqual(outer.stages.map(s=>s.status),Array(7).fill('pass'));
+  assert.deepEqual(inner.stages.map(s=>s.status),['pass','pass','fail',...Array(4).fill('not_run')]);
+  assert.ok(outer.stages.every(s=>s.durationMs===1&&!Object.hasOwn(s,'failureKind')));
+  assert.equal(inner.stages[2].failureKind,'exit');
+  for(let i=0;i<7;i++)assert.notEqual(outer.stages[i],inner.stages[i]);
+ }
+});
