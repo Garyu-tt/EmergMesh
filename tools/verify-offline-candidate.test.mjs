@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {execFileSync,spawnSync} from 'node:child_process';
+import {execFile,execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -233,5 +233,22 @@ test('verifies two independent evidence directories in either order',t=>{
   assert.deepEqual(readFileSync(f.manifest),before[i].manifest);
   assert.deepEqual(readFileSync(f.archive),before[i].archive);
   assert.deepEqual(readdirSync(f.dir).sort(),before[i].entries);
+ }
+});
+
+// Independent copies may be verified by separate processes at the same time.
+test('concurrent verification of independent copies preserves both results and directories',async t=>{
+ const fixtures=[fixture(t,'sha1'),fixture(t,'sha256')];
+ const snapshots=fixtures.map(f=>({manifest:readFileSync(f.manifest),archive:readFileSync(f.archive),entries:readdirSync(f.dir).sort()}));
+ const results=await Promise.all(fixtures.map(f=>new Promise((resolve,reject)=>{
+  execFile(process.execPath,[script,f.dir,f.commit,f.sha256],{encoding:'utf8',timeout:15000,windowsHide:true},
+   (error,stdout,stderr)=>error?reject(error):resolve({stdout,stderr}));
+ })));
+ for(const [i,f] of fixtures.entries()){
+  assert.equal(results[i].stderr,'');
+  assert.deepEqual(JSON.parse(results[i].stdout),{version:1,mode:'offline-source-verification',commit:f.commit,sha256:f.sha256,bytes:f.bytes.length});
+  assert.deepEqual(readFileSync(f.manifest),snapshots[i].manifest);
+  assert.deepEqual(readFileSync(f.archive),snapshots[i].archive);
+  assert.deepEqual(readdirSync(f.dir).sort(),snapshots[i].entries);
  }
 });
