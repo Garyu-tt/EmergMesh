@@ -29,6 +29,21 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertIn("missing local target", errors[0])
             self.assertIn("escapes repository", errors[1])
 
+    def test_reports_symlink_loop_without_aborting_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loop = root / "loop-target"
+            try:
+                loop.symlink_to(loop)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks unavailable")
+            (root / "README.md").write_text("[loop](loop-target)\n", encoding="utf-8")
+            (root / "z-valid.md").write_text("[missing](absent.md)\n", encoding="utf-8")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 2)
+            self.assertIn("cannot resolve local target", errors[0])
+            self.assertIn("missing local target", errors[1])
+
     def test_ignores_fragment_only_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

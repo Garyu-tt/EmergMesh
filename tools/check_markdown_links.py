@@ -36,14 +36,24 @@ def local_link_errors(root: Path) -> list[str]:
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
                 continue
-            path = (source.parent / unquote(parsed.path)).resolve()
             try:
+                candidate = source.parent / unquote(parsed.path)
+                path = candidate.resolve()
                 path.relative_to(root)
+                # Resolve strictly only after containment: this preserves the
+                # escape diagnostic for absent paths outside the repository.
+                path.resolve(strict=True)
             except ValueError:
                 errors.append(f"{source.relative_to(root)}: link escapes repository: {target}")
                 continue
-            if not path.exists():
+            except FileNotFoundError:
                 errors.append(f"{source.relative_to(root)}: missing local target: {target}")
+                continue
+            except (OSError, RuntimeError) as exc:
+                errors.append(
+                    f"{source.relative_to(root)}: cannot resolve local target: {target} ({exc.__class__.__name__})"
+                )
+                continue
     return errors
 
 
