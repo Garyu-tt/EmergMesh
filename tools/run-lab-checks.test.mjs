@@ -718,3 +718,19 @@ test('failed acceptance followed by success preserves the earlier report',()=>{
  assert.notEqual(reports[0].stages,reports[1].stages);
  for(let i=0;i<7;i++)assert.notEqual(reports[0].stages[i],reports[1].stages[i]);
 });
+
+// A stage launcher receives its own argument list; edits must not change later runs.
+test('stage launcher argument mutation cannot alter the next acceptance run',()=>{
+ const original=[],retry=[];
+ const options={log:()=>{},error:()=>{}};
+ assert.equal(runAcceptance({...options,runStage:args=>{
+  original.push([...args]);
+  args.splice(0,args.length,'synthetic-mutation');
+  return {status:0};
+ }}),0);
+ assert.equal(runAcceptance({...options,runStage:args=>{
+  retry.push([...args]);return {status:0};
+ }}),0);
+ assert.equal(original.length,7);
+ assert.deepEqual(retry,original);
+});
