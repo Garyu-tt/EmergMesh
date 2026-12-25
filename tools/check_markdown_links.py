@@ -9,12 +9,21 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
+HTML_COMMENT = re.compile(r"<!--[\s\S]*?(?:-->|\Z)")
+
+
+def mask_html_comments(text: str) -> str:
+    """Blank HTML comments while preserving offsets and line boundaries."""
+    return HTML_COMMENT.sub(
+        lambda match: "".join("\n" if char == "\n" else " " for char in match.group()),
+        text,
+    )
 
 
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors: list[str] = []
-    for source in sorted(p for p in root.rglob("*") if p.is_file() or p.is_symlink() if p.suffix.lower() == ".md"):
+    for source in sorted(root.rglob("*.md")):
         if ".git" in source.parts:
             continue
         if source.is_symlink():
@@ -31,19 +40,27 @@ def local_link_errors(root: Path) -> list[str]:
             detail = exc.strerror or exc.__class__.__name__
             errors.append(f"{source.relative_to(root)}: cannot read Markdown source: {detail}")
             continue
-        for match in LINK.finditer(text):
+        for match in LINK.finditer(mask_html_comments(text)):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
                 continue
-            path = (source.parent / unquote(parsed.path)).resolve()
             try:
+                candidate = source.parent / unquote(parsed.path)
+                path = candidate.resolve()
                 path.relative_to(root)
+                path.resolve(strict=True)
             except ValueError:
                 errors.append(f"{source.relative_to(root)}: link escapes repository: {target}")
                 continue
-            if not path.exists():
+            except FileNotFoundError:
                 errors.append(f"{source.relative_to(root)}: missing local target: {target}")
+                continue
+            except (OSError, RuntimeError) as exc:
+                errors.append(
+                    f"{source.relative_to(root)}: cannot resolve local target: {target} ({exc.__class__.__name__})"
+                )
+                continue
     return errors
 
 
