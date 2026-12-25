@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,existsSync,renameSync,symlinkSync,lstatSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -159,11 +159,13 @@ test('documented extraction mkdir is exclusive and treats paths literally',t=>{
  assert.ok(line,'documented mkdir command missing');
  const root=mkdtempSync(join(tmpdir(),'emergmesh-extract-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
- const dest=join(root,"copy [one] ' two");
+ const dest=join(root,"copy [one] ' two \u041a\u0438\u0457\u0432");
  const run=path=>spawnSync(process.execPath,['-e',line[1],'--',path],{encoding:'utf8',timeout:10000});
  let r=run(dest);assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
  const marker=join(dest,'marker');writeFileSync(marker,'untouched');
  r=run(dest);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(readFileSync(marker,'utf8'),'untouched');
+ const empty=join(root,'empty');mkdirSync(empty);
+ r=run(empty);assert.ifError(r.error);assert.notEqual(r.status,0);assert.deepEqual(readdirSync(empty),[]);
  const file=join(root,'file');writeFileSync(file,'untouched');
  r=run(file);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(readFileSync(file,'utf8'),'untouched');
  const missing=join(root,'missing','child');r=run(missing);assert.ifError(r.error);assert.notEqual(r.status,0);assert.equal(existsSync(missing),false);
