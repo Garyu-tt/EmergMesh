@@ -112,6 +112,31 @@ def link_targets(text: str):
                 cursor = close + 1
 
 
+def reference_link_targets(text: str):
+    """Yield destinations declared by Markdown reference definitions.
+
+    Reference definitions are normalized case-insensitively after whitespace
+    folding. Definitions are checked even when currently unused, so stale targets do
+    not silently accumulate in documentation.
+    """
+    definitions = {}
+    definition = re.compile(
+        r"^ {0,3}\[([^]\n]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))",
+        re.MULTILINE,
+    )
+
+    def normalize(label: str) -> str:
+        label = re.sub(r"\\([\\`*_{}\[\]()#+.!<>|~-])", r"\1", label)
+        return " ".join(label.split()).casefold()
+
+    for match in definition.finditer(text):
+        label = normalize(match.group(1))
+        target = match.group(2) or match.group(3)
+        if label and target:
+            definitions.setdefault(label, target)
+    return list(dict.fromkeys(definitions.values()))
+
+
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors: list[str] = []
@@ -120,7 +145,9 @@ def local_link_errors(root: Path) -> list[str]:
             continue
         text = source.read_text(encoding="utf-8")
         text = without_inline_code(without_fenced_code(text))
-        for target in link_targets(text):
+        targets = list(link_targets(text))
+        targets.extend(reference_link_targets(text))
+        for target in targets:
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
                 continue
