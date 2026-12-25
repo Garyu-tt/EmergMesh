@@ -491,3 +491,45 @@ for (const format of ['sha1','sha256']) test('substitutes pinned commit metadata
  assert.equal(hashes[0],hashes[2]);
  assert.equal(readFileSync(join(repo,'revision.txt'),'utf8'),placeholder);
 });
+
+// Git archive must preserve long UTF-8 member names and pinned file contents.
+for (const format of ['sha1','sha256']) test('preserves long UTF-8 archive names in '+format, t => {
+ const root=realpathSync(mkdtempSync(join(tmpdir(),'emergmesh-name-')));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const repo=join(root,'fixture');
+ const script=join(repo,'tools','export-offline-candidate.mjs');
+ mkdirSync(dirname(script),{recursive:true});
+ copyFileSync(new URL('./export-offline-candidate.mjs',import.meta.url),script);
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--object-format='+format);
+ git('config','commit.gpgsign','false');
+ git('config','core.autocrlf','false');
+ git('config','user.name','Offline test');
+ git('config','user.email','fixture@example.invalid');
+ const name='каталог-'+ 'x'.repeat(100)+'.txt';
+ const payload=Buffer.from('Історичний вміст\n','utf8');
+ writeFileSync(join(repo,name),payload);
+ git('add','--',name);
+ git('commit','-qm','long UTF-8 member');
+ const pinned=git('rev-parse','HEAD');
+ writeFileSync(join(repo,name),'changed');
+ const hashes=[];
+ for(const quote of ['true','false']){
+  git('config','core.quotePath',quote);
+  const result=spawnSync(process.execPath,[script,pinned],{
+   cwd:root,encoding:'utf8',timeout:15000,windowsHide:true,
+   env:{...process.env,TMPDIR:root,TEMP:root,TMP:root}
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status,0,result.stderr);
+  const evidence=JSON.parse(result.stdout);
+  const archive=join(evidence.directory,evidence.archive);
+  assert.equal(evidence.commit,pinned);
+  assert.deepEqual(execFileSync('tar',['-xOf',archive,'EmergMesh/'+name],
+   {timeout:10000,windowsHide:true}),payload);
+  assert.equal(evidence.sha256,createHash('sha256').update(readFileSync(archive)).digest('hex'));
+  hashes.push(evidence.sha256);
+ }
+ assert.equal(hashes[0],hashes[1]);
+ assert.equal(readFileSync(join(repo,name),'utf8'),'changed');
+});
