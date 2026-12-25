@@ -8,13 +8,16 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import test from 'node:test';
 
 const script = fileURLToPath(new URL('./verify-offline-candidate.mjs',import.meta.url));
-function fixture(t,objectFormat) {
+function fixture(t,objectFormat='sha1',fixtureEnv=process.env) {
  const root = mkdtempSync(join(tmpdir(),'emergmesh-verify-test-'));
  t.after(()=>rmSync(root,{recursive:true,force:true}));
  const repo=join(root,'repo'),dir=join(root,'copy');
  mkdirSync(repo);mkdirSync(dir);
- const git=(...args)=>execFileSync('git',args,{cwd:repo,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
- git('init','-q',...(objectFormat?['--object-format='+objectFormat]:[]));git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
+ const emptyConfig=join(root,'empty.gitconfig');writeFileSync(emptyConfig,'');
+ const env=Object.fromEntries(Object.entries(fixtureEnv).filter(([key])=>!/^GIT_/i.test(key)));
+ Object.assign(env,{GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:emptyConfig});
+ const git=(...args)=>execFileSync('git',args,{cwd:repo,env,encoding:'utf8',timeout:10000,windowsHide:true}).trim();
+ git('init','-q','--template=','--object-format='+objectFormat);git('config','user.name','Offline test');git('config','user.email','fixture@example.invalid');git('config','commit.gpgsign','false');git('config','core.autocrlf','false');
  writeFileSync(join(repo,'tracked.txt'),'synthetic\n');git('add','tracked.txt');git('commit','-qm','fixture');
  const commit=git('rev-parse','HEAD'),name='EmergMesh-'+commit+'.tar',archive=join(dir,name);
  git('archive','--format=tar','--prefix=EmergMesh/','--output='+archive,commit);
@@ -303,4 +306,19 @@ test('parallel correct and incorrect trusted digests do not affect each other',a
  assert.deepEqual(readdirSync(f.dir).sort(),entries);
  assert.deepEqual(metadata(),before);
  }
+});
+
+// Fixture creation must not depend on a developer's Git defaults.
+test('fixture object formats are explicit and independent of Git configuration',t=>{
+ const root=mkdtempSync(join(tmpdir(),'emergmesh-fixture-config-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const config=join(root,'gitconfig'),contents='[init]\n\tdefaultObjectFormat = sha256\n';
+ writeFileSync(config,contents);
+ const env={...process.env,GIT_CONFIG_GLOBAL:config};
+ for(const [format,length] of [[undefined,40],['sha256',64]]){
+  const f=fixture(t,format,env),r=f.run();
+  assert.equal(f.commit.length,length);assert.ifError(r.error);assert.equal(r.status,0,r.stderr);
+  assert.equal(JSON.parse(r.stdout).commit,f.commit);
+ }
+ assert.equal(readFileSync(config,'utf8'),contents);
 });
