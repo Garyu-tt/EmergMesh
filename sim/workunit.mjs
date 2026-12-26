@@ -275,6 +275,13 @@ function runWorkUnitTests() {
   check('strict JSON parser rejects trailing data', parseWorkUnitJson('{"x":1}{}').reason === 'invalid_json');
   check('strict JSON parser rejects invalid escapes', parseWorkUnitJson('{"x":"\\ "}').reason === 'invalid_json');
   check('strict JSON parser rejects excessive nesting', parseWorkUnitJson('['.repeat(66) + '0' + ']'.repeat(66)).reason === 'invalid_json');
+  check('strict JSON parser accepts a valid surrogate pair', parseWorkUnitJson(JSON.stringify({...snap.envelope,purpose:'draft 🚀'})).ok);
+  check('strict JSON parser rejects an unpaired high surrogate', parseWorkUnitJson(JSON.stringify(snap.envelope).replace('prepare draft','\\ud800')).reason === 'invalid_json');
+  check('strict JSON parser rejects an unpaired low surrogate', parseWorkUnitJson(JSON.stringify(snap.envelope).replace('prepare draft','\\udc00')).reason === 'invalid_json');
+  check('strict JSON parser rejects a literal control character', parseWorkUnitJson('{"x":"a\n' + 'b"}').reason === 'invalid_json');
+  check('strict JSON parser rejects trailing object comma', parseWorkUnitJson('{"x":1,}').reason === 'invalid_json');
+  check('strict JSON parser rejects trailing array comma', parseWorkUnitJson('{"x":[1,]}').reason === 'invalid_json');
+  check('strict JSON parser rejects leading-zero numbers', parseWorkUnitJson(JSON.stringify(snap.envelope).replace('"schema_version":1','"schema_version":01')).reason === 'invalid_json');
   check('strict JSON parser enforces byte-independent input cap', parseWorkUnitJson(' '.repeat(MAX_WORKUNIT_JSON_CHARS + 1)).reason === 'json_too_large');
   return tests;
 }
