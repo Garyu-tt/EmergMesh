@@ -24,17 +24,18 @@ function canonical(value, seen = new Set()) {
     result = '[' + items.join(',') + ']';
   }
   else {
-    if (Reflect.ownKeys(value).some(key => typeof key === 'symbol')) throw new TypeError('symbol property');
-    const keys = Object.keys(value).sort();
-    if (Object.getOwnPropertyNames(value).length !== keys.length) throw new TypeError('non-enumerable property');
-    for (const key of keys) {
+    // Observe each own key and its descriptor exactly once. Re-reading proxy
+    // descriptors after validation can otherwise serialize a different value.
+    const ownKeys = Reflect.ownKeys(value);
+    if (ownKeys.some(key => typeof key === 'symbol')) throw new TypeError('symbol property');
+    const entries = ownKeys.map(key => {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('accessor property');
-    }
-    result = '{' + keys.map(key => {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      return JSON.stringify(key) + ':' + canonical(descriptor.value, seen);
-    }).join(',') + '}';
+      if (!descriptor || !descriptor.enumerable) throw new TypeError('non-enumerable or missing property');
+      if (!Object.hasOwn(descriptor, 'value')) throw new TypeError('accessor property');
+      return [key, descriptor.value];
+    }).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    result = '{' + entries.map(([key, item]) =>
+      JSON.stringify(key) + ':' + canonical(item, seen)).join(',') + '}';
   }
   seen.delete(value);
   return result;
@@ -154,6 +155,16 @@ function runWorkUnitTests() {
   const proxyEnvelope=new Proxy(proxyTarget,{get(target,key,receiver){if(key==='purpose')return 'proxy-substituted';if(key==='tenant_id')return 'tenant-b';return Reflect.get(target,key,receiver);}});
   const proxySnapshot=snapshotWorkUnit(proxyEnvelope);
   check('proxy get traps cannot substitute validated snapshot data',proxySnapshot.ok&&proxySnapshot.envelope.purpose==='prepare draft'&&proxySnapshot.envelope.tenant_id==='tenant-a');
+  const unstableTarget={safe:'first'};
+  let descriptorReads=0;
+  const unstableProxy=new Proxy(unstableTarget,{
+    getOwnPropertyDescriptor(target,key){
+      if(key==='safe' && ++descriptorReads > 1) return {value:'substituted',writable:true,enumerable:true,configurable:true};
+      return Reflect.getOwnPropertyDescriptor(target,key);
+    }
+  });
+  const unstableCanonical=canonical(unstableProxy);
+  check('proxy property descriptors are read once per snapshot',unstableCanonical==='\\u007b\\u0022safe\\u0022:\\u0022first\\u0022\\u007d'&&descriptorReads===1);
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
