@@ -3,8 +3,6 @@ function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters
 function validIdentifier(value){return typeof value==="string"&&value.trim().length>0}
 
 function capacitySnapshot(c){try{if(!c||typeof c!=="object"||Array.isArray(c))return null;const proto=Object.getPrototypeOf(c);if(proto!==Object.prototype&&proto!==null)return null;const keys=Reflect.ownKeys(c);if(keys.length!==4||!["ram","cpu","disk","gpu"].every(k=>keys.includes(k)))return null;const snapshot={};for(const k of ["ram","cpu","disk","gpu"]){const d=Object.getOwnPropertyDescriptor(c,k);if(!d||!d.enumerable||!Object.hasOwn(d,"value")||!Number.isFinite(d.value)||d.value<0)return null;snapshot[k]=d.value}return snapshot}catch{return null}}
-function validCapacity(c){return capacitySnapshot(c)!==null}
-
 function invite(p,id,roles,expires){if(!p.quorum||!validIdentifier(id)||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(validIdentifier)||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
