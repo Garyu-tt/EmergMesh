@@ -1,3 +1,30 @@
+const LEASE_INPUT_KEYS = Object.freeze([
+  'workUnitId', 'digest', 'tenantId', 'agentPassportId', 'passportRevision',
+  'grantId', 'policyRevision', 'deadline', 'maxAttempts'
+]);
+
+function snapshotLeaseInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  try {
+    const prototype = Object.getPrototypeOf(input);
+    if (prototype !== Object.prototype && prototype !== null) return null;
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    const actualKeys = Reflect.ownKeys(descriptors);
+    if (actualKeys.length !== LEASE_INPUT_KEYS.length ||
+        LEASE_INPUT_KEYS.some(key => !actualKeys.includes(key))) return null;
+    const snapshot = Object.create(null);
+    for (const key of LEASE_INPUT_KEYS) {
+      const descriptor = descriptors[key];
+      if (!descriptor || descriptor.enumerable !== true ||
+          !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+      snapshot[key] = descriptor.value;
+    }
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
+
 function stableIdempotencyKey(workUnitId, capabilityRequestId) {
   if (typeof workUnitId !== 'string' || !workUnitId.trim() ||
       typeof capabilityRequestId !== 'string' || !capabilityRequestId.trim())
@@ -39,9 +66,12 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   }
 
   function enqueue(input) {
-    if (!input || typeof input !== 'object' ||
+    input = snapshotLeaseInput(input);
+    if (!input ||
         !['workUnitId','digest','tenantId','agentPassportId','grantId'].every(k =>
           typeof input[k] === 'string' && input[k].trim()) ||
+        !Number.isSafeInteger(input.passportRevision) || input.passportRevision < 0 ||
+        !Number.isSafeInteger(input.policyRevision) || input.policyRevision < 0 ||
         !Number.isSafeInteger(input.deadline) || input.deadline <= clock() ||
         !Number.isSafeInteger(input.maxAttempts) || input.maxAttempts < 1)
       throw new TypeError('invalid WorkUnit lease descriptor');
