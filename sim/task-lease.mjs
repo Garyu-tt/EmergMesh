@@ -302,9 +302,7 @@ export function runTaskLeaseTests() {
   catch (error) { retryClockRejected=error instanceof RangeError; }
   const retryAfter=retryClockStore.inspect('wu-invalid-retry-clock');
   tests.push(['invalid clock rejects retry reconciliation without mutation',
-    retryClockRejected && retryAfter.state===retryBefore.state &&
-    retryAfter.stateRevision===retryBefore.stateRevision &&
-    retryAfter.receipts.length===retryBefore.receipts.length && retryLease.ok]);
+    retryClockRejected && JSON.stringify(retryAfter)===JSON.stringify(retryBefore) && retryLease.ok]);
   let clockCalls=0;
   const clockStore=createTaskLeaseStore({clock:()=>{clockCalls++;return 100;}});
   clockStore.enqueue({...base,workUnitId:'wu-clock'});
