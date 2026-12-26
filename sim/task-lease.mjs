@@ -224,11 +224,11 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    const requiredIds = ownStringArray(requiredCapabilityRequestIds);
+    if (!requiredIds) return {ok:false,reason:'invalid_required_effects'};
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
-    const requiredIds = ownStringArray(requiredCapabilityRequestIds);
-    if (!requiredIds) return {ok:false,reason:'invalid_required_effects'};
     if (!authorized(r,'complete')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const committed=new Set(r.receipts.map(x=>x.key));
     if (requiredIds.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
@@ -491,6 +491,25 @@ export function runTaskLeaseTests() {
     store.inspect('wu-5').state===completionBeforeHostileInput.state &&
     store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision &&
     store.inspect('wu-5').receipts.length===completionBeforeHostileInput.receipts.length]);
+
+  let invalidCompletionClockCalls = 0;
+  const invalidCompletionClockStore = createTaskLeaseStore({
+    clock:()=>{invalidCompletionClockCalls++;return 100;}, leaseMs:10
+  });
+  invalidCompletionClockStore.enqueue({...base,workUnitId:'wu-invalid-completion-clock'});
+  const invalidCompletionLease = invalidCompletionClockStore.acquire('wu-invalid-completion-clock','worker-invalid-completion',0);
+  const invalidCompletionStarted = invalidCompletionClockStore.start('wu-invalid-completion-clock',invalidCompletionLease.token);
+  const invalidCompletionBefore = invalidCompletionClockStore.inspect('wu-invalid-completion-clock');
+  const invalidCompletionPair = Proxy.revocable(['cap-5'], {});
+  invalidCompletionPair.revoke();
+  const invalidCompletionResult = invalidCompletionClockStore.complete(
+    'wu-invalid-completion-clock', invalidCompletionStarted.token, invalidCompletionPair.proxy);
+  const invalidCompletionAfter = invalidCompletionClockStore.inspect('wu-invalid-completion-clock');
+  tests.push(['complete rejects revoked required-effect Proxy before reading clock',
+    invalidCompletionResult.reason==='invalid_required_effects' && invalidCompletionClockCalls===3 &&
+    invalidCompletionAfter.state===invalidCompletionBefore.state &&
+    invalidCompletionAfter.stateRevision===invalidCompletionBefore.stateRevision &&
+    invalidCompletionAfter.receipts.length===invalidCompletionBefore.receipts.length]);
 
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
   const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
