@@ -63,7 +63,9 @@ function runMembershipTests(){
  let getterReads=0;const accessorCapacity={cpu:8,disk:100,gpu:0};Object.defineProperty(accessorCapacity,"ram",{enumerable:true,get(){getterReads++;return 16}});
  check("capacity accessors rejected without execution",invite(p,"ticket-accessor-capacity",["compute"],100)&&!join(p,{...req(33),invite:"ticket-accessor-capacity",capacity:accessorCapacity},1)&&getterReads===0&&!p.invites.find(i=>i.id==="ticket-accessor-capacity").used);
  const hostileCapacity=new Proxy({ram:16,cpu:8,disk:100,gpu:0},{getPrototypeOf(){throw Error("hostile prototype trap")}});
+ const descriptorTrapCapacity=new Proxy({ram:16,cpu:8,disk:100,gpu:0},{getOwnPropertyDescriptor(target,key){if(key==="ram")throw Error("hostile descriptor trap");return Reflect.getOwnPropertyDescriptor(target,key)}});
  check("throwing capacity proxy rejected without consuming invite",invite(p,"ticket-proxy-capacity",["compute"],100)&&!join(p,{...req(34),invite:"ticket-proxy-capacity",capacity:hostileCapacity},1)&&!p.invites.find(i=>i.id==="ticket-proxy-capacity").used);
+ check("throwing capacity descriptor trap rejected without consuming invite",invite(p,"ticket-descriptor-trap",["compute"],100)&&!join(p,{...req(35),invite:"ticket-descriptor-trap",capacity:descriptorTrapCapacity},1)&&!p.invites.find(i=>i.id==="ticket-descriptor-trap").used);
  check("single node bootstrap",add(0)&&poolHealth(p).nodes===1);
  let workloadGetterReads=0;const accessorResources={cpu:2,disk:10,gpu:0};Object.defineProperty(accessorResources,"ram",{enumerable:true,get(){workloadGetterReads++;return 4}});
  check("workload resource accessors rejected without execution",schedule(p,{...w(90),resources:accessorResources})===null&&workloadGetterReads===0);
