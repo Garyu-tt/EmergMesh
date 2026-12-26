@@ -78,7 +78,7 @@ function scanStrictJson(text) {
         if (escaped === 'u') {
           if (!/^[0-9a-fA-F]{4}$/.test(text.slice(offset, offset + 4))) throw new SyntaxError('invalid unicode escape');
           offset += 4;
-        } else if (escaped !== '"' && escaped !== '\\' && !' /bfnrt'.includes(escaped)) {
+        } else if (escaped !== '"' && escaped !== '\\' && !'/bfnrt'.includes(escaped)) {
           throw new SyntaxError('invalid escape');
         }
       }
@@ -273,6 +273,7 @@ function runWorkUnitTests() {
     check(label + ' rejected before object construction', parseWorkUnitJson(raw).reason === 'duplicate_json_key');
   check('strict JSON parser accepts valid WorkUnit', parseWorkUnitJson(JSON.stringify(snap.envelope)).ok);
   check('strict JSON parser rejects trailing data', parseWorkUnitJson('{"x":1}{}').reason === 'invalid_json');
+  check('strict JSON parser rejects invalid escapes', parseWorkUnitJson('{"x":"\\ "}').reason === 'invalid_json');
   check('strict JSON parser rejects excessive nesting', parseWorkUnitJson('['.repeat(66) + '0' + ']'.repeat(66)).reason === 'invalid_json');
   check('strict JSON parser enforces byte-independent input cap', parseWorkUnitJson(' '.repeat(MAX_WORKUNIT_JSON_CHARS + 1)).reason === 'json_too_large');
   return tests;
