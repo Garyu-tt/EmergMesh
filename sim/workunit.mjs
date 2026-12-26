@@ -31,7 +31,10 @@ function canonical(value, seen = new Set()) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('accessor property');
     }
-    result = '{' + keys.map(key => JSON.stringify(key) + ':' + canonical(value[key], seen)).join(',') + '}';
+    result = '{' + keys.map(key => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return JSON.stringify(key) + ':' + canonical(descriptor.value, seen);
+    }).join(',') + '}';
   }
   seen.delete(value);
   return result;
@@ -46,8 +49,12 @@ function freezeDeep(value) {
 }
 
 function validateWorkUnit(input) {
-  if (!object(input)) return {ok:false, reason:'envelope_not_object'};
-  try { canonical(input); } catch { return {ok:false, reason:'non_canonical_envelope'}; }
+  let serialized;
+  try {
+    if (!object(input)) return {ok:false, reason:'envelope_not_object'};
+    serialized = canonical(input);
+    input = JSON.parse(serialized);
+  } catch { return {ok:false, reason:'non_canonical_envelope'}; }
   if (Object.keys(input).some(key => !KEYS.has(key))) return {ok:false, reason:'unknown_field'};
   if (input.schema_version !== 1) return {ok:false, reason:'unsupported_schema'};
   for (const key of ['work_unit_id','tenant_id','purpose','idempotency_key'])
@@ -83,7 +90,7 @@ function validateWorkUnit(input) {
   for (const ref of input.context_refs)
     if (!object(ref) || !nonEmpty(ref.ref_id) || ref.tenant_id !== input.tenant_id ||
         !nonEmpty(ref.owner) || !nonEmpty(ref.scope)) return {ok:false, reason:'invalid_context_ref'};
-  return {ok:true, digest:digest(input)};
+  return {ok:true, digest:createHash('sha256').update(serialized, 'utf8').digest('hex')};
 }
 
 function snapshotWorkUnit(input) {
@@ -143,6 +150,10 @@ function runWorkUnitTests() {
   const accessor={...snapshotWorkUnit(envelope).envelope};
   Object.defineProperty(accessor,'purpose',{get(){return 'forged';},enumerable:true});
   check('accessor payload rejected',!validateWorkUnit(accessor).ok);
+  const proxyTarget=JSON.parse(JSON.stringify(envelope));
+  const proxyEnvelope=new Proxy(proxyTarget,{get(target,key,receiver){if(key==='purpose')return 'proxy-substituted';if(key==='tenant_id')return 'tenant-b';return Reflect.get(target,key,receiver);}});
+  const proxySnapshot=snapshotWorkUnit(proxyEnvelope);
+  check('proxy get traps cannot substitute validated snapshot data',proxySnapshot.ok&&proxySnapshot.envelope.purpose==='prepare draft'&&proxySnapshot.envelope.tenant_id==='tenant-a');
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
