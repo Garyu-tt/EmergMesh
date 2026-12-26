@@ -323,6 +323,25 @@ class SessionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             session.acknowledge_playback(playback, played_monotonic=100.4, evidence="duplicate")
 
+    def test_playback_ack_rejects_boolean_and_nonfinite_timestamps_atomically(self):
+        session = self.translated()
+        request = session.submit(frame())
+        session.accept_output(request, frame(), final=True)
+        playback = session.pop_playback()
+        self.now[0] = 101.0
+        for timestamp in (True, False, float("nan"), float("inf"), float("-inf")):
+            with self.subTest(timestamp=timestamp):
+                with self.assertRaises(ValueError):
+                    session.acknowledge_playback(
+                        playback, played_monotonic=timestamp,
+                        evidence="synthetic invalid timestamp")
+                self.assertEqual(session.snapshot()["playback_acknowledgements"], 0)
+        accepted = session.acknowledge_playback(
+            playback, played_monotonic=100.5,
+            evidence="synthetic monotonic clock")
+        self.assertAlmostEqual(accepted["onset_to_playback_ms"], 500)
+        self.assertEqual(session.snapshot()["playback_acknowledgements"], 1)
+
     def test_queued_output_without_ack_is_not_an_end_to_end_measurement(self):
         session = self.translated()
         request = session.submit(frame())
