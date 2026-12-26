@@ -5,7 +5,7 @@ on:
   push:
     branches:
       - main
-      - architecture/r03-simulator
+      - architecture/r03-simulator\n      - chat/auto11-20261226-workunit-json-limit-regressions
 
 permissions:
   contents: read
