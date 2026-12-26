@@ -289,6 +289,22 @@ export function runTaskLeaseTests() {
   invalidClockLeavesStateUnchanged('complete',(s,id)=>{
     const lease=s.acquire(id,'worker-invalid',0); return s.start(id,lease.token).token;
   },(s,id,token)=>s.complete(id,token,[]),'running');
+  let retryClockValue=100;
+  const retryClockStore=createTaskLeaseStore({clock:()=>retryClockValue,leaseMs:10});
+  retryClockStore.enqueue({...base,workUnitId:'wu-invalid-retry-clock'});
+  const retryLease=retryClockStore.acquire('wu-invalid-retry-clock','worker-retry-clock',0);
+  retryClockValue=110;
+  const retryExpired=retryClockStore.expire('wu-invalid-retry-clock');
+  const retryBefore=retryClockStore.inspect('wu-invalid-retry-clock');
+  retryClockValue=NaN;
+  let retryClockRejected=false;
+  try { retryClockStore.reconcileRetry('wu-invalid-retry-clock',retryExpired.lease.stateRevision,'no_effect',true); }
+  catch (error) { retryClockRejected=error instanceof RangeError; }
+  const retryAfter=retryClockStore.inspect('wu-invalid-retry-clock');
+  tests.push(['invalid clock rejects retry reconciliation without mutation',
+    retryClockRejected && retryAfter.state===retryBefore.state &&
+    retryAfter.stateRevision===retryBefore.stateRevision &&
+    retryAfter.receipts.length===retryBefore.receipts.length && retryLease.ok]);
   let clockCalls=0;
   const clockStore=createTaskLeaseStore({clock:()=>{clockCalls++;return 100;}});
   clockStore.enqueue({...base,workUnitId:'wu-clock'});
