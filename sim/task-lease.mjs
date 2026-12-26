@@ -349,6 +349,15 @@ export function runTaskLeaseTests() {
   const bounded=boundedStore.acquire('wu-safe-expiry','worker-safe',0);
   tests.push(['lease expiry arithmetic remains within safe integer deadline',
     bounded.ok&&bounded.lease.expiresAt===Number.MAX_SAFE_INTEGER&&Number.isSafeInteger(bounded.lease.expiresAt)]);
+  let renewalNow=Number.MAX_SAFE_INTEGER-15;
+  const renewalBoundaryStore=createTaskLeaseStore({clock:()=>renewalNow,leaseMs:10});
+  renewalBoundaryStore.enqueue({...base,workUnitId:'wu-safe-renewal',deadline:Number.MAX_SAFE_INTEGER});
+  const renewalInitial=renewalBoundaryStore.acquire('wu-safe-renewal','worker-safe-renewal',0);
+  renewalNow=Number.MAX_SAFE_INTEGER-6;
+  const renewalBoundary=renewalBoundaryStore.renew('wu-safe-renewal',renewalInitial.token,renewalInitial.lease.expiresAt);
+  tests.push(['renewal near safe integer limit remains bounded and safe',
+    renewalInitial.ok&&renewalBoundary.ok&&renewalBoundary.lease.expiresAt===Number.MAX_SAFE_INTEGER-1&&
+    Number.isSafeInteger(renewalBoundary.lease.expiresAt)]);
   now=120;
   const uncertain = store.expire('wu-3');
   tests.push(['exact lease deadline expires',uncertain.ok&&uncertain.lease.state==='expired']);
