@@ -45,6 +45,16 @@ function runMembershipTests(){
  check("array capacity record rejected",invite(p,"ticket-array-capacity",["compute"],100)&&!join(p,{...req(30),invite:"ticket-array-capacity",capacity:arrayCapacity},1));
  check("class capacity record rejected",invite(p,"ticket-class-capacity",["compute"],100)&&!join(p,{...req(31),invite:"ticket-class-capacity",capacity:classCapacity},1));
  check("null-prototype capacity record accepted",invite(p,"ticket-null-proto-capacity",["compute"],100)&&join(p,{...req(32),invite:"ticket-null-proto-capacity",capacity:Object.assign(Object.create(null),{ram:16,cpu:8,disk:100,gpu:0})},1));
+ const invalidCapacities=[
+  ["negative capacity",{ram:-1,cpu:8,disk:100,gpu:0}],
+  ["infinite capacity",{ram:Infinity,cpu:8,disk:100,gpu:0}],
+  ["string capacity",{ram:"16",cpu:8,disk:100,gpu:0}],
+  ["missing capacity field",{ram:16,cpu:8,disk:100}],
+ ];
+ for(const [label,capacity] of invalidCapacities){
+  const ticket="ticket-"+label.replaceAll(" ","-");
+  check(label+" rejected without consuming invite",invite(p,ticket,["compute"],100)&&!join(p,{...req(33),invite:ticket,id:"node-"+ticket,capacity},1)&&p.invites.find(i=>i.id===ticket).used===false);
+ }
  check("single node bootstrap",add(0)&&poolHealth(p).nodes===1);
  check("single node workload",schedule(p,w(0))==="node-0");
  check("single node HA not promised",poolHealth(p).controlRedundancy==="not_guaranteed");
