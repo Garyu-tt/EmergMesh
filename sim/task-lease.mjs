@@ -240,6 +240,22 @@ export function runTaskLeaseTests() {
     passportRevision:1,grantId:'grant-a',policyRevision:4,deadline:100,maxAttempts:3};
   // Use a deadline beyond the injected current time.
   base.deadline=1000;
+  let enqueueGetterCalled=false;
+  const accessorInput={...base,workUnitId:'wu-accessor'};
+  Object.defineProperty(accessorInput,'tenantId',{enumerable:true,get(){enqueueGetterCalled=true;throw new Error('tenant getter executed');}});
+  const hostileInputStore=createTaskLeaseStore({clock:()=>now,leaseMs:10});
+  let accessorRejected=false;
+  try { hostileInputStore.enqueue(accessorInput); } catch (error) { accessorRejected=error instanceof TypeError; }
+  tests.push(['enqueue rejects accessor descriptors without invoking getters',accessorRejected&&!enqueueGetterCalled]);
+  let enqueueGetTrapCalled=false;
+  const proxyInput=new Proxy({...base,workUnitId:'wu-proxy'}, {get(){enqueueGetTrapCalled=true;throw new Error('get trap executed');}});
+  const proxyInputStore=createTaskLeaseStore({clock:()=>now,leaseMs:10});
+  let proxyAccepted=true;
+  try { proxyInputStore.enqueue(proxyInput); } catch { proxyAccepted=false; }
+  tests.push(['enqueue snapshots proxy own data descriptors without get traps',proxyAccepted&&!enqueueGetTrapCalled]);
+  let extraKeyRejected=false;
+  try { hostileInputStore.enqueue({...base,workUnitId:'wu-extra',unexpected:true}); } catch (error) { extraKeyRejected=error instanceof TypeError; }
+  tests.push(['enqueue rejects undeclared descriptor fields',extraKeyRejected]);
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
