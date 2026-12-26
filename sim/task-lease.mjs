@@ -140,13 +140,16 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function acquire(id, holderId, expectedRevision) {
     const r = current(id);
+    if (typeof holderId !== 'string' || !holderId.trim())
+      return {ok:false,reason:'invalid_holder'};
+    if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
+      return {ok:false,reason:'stale_revision'};
     const now = readNow();
     if (r.stateRevision !== expectedRevision) return {ok:false, reason:'stale_revision'};
     if (!['queued','retry_wait'].includes(r.state)) return {ok:false, reason:'not_queued'};
     if (now >= r.deadline) return {ok:false, reason:'deadline_expired'};
     if (r.attempt >= r.maxAttempts) return {ok:false, reason:'attempts_exhausted'};
     if (!authorized(r, 'acquire')) { r.state='denied'; r.stateRevision++; return {ok:false,reason:'denied'}; }
-    if (typeof holderId !== 'string' || !holderId.trim()) return {ok:false,reason:'invalid_holder'};
     r.attempt++;
     r.fencingToken++;
     r.leaseId = 'lease-' + (++leaseSequence);
@@ -331,6 +334,27 @@ export function runTaskLeaseTests() {
   let revokedEnqueueRejected=false;
   try { store.enqueue(revokedEnqueuePair.proxy); } catch (error) { revokedEnqueueRejected=error instanceof TypeError; }
   tests.push(['enqueue rejects revoked Proxy without leaking reflection exception',revokedEnqueueRejected]);
+  const acquireInputClockCalls = {clock:0, authorize:0};
+  const acquireInputStore = createTaskLeaseStore({
+    clock:()=>{acquireInputClockCalls.clock++;return now;},
+    authorize:()=>{acquireInputClockCalls.authorize++;return true;}
+  });
+  acquireInputStore.enqueue({...base,workUnitId:'wu-invalid-acquire-input'});
+  acquireInputClockCalls.clock=0;
+  acquireInputClockCalls.authorize=0;
+  const acquireInputBefore=acquireInputStore.inspect('wu-invalid-acquire-input');
+  const invalidHolderResult=acquireInputStore.acquire('wu-invalid-acquire-input',{},0);
+  const invalidHolderAfter=acquireInputStore.inspect('wu-invalid-acquire-input');
+  tests.push(['acquire rejects invalid holder before clock or authorization without mutation',
+    invalidHolderResult.reason==='invalid_holder' &&
+    acquireInputClockCalls.clock===0 && acquireInputClockCalls.authorize===0 &&
+    invalidHolderAfter.state===acquireInputBefore.state &&
+    invalidHolderAfter.stateRevision===acquireInputBefore.stateRevision &&
+    invalidHolderAfter.attempt===acquireInputBefore.attempt]);
+  const invalidRevisionResult=acquireInputStore.acquire('wu-invalid-acquire-input','worker-valid',-1);
+  tests.push(['acquire rejects invalid expected revision before clock or authorization',
+    invalidRevisionResult.reason==='stale_revision' &&
+    acquireInputClockCalls.clock===0 && acquireInputClockCalls.authorize===0]);
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
