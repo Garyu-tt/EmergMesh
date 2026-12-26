@@ -2,7 +2,7 @@ function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters
 
 function validIdentifier(value){return typeof value==="string"&&value.trim().length>0}
 
-function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
+function validCapacity(c){if(!c||typeof c!=="object"||Array.isArray(c))return false;const proto=Object.getPrototypeOf(c);return (proto===Object.prototype||proto===null)&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
 
 function invite(p,id,roles,expires){if(!p.quorum||!validIdentifier(id)||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(validIdentifier)||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
@@ -40,6 +40,11 @@ function runMembershipTests(){
  const req=(i,role="compute",gpu=0)=>({invite:"ticket-"+i,id:"node-"+i,identity:"key-"+i,domain:"domain-"+i,capacity:{ram:16,cpu:8,disk:100,gpu},capabilities:gpu?["kvm","cuda"]:["kvm"],compatible:true,identityVerified:true});
  const add=(i,role="compute",gpu=0)=>invite(p,"ticket-"+i,[role],100)&&join(p,req(i,role,gpu),1)&&ready(p,"node-"+i,{checksPassed:true,identity:"key-"+i});
  const w=(i,role="compute",gpu=0)=>({id:"work-"+i,role,requires:gpu?["cuda"]:["kvm"],resources:{ram:4,cpu:2,disk:10,gpu}});
+ const arrayCapacity=[];Object.assign(arrayCapacity,{ram:16,cpu:8,disk:100,gpu:0});
+ const classCapacity=Object.assign(new (class Capacity {})(),{ram:16,cpu:8,disk:100,gpu:0});
+ check("array capacity record rejected",invite(p,"ticket-array-capacity",["compute"],100)&&!join(p,{...req(30),invite:"ticket-array-capacity",capacity:arrayCapacity},1));
+ check("class capacity record rejected",invite(p,"ticket-class-capacity",["compute"],100)&&!join(p,{...req(31),invite:"ticket-class-capacity",capacity:classCapacity},1));
+ check("null-prototype capacity record accepted",invite(p,"ticket-null-proto-capacity",["compute"],100)&&join(p,{...req(32),invite:"ticket-null-proto-capacity",capacity:Object.assign(Object.create(null),{ram:16,cpu:8,disk:100,gpu:0})},1));
  check("single node bootstrap",add(0)&&poolHealth(p).nodes===1);
  check("single node workload",schedule(p,w(0))==="node-0");
  check("single node HA not promised",poolHealth(p).controlRedundancy==="not_guaranteed");
