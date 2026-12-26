@@ -150,7 +150,8 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function commitReceipt(id, supplied, capabilityRequestId, receiptId) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
-    if (r.state!=='running' || clock()>=r.expiresAt || clock()>=r.deadline)
+    const now = clock();
+    if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
     if (!authorized(r,'effect')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const key=stableIdempotencyKey(r.workUnitId,capabilityRequestId);
@@ -164,7 +165,8 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
-    if (r.state!=='running' || clock()>=r.expiresAt || clock()>=r.deadline)
+    const now = clock();
+    if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
     if (!Array.isArray(requiredCapabilityRequestIds) ||
         requiredCapabilityRequestIds.some(x=>typeof x!=='string' || !x.trim()))
@@ -262,6 +264,23 @@ export function runTaskLeaseTests() {
   const transitionLease=transitionClockStore.acquire('wu-clock-transition','worker-clock',0);
   const transitionStarted=transitionClockStore.start('wu-clock-transition',transitionLease.token);
   tests.push(['transition samples clock once at lease boundary',transitionStarted.ok&&transitionClockCalls===3]);
+  const receiptTimes=[100,100,100,109,111];
+  let receiptClockCalls=0;
+  const receiptClockStore=createTaskLeaseStore({clock:()=>receiptTimes[receiptClockCalls++] ?? 111,leaseMs:10});
+  receiptClockStore.enqueue({...base,workUnitId:'wu-clock-receipt'});
+  const receiptLease=receiptClockStore.acquire('wu-clock-receipt','worker-receipt',0);
+  const receiptStarted=receiptClockStore.start('wu-clock-receipt',receiptLease.token);
+  const clockReceipt=receiptClockStore.commitReceipt('wu-clock-receipt',receiptStarted.token,'cap-clock','receipt-clock');
+  tests.push(['commitReceipt samples clock once at lease boundary',clockReceipt.ok&&receiptClockCalls===4]);
+  const completionTimes=[100,100,100,100,109,111];
+  let completionClockCalls=0;
+  const completionClockStore=createTaskLeaseStore({clock:()=>completionTimes[completionClockCalls++] ?? 111,leaseMs:10});
+  completionClockStore.enqueue({...base,workUnitId:'wu-clock-complete'});
+  const completionLease=completionClockStore.acquire('wu-clock-complete','worker-complete',0);
+  const completionStarted=completionClockStore.start('wu-clock-complete',completionLease.token);
+  const completionReceipt=completionClockStore.commitReceipt('wu-clock-complete',completionStarted.token,'cap-complete','receipt-complete');
+  const clockCompleted=completionClockStore.complete('wu-clock-complete',completionReceipt.token,[]);
+  tests.push(['complete samples clock once at lease boundary',clockCompleted.ok&&completionClockCalls===5]);
   const raced=store.acquire('wu-1','worker-b',0);
   tests.push(['second acquire loses CAS race',!raced.ok&&raced.reason==='stale_revision']);
   let tokenGetterCalled=false;
