@@ -28,6 +28,30 @@ function sameTuple(record, token) {
   }
 }
 
+function ownReconciliationReceipt(input) {
+  if (!input || typeof input !== 'object') return null;
+  try {
+    if (Array.isArray(input)) return null;
+    const prototype = Object.getPrototypeOf(input);
+    if (prototype !== Object.prototype && prototype !== null) return null;
+    const keys = ['capabilityRequestId', 'receiptId'];
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    const actualKeys = Reflect.ownKeys(descriptors);
+    if (actualKeys.length !== keys.length || keys.some(key => !actualKeys.includes(key))) return null;
+    const result = Object.create(null);
+    for (const key of keys) {
+      const descriptor = descriptors[key];
+      if (!descriptor || descriptor.enumerable !== true ||
+          !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
+          typeof descriptor.value !== 'string' || !descriptor.value.trim()) return null;
+      result[key] = descriptor.value;
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 function ownDataInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   try {
@@ -213,13 +237,11 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (outcome!=='no_effect' && outcome!=='effect_confirmed')
       return {ok:false,reason:'uncertain_outcome'};
     if (outcome==='effect_confirmed') {
-      if (!reconciliation || typeof reconciliation.capabilityRequestId!=='string' ||
-          !reconciliation.capabilityRequestId.trim() || typeof reconciliation.receiptId!=='string' ||
-          !reconciliation.receiptId.trim())
-        return {ok:false,reason:'verified_receipt_required'};
-      const key=stableIdempotencyKey(r.workUnitId,reconciliation.capabilityRequestId);
+      const receipt = ownReconciliationReceipt(reconciliation);
+      if (!receipt) return {ok:false,reason:'verified_receipt_required'};
+      const key=stableIdempotencyKey(r.workUnitId,receipt.capabilityRequestId);
       if (r.receipts.some(x=>x.key===key)) return {ok:false,reason:'duplicate_effect'};
-      r.receipts.push(Object.freeze({key,receiptId:reconciliation.receiptId}));
+      r.receipts.push(Object.freeze({key,receiptId:receipt.receiptId}));
       r.state='succeeded'; r.stateRevision++;
       return {ok:true,lease:snapshot(r)};
     }
@@ -402,5 +424,32 @@ export function runTaskLeaseTests() {
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
   const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
   tests.push(['running task succeeds after verified receipts',fifthDone.ok&&fifthDone.lease.state==='succeeded']);
+  store.enqueue({...base,workUnitId:'wu-reconcile-accessor'});
+  const reconcileAccessorLease=store.acquire('wu-reconcile-accessor','worker-reconcile-accessor',0);
+  store.start('wu-reconcile-accessor',reconcileAccessorLease.token);
+  now=160;
+  const reconcileAccessorExpired=store.expire('wu-reconcile-accessor');
+  let reconcileGetterCalled=false;
+  const reconcileAccessor={};
+  Object.defineProperty(reconcileAccessor,'capabilityRequestId',{enumerable:true,get(){reconcileGetterCalled=true;throw new Error('receipt getter executed');}});
+  Object.defineProperty(reconcileAccessor,'receiptId',{enumerable:true,value:'receipt-accessor'});
+  const reconcileBefore=store.inspect('wu-reconcile-accessor');
+  const reconcileAccessorResult=store.reconcileRetry('wu-reconcile-accessor',reconcileAccessorExpired.lease.stateRevision,'effect_confirmed',false,reconcileAccessor);
+  const reconcileAfter=store.inspect('wu-reconcile-accessor');
+  tests.push(['reconciliation receipt accessor is rejected without invocation or mutation',
+    !reconcileAccessorResult.ok&&reconcileAccessorResult.reason==='verified_receipt_required'&&!reconcileGetterCalled&&
+    reconcileAfter.state===reconcileBefore.state&&reconcileAfter.stateRevision===reconcileBefore.stateRevision&&
+    reconcileAfter.receipts.length===reconcileBefore.receipts.length]);
+  const reconcileProxy=new Proxy({capabilityRequestId:'cap-proxy',receiptId:'receipt-proxy'},{ownKeys(){throw new Error('receipt ownKeys trap executed');}});
+  const reconcileProxyResult=store.reconcileRetry('wu-reconcile-accessor',reconcileBefore.stateRevision,'effect_confirmed',false,reconcileProxy);
+  tests.push(['reconciliation receipt Proxy trap fails closed without mutation',
+    !reconcileProxyResult.ok&&reconcileProxyResult.reason==='verified_receipt_required'&&
+    store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
+  const revokedReceiptPair=Proxy.revocable({capabilityRequestId:'cap-revoked',receiptId:'receipt-revoked'},{});
+  revokedReceiptPair.revoke();
+  const revokedReceiptResult=store.reconcileRetry('wu-reconcile-accessor',reconcileBefore.stateRevision,'effect_confirmed',false,revokedReceiptPair.proxy);
+  tests.push(['revoked reconciliation receipt Proxy fails closed without mutation',
+    !revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required'&&
+    store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
