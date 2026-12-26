@@ -303,6 +303,57 @@ export function runTaskLeaseTests() {
   const retryAfter=retryClockStore.inspect('wu-invalid-retry-clock');
   tests.push(['invalid clock rejects retry reconciliation without mutation',
     retryClockRejected && JSON.stringify(retryAfter)===JSON.stringify(retryBefore) && retryLease.ok]);
+  // A thrown clock must preserve the complete detached lease snapshot.
+  function throwingClockLeavesStateUnchanged(label, prepare, operation) {
+    let now = 100;
+    let shouldThrow = false;
+    const failure = new Error('injected clock failure');
+    const guardedStore = createTaskLeaseStore({
+      clock: () => { if (shouldThrow) throw failure; return now; },
+      leaseMs: 10
+    });
+    const id = 'wu-throwing-clock-' + label;
+    guardedStore.enqueue({...base, workUnitId:id});
+    const prepared = prepare(guardedStore, id, value => { now = value; });
+    const before = guardedStore.inspect(id);
+    shouldThrow = true;
+    let sameFailure = false;
+    try { operation(guardedStore, id, prepared); }
+    catch (error) { sameFailure = error === failure; }
+    const after = guardedStore.inspect(id);
+    tests.push(['throwing clock preserves complete lease snapshot during '+label,
+      sameFailure && JSON.stringify(after) === JSON.stringify(before)]);
+  }
+  throwingClockLeavesStateUnchanged('acquire',()=>null,(s,id)=>s.acquire(id,'worker-throw',0));
+  throwingClockLeavesStateUnchanged('start',(s,id)=>s.acquire(id,'worker-throw',0).token,
+    (s,id,token)=>s.start(id,token));
+  throwingClockLeavesStateUnchanged('renew',(s,id)=>s.acquire(id,'worker-throw',0).token,
+    (s,id,token)=>s.renew(id,token,110));
+  throwingClockLeavesStateUnchanged('expire',(s,id)=>s.acquire(id,'worker-throw',0).token,
+    (s,id)=>s.expire(id));
+  throwingClockLeavesStateUnchanged('commitReceipt',(s,id)=> {
+    const lease=s.acquire(id,'worker-throw',0); return s.start(id,lease.token).token;
+  },(s,id,token)=>s.commitReceipt(id,token,'cap-throw','receipt-throw'));
+  throwingClockLeavesStateUnchanged('complete',(s,id)=> {
+    const lease=s.acquire(id,'worker-throw',0); return s.start(id,lease.token).token;
+  },(s,id,token)=>s.complete(id,token,[]));
+  throwingClockLeavesStateUnchanged('reconcileRetry',(s,id,setNow)=> {
+    s.acquire(id,'worker-throw',0); setNow(110); return s.expire(id).lease;
+  },(s,id,lease)=>s.reconcileRetry(id,lease.stateRevision,'no_effect',true));
+  let enqueueClockThrows = true;
+  const enqueueFailure = new Error('enqueue clock failure');
+  const enqueueThrowStore = createTaskLeaseStore({
+    clock:()=>{ if (enqueueClockThrows) throw enqueueFailure; return 100; }
+  });
+  let enqueueSameFailure = false;
+  try { enqueueThrowStore.enqueue({...base,workUnitId:'wu-enqueue-clock-throw'}); }
+  catch (error) { enqueueSameFailure = error === enqueueFailure; }
+  enqueueClockThrows = false;
+  let enqueueRetrySucceeded = false;
+  try { enqueueRetrySucceeded = enqueueThrowStore.enqueue({...base,workUnitId:'wu-enqueue-clock-throw'}).stateRevision === 0; }
+  catch {}
+  tests.push(['throwing enqueue clock leaves identifier available for clean retry',
+    enqueueSameFailure && enqueueRetrySucceeded]);
   let clockCalls=0;
   const clockStore=createTaskLeaseStore({clock:()=>{clockCalls++;return 100;}});
   clockStore.enqueue({...base,workUnitId:'wu-clock'});
