@@ -245,6 +245,21 @@ export function runTaskLeaseTests() {
   const confirmed=store.reconcileRetry('wu-4',fourthExpired.lease.stateRevision,'effect_confirmed',false,
     {capabilityRequestId:'cap-4',receiptId:'provider-receipt-4'});
   tests.push(['reconciled effect succeeds only with durable receipt',confirmed.ok&&confirmed.lease.state==='succeeded'&&confirmed.lease.receipts.length===1]);
+  store.enqueue({...base,workUnitId:'wu-6'});
+  const sixth=store.acquire('wu-6','worker-f',0);
+  const sixthStart=store.start('wu-6',sixth.token);
+  allowed=false;
+  const revokedEffect=store.commitReceipt('wu-6',sixthStart.token,'cap-6','receipt-6');
+  tests.push(['mid-task revocation blocks the next effect',!revokedEffect.ok&&revokedEffect.reason==='denied'&&store.inspect('wu-6').state==='denied']);
+  allowed=true;
+  store.enqueue({...base,workUnitId:'wu-7'});
+  const seventh=store.acquire('wu-7','worker-g',0);
+  now=145;
+  const renewed=store.renew('wu-7',seventh.token,seventh.lease.expiresAt);
+  tests.push(['live lease renews with compare-and-swap revision',renewed.ok&&renewed.lease.expiresAt===155]);
+  tests.push(['pre-renewal token is fenced out',!store.start('wu-7',seventh.token).ok]);
+  const afterRenewStart=store.start('wu-7',renewed.token);
+  tests.push(['renewed token can start work',afterRenewStart.ok]);
   let threw=false;
   try { stableIdempotencyKey('', 'cap'); } catch { threw=true; }
   tests.push(['invalid effect identity rejected',threw]);
