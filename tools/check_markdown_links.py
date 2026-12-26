@@ -3,6 +3,7 @@
 """Check repository-local Markdown links without accessing the network."""
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -14,9 +15,24 @@ LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors: list[str] = []
-    for source in sorted(root.rglob("*.md")):
-        if ".git" in source.parts:
-            continue
+    sources: list[Path] = []
+    for current, directories, files in os.walk(root, topdown=True, followlinks=False):
+        current_path = Path(current)
+        kept_directories = []
+        for name in sorted(directories):
+            directory = current_path / name
+            if name == ".git":
+                continue
+            if directory.is_symlink():
+                errors.append(f"{directory.relative_to(root)}: symlinked directory is not scanned")
+                continue
+            kept_directories.append(name)
+        directories[:] = kept_directories
+        for name in sorted(files):
+            source = current_path / name
+            if source.suffix.lower() == ".md":
+                sources.append(source)
+    for source in sorted(sources):
         relative_source = source.relative_to(root)
         if source.is_symlink():
             errors.append(f"{relative_source}: symlinked Markdown source is not scanned")
