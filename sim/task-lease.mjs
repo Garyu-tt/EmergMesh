@@ -187,6 +187,9 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function commitReceipt(id, supplied, capabilityRequestId, receiptId) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    if (typeof capabilityRequestId !== 'string' || !capabilityRequestId.trim() ||
+        typeof receiptId !== 'string' || !receiptId.trim())
+      return {ok:false,reason:'invalid_receipt'};
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
@@ -503,6 +506,20 @@ export function runTaskLeaseTests() {
     afterClockInput.stateRevision===beforeClockInput.stateRevision &&
     afterClockInput.receipts.length===beforeClockInput.receipts.length]);
 
+  let malformedReceiptClockCalls=0;
+  const malformedReceiptStore=createTaskLeaseStore({clock:()=>{malformedReceiptClockCalls++;return 100;},leaseMs:10});
+  malformedReceiptStore.enqueue({...base,workUnitId:'wu-malformed-receipt'});
+  const malformedReceiptLease=malformedReceiptStore.acquire('wu-malformed-receipt','worker-malformed',0);
+  const malformedReceiptStarted=malformedReceiptStore.start('wu-malformed-receipt',malformedReceiptLease.token);
+  malformedReceiptClockCalls=0;
+  const malformedReceiptBefore=malformedReceiptStore.inspect('wu-malformed-receipt');
+  const malformedReceiptResult=malformedReceiptStore.commitReceipt('wu-malformed-receipt',malformedReceiptStarted.token,{},'receipt');
+  const malformedReceiptAfter=malformedReceiptStore.inspect('wu-malformed-receipt');
+  tests.push(['commitReceipt rejects malformed identity before reading clock',
+    malformedReceiptResult.reason==='invalid_receipt' && malformedReceiptClockCalls===0 &&
+    malformedReceiptAfter.state===malformedReceiptBefore.state &&
+    malformedReceiptAfter.stateRevision===malformedReceiptBefore.stateRevision &&
+    malformedReceiptAfter.receipts.length===malformedReceiptBefore.receipts.length]);
   const completionBeforeHostileInput=store.inspect('wu-5');
   const revokedRequiredPair=Proxy.revocable(['cap-5'], {});
   revokedRequiredPair.revoke();
