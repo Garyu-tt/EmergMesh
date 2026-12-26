@@ -29,8 +29,9 @@ function sameTuple(record, token) {
 }
 
 function ownReconciliationReceipt(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  if (!input || typeof input !== 'object') return null;
   try {
+    if (Array.isArray(input)) return null;
     const prototype = Object.getPrototypeOf(input);
     if (prototype !== Object.prototype && prototype !== null) return null;
     const keys = ['capabilityRequestId', 'receiptId'];
@@ -443,6 +444,12 @@ export function runTaskLeaseTests() {
   const reconcileProxyResult=store.reconcileRetry('wu-reconcile-accessor',reconcileBefore.stateRevision,'effect_confirmed',false,reconcileProxy);
   tests.push(['reconciliation receipt Proxy trap fails closed without mutation',
     !reconcileProxyResult.ok&&reconcileProxyResult.reason==='verified_receipt_required'&&
+    store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
+  const revokedReceiptPair=Proxy.revocable({capabilityRequestId:'cap-revoked',receiptId:'receipt-revoked'},{});
+  revokedReceiptPair.revoke();
+  const revokedReceiptResult=store.reconcileRetry('wu-reconcile-accessor',reconcileBefore.stateRevision,'effect_confirmed',false,revokedReceiptPair.proxy);
+  tests.push(['revoked reconciliation receipt Proxy fails closed without mutation',
+    !revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required'&&
     store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
