@@ -52,7 +52,7 @@ function ownReconciliationReceipt(input) {
   }
 }
 
-function ownStringArray(input, maximumLength = 64) {
+function ownStringArray(input, maximumLength = 4096) {
   try {
     if (!Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype) return null;
     const descriptors = Object.getOwnPropertyDescriptors(input);
@@ -509,7 +509,7 @@ export function runTaskLeaseTests() {
   const requiredArrayStart=store.start('wu-required-array',requiredArrayLease.token);
   const requiredArrayBefore=store.inspect('wu-required-array');
   const sparseRequired = new Array(1);
-  const oversizedRequired = new Array(65).fill('cap');
+  const oversizedRequired = new Array(4097).fill('cap');
   let requiredGetterCalled = false;
   const accessorRequired = ['cap'];
   Object.defineProperty(accessorRequired, '0', {enumerable:true,get(){requiredGetterCalled=true;throw new Error('required effect getter executed');}});
