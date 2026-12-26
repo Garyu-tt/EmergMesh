@@ -68,7 +68,10 @@ function runMembershipTests(){
  const allowlist=["prod-1"],domainWork={id:"domain-bound",role:"compute",requires:["kvm"],resources:{ram:1,cpu:1,disk:1,gpu:0},allowedDomains:allowlist};
  check("domain allowlist schedules exact domain",schedule(domains,domainWork)==="prod-a");
  allowlist[0]="prod-10";
- check("scheduled domain allowlist is immutable snapshot",domains.workloads[0].allowedDomains[0]==="prod-1"&&!move(domains,"domain-bound","prod-b",{workload:"domain-bound",source:"prod-a",epoch:1,sourceStopped:true,stateVerified:true}));
+ domainWork.resources.ram=999;
+ domainWork.requires[0]="cuda";
+ check("scheduled workload snapshots all caller-owned constraints",domains.workloads[0].allowedDomains[0]==="prod-1"&&domains.workloads[0].resources.ram===1&&domains.workloads[0].requires[0]==="kvm");
+ check("snapshot prevents caller mutation from changing migration eligibility",!move(domains,"domain-bound","prod-b",{workload:"domain-bound",source:"prod-a",epoch:1,sourceStopped:true,stateVerified:true}));
  const invalidDomainWork={id:"domain-substring",role:"compute",requires:["kvm"],resources:{ram:1,cpu:1,disk:1,gpu:0},allowedDomains:"prod-10"};
  check("string domain allowlist rejected instead of substring match",schedule(domains,invalidDomainWork)===null);
  const malformedDomainWork={id:"domain-malformed",role:"compute",requires:["kvm"],resources:{ram:1,cpu:1,disk:1,gpu:0},allowedDomains:["prod-1",7]};
