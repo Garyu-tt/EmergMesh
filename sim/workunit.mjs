@@ -12,13 +12,23 @@ function canonical(value, seen = new Set()) {
   seen.add(value);
   let result;
   if (Array.isArray(value)) {
+    // Array length is an own, non-enumerable data property. Read its
+    // descriptor once rather than trusting a Proxy get trap for .length.
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    if (!lengthDescriptor || !Object.hasOwn(lengthDescriptor, 'value') ||
+        !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0)
+      throw new TypeError('invalid array length descriptor');
+    const length = lengthDescriptor.value;
     const keys = Reflect.ownKeys(value);
-    if (keys.some(key => typeof key === 'symbol' || (key !== 'length' && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length))))
+    if (!keys.includes('length') || keys.length !== length + 1 || keys.some(key =>
+      typeof key === 'symbol' ||
+      (key !== 'length' && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= length))))
       throw new TypeError('array has non-index properties');
     const items = [];
-    for (let index = 0; index < value.length; index++) {
+    for (let index = 0; index < length; index++) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-      if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('sparse or accessor array');
+      if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value'))
+        throw new TypeError('sparse or accessor array');
       items.push(canonical(descriptor.value, seen));
     }
     result = '[' + items.join(',') + ']';
@@ -165,6 +175,19 @@ function runWorkUnitTests() {
   });
   const unstableCanonical=canonical(unstableProxy);
   check('proxy property descriptors are read once per snapshot',unstableCanonical===JSON.stringify({safe:'first'})&&descriptorReads===1);
+  const arrayTarget=[{safe:'array-value'}];
+  let arrayLengthGets=0;
+  const unstableArray=new Proxy(arrayTarget,{
+    get(target,key,receiver){
+      if(key==='length'){arrayLengthGets++;return 0;}
+      return Reflect.get(target,key,receiver);
+    },
+    ownKeys(){return ['0','length'];}
+  });
+  const arrayCanonical=canonical(unstableArray);
+  check('array length comes from one own data descriptor, not proxy get',arrayCanonical===JSON.stringify(arrayTarget)&&arrayLengthGets===0);
+  const sparseArray=new Array(1);
+  check('sparse arrays remain non-canonical',(()=>{try{canonical(sparseArray);return false;}catch{return true;}})());
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
