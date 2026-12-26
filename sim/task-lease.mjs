@@ -1,3 +1,30 @@
+const LEASE_INPUT_KEYS = Object.freeze([
+  'workUnitId', 'digest', 'tenantId', 'agentPassportId', 'passportRevision',
+  'grantId', 'policyRevision', 'deadline', 'maxAttempts'
+]);
+
+function snapshotLeaseInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  try {
+    const prototype = Object.getPrototypeOf(input);
+    if (prototype !== Object.prototype && prototype !== null) return null;
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    const actualKeys = Reflect.ownKeys(descriptors);
+    if (actualKeys.length !== LEASE_INPUT_KEYS.length ||
+        LEASE_INPUT_KEYS.some(key => !actualKeys.includes(key))) return null;
+    const snapshot = Object.create(null);
+    for (const key of LEASE_INPUT_KEYS) {
+      const descriptor = descriptors[key];
+      if (!descriptor || descriptor.enumerable !== true ||
+          !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+      snapshot[key] = descriptor.value;
+    }
+    return snapshot;
+  } catch {
+    return null;
+  }
+}
+
 function stableIdempotencyKey(workUnitId, capabilityRequestId) {
   if (typeof workUnitId !== 'string' || !workUnitId.trim() ||
       typeof capabilityRequestId !== 'string' || !capabilityRequestId.trim())
@@ -39,9 +66,12 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   }
 
   function enqueue(input) {
-    if (!input || typeof input !== 'object' ||
+    input = snapshotLeaseInput(input);
+    if (!input ||
         !['workUnitId','digest','tenantId','agentPassportId','grantId'].every(k =>
           typeof input[k] === 'string' && input[k].trim()) ||
+        !Number.isSafeInteger(input.passportRevision) || input.passportRevision < 0 ||
+        !Number.isSafeInteger(input.policyRevision) || input.policyRevision < 0 ||
         !Number.isSafeInteger(input.deadline) || input.deadline <= clock() ||
         !Number.isSafeInteger(input.maxAttempts) || input.maxAttempts < 1)
       throw new TypeError('invalid WorkUnit lease descriptor');
@@ -210,6 +240,22 @@ export function runTaskLeaseTests() {
     passportRevision:1,grantId:'grant-a',policyRevision:4,deadline:100,maxAttempts:3};
   // Use a deadline beyond the injected current time.
   base.deadline=1000;
+  let enqueueGetterCalled=false;
+  const accessorInput={...base,workUnitId:'wu-accessor'};
+  Object.defineProperty(accessorInput,'tenantId',{enumerable:true,get(){enqueueGetterCalled=true;throw new Error('tenant getter executed');}});
+  const hostileInputStore=createTaskLeaseStore({clock:()=>now,leaseMs:10});
+  let accessorRejected=false;
+  try { hostileInputStore.enqueue(accessorInput); } catch (error) { accessorRejected=error instanceof TypeError; }
+  tests.push(['enqueue rejects accessor descriptors without invoking getters',accessorRejected&&!enqueueGetterCalled]);
+  let enqueueGetTrapCalled=false;
+  const proxyInput=new Proxy({...base,workUnitId:'wu-proxy'}, {get(){enqueueGetTrapCalled=true;throw new Error('get trap executed');}});
+  const proxyInputStore=createTaskLeaseStore({clock:()=>now,leaseMs:10});
+  let proxyAccepted=true;
+  try { proxyInputStore.enqueue(proxyInput); } catch { proxyAccepted=false; }
+  tests.push(['enqueue snapshots proxy own data descriptors without get traps',proxyAccepted&&!enqueueGetTrapCalled]);
+  let extraKeyRejected=false;
+  try { hostileInputStore.enqueue({...base,workUnitId:'wu-extra',unexpected:true}); } catch (error) { extraKeyRejected=error instanceof TypeError; }
+  tests.push(['enqueue rejects undeclared descriptor fields',extraKeyRejected]);
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
