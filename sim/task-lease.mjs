@@ -512,6 +512,18 @@ export function runTaskLeaseTests() {
     prototypeTrapAfter.stateRevision===prototypeTrapBefore.stateRevision &&
     prototypeTrapAfter.receipts.length===prototypeTrapBefore.receipts.length]);
 
+  const nonEnumerableEffects=['cap-5'];
+  Object.defineProperty(nonEnumerableEffects,'0',{value:'cap-5',enumerable:false});
+  const beforeNonEnumerable=store.inspect('wu-5');
+  const nonEnumerableResult=store.complete('wu-5',fifthStart.token,nonEnumerableEffects);
+  const afterNonEnumerable=store.inspect('wu-5');
+  tests.push(['complete rejects non-enumerable required-effect entries without mutation',
+    nonEnumerableResult.reason==='invalid_required_effects' &&
+    afterNonEnumerable.stateRevision===beforeNonEnumerable.stateRevision &&
+    afterNonEnumerable.state===beforeNonEnumerable.state &&
+    afterNonEnumerable.receipts.length===beforeNonEnumerable.receipts.length]);
+
+
   for (const [label, handler] of [
     ['ownKeys', {ownKeys(){throw new Error('completion ownKeys trap');}}],
     ['getOwnPropertyDescriptor', {getOwnPropertyDescriptor(){throw new Error('completion descriptor trap');}}]
