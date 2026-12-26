@@ -52,6 +52,29 @@ function ownStringArray(input) {
   }
 }
 
+
+function ownReconciliationReceipt(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  try {
+    const prototype = Object.getPrototypeOf(input);
+    if (prototype !== Object.prototype && prototype !== null) return null;
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    const keys = ['capabilityRequestId', 'receiptId'];
+    const actualKeys = Reflect.ownKeys(descriptors);
+    if (actualKeys.length !== keys.length || keys.some(key => !actualKeys.includes(key))) return null;
+    const result = Object.create(null);
+    for (const key of keys) {
+      const descriptor = descriptors[key];
+      if (!descriptor || descriptor.enumerable !== true || !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
+          typeof descriptor.value !== 'string' || !descriptor.value.trim()) return null;
+      result[key] = descriptor.value;
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 function ownDataInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   try {
@@ -227,13 +250,11 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (outcome!=='no_effect' && outcome!=='effect_confirmed')
       return {ok:false,reason:'uncertain_outcome'};
     if (outcome==='effect_confirmed') {
-      if (!reconciliation || typeof reconciliation.capabilityRequestId!=='string' ||
-          !reconciliation.capabilityRequestId.trim() || typeof reconciliation.receiptId!=='string' ||
-          !reconciliation.receiptId.trim())
-        return {ok:false,reason:'verified_receipt_required'};
-      const key=stableIdempotencyKey(r.workUnitId,reconciliation.capabilityRequestId);
+      const receipt = ownReconciliationReceipt(reconciliation);
+      if (!receipt) return {ok:false,reason:'verified_receipt_required'};
+      const key=stableIdempotencyKey(r.workUnitId,receipt.capabilityRequestId);
       if (r.receipts.some(x=>x.key===key)) return {ok:false,reason:'duplicate_effect'};
-      r.receipts.push(Object.freeze({key,receiptId:reconciliation.receiptId}));
+      r.receipts.push(Object.freeze({key,receiptId:receipt.receiptId}));
       r.state='succeeded'; r.stateRevision++;
       return {ok:true,lease:snapshot(r)};
     }
@@ -370,6 +391,19 @@ export function runTaskLeaseTests() {
   const confirmed=store.reconcileRetry('wu-4',fourthExpired.lease.stateRevision,'effect_confirmed',false,
     {capabilityRequestId:'cap-4',receiptId:'provider-receipt-4'});
   tests.push(['reconciled effect succeeds only with durable receipt',confirmed.ok&&confirmed.lease.state==='succeeded'&&confirmed.lease.receipts.length===1]);
+  store.enqueue({...base,workUnitId:'wu-7'});
+  const seventh=store.acquire('wu-7','worker-g',0);
+  store.start('wu-7',seventh.token);
+  now=150;
+  const seventhExpired=store.expire('wu-7');
+  let reconciliationGetterCalled=false;
+  const accessorReceipt={capabilityRequestId:'cap-7'};
+  Object.defineProperty(accessorReceipt,'receiptId',{enumerable:true,get(){reconciliationGetterCalled=true;throw new Error('receipt getter executed');}});
+  const accessorReceiptResult=store.reconcileRetry('wu-7',seventhExpired.lease.stateRevision,'effect_confirmed',false,accessorReceipt);
+  tests.push(['reconciliation rejects accessor receipt without invoking getter',!accessorReceiptResult.ok&&accessorReceiptResult.reason==='verified_receipt_required'&&!reconciliationGetterCalled]);
+  const hostileReceipt=new Proxy({capabilityRequestId:'cap-7',receiptId:'provider-7'},{ownKeys(){throw new Error('receipt ownKeys trap executed');}});
+  const hostileReceiptResult=store.reconcileRetry('wu-7',seventhExpired.lease.stateRevision,'effect_confirmed',false,hostileReceipt);
+  tests.push(['reconciliation rejects throwing Proxy receipt without leaking exception',!hostileReceiptResult.ok&&hostileReceiptResult.reason==='verified_receipt_required']);
   store.enqueue({...base,workUnitId:'wu-6'});
   const sixth=store.acquire('wu-6','worker-f',0);
   const sixthStart=store.start('wu-6',sixth.token);
