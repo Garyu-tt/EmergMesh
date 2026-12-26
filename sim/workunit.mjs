@@ -49,6 +49,103 @@ function freezeDeep(value) {
   return value;
 }
 
+const MAX_WORKUNIT_JSON_CHARS = 1024 * 1024;
+const MAX_WORKUNIT_JSON_DEPTH = 64;
+
+function scanStrictJson(text) {
+  let offset = 0;
+  const whitespace = () => { while (offset < text.length && /[\x20\x09\x0a\x0d]/.test(text[offset])) offset++; };
+  const string = () => {
+    const start = offset++;
+    while (offset < text.length) {
+      const code = text.charCodeAt(offset++);
+      if (code === 0x22) {
+        const value = JSON.parse(text.slice(start, offset));
+        for (let i = 0; i < value.length; i++) {
+          const unit = value.charCodeAt(i);
+          if (unit >= 0xd800 && unit <= 0xdbff) {
+            const next = value.charCodeAt(i + 1);
+            if (!(next >= 0xdc00 && next <= 0xdfff)) throw new SyntaxError('unpaired surrogate');
+            i++;
+          } else if (unit >= 0xdc00 && unit <= 0xdfff) throw new SyntaxError('unpaired surrogate');
+        }
+        return value;
+      }
+      if (code < 0x20) throw new SyntaxError('control character in string');
+      if (code === 0x5c) {
+        if (offset >= text.length) throw new SyntaxError('truncated escape');
+        const escaped = text[offset++];
+        if (escaped === 'u') {
+          if (!/^[0-9a-fA-F]{4}$/.test(text.slice(offset, offset + 4))) throw new SyntaxError('invalid unicode escape');
+          offset += 4;
+        } else if (escaped !== '"' && escaped !== '\\' && !' /bfnrt'.includes(escaped)) {
+          throw new SyntaxError('invalid escape');
+        }
+      }
+    }
+    throw new SyntaxError('unterminated string');
+  };
+  const value = depth => {
+    if (depth > MAX_WORKUNIT_JSON_DEPTH) throw new RangeError('JSON nesting limit');
+    whitespace();
+    const current = text[offset];
+    if (current === '"') { string(); return; }
+    if (current === '{') {
+      offset++;
+      whitespace();
+      const keys = new Set();
+      if (text[offset] === '}') { offset++; return; }
+      for (;;) {
+        whitespace();
+        if (text[offset] !== '"') throw new SyntaxError('object key expected');
+        const key = string();
+        if (keys.has(key)) throw new Error('duplicate_json_key');
+        keys.add(key);
+        whitespace();
+        if (text[offset++] !== ':') throw new SyntaxError('colon expected');
+        value(depth + 1);
+        whitespace();
+        const separator = text[offset++];
+        if (separator === '}') return;
+        if (separator !== ',') throw new SyntaxError('object separator expected');
+      }
+    }
+    if (current === '[') {
+      offset++;
+      whitespace();
+      if (text[offset] === ']') { offset++; return; }
+      for (;;) {
+        value(depth + 1);
+        whitespace();
+        const separator = text[offset++];
+        if (separator === ']') return;
+        if (separator !== ',') throw new SyntaxError('array separator expected');
+      }
+    }
+    for (const literal of ['true', 'false', 'null']) {
+      if (text.startsWith(literal, offset)) { offset += literal.length; return; }
+    }
+    const number = /-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+    number.lastIndex = offset;
+    if (!number.exec(text)) throw new SyntaxError('JSON value expected');
+    offset = number.lastIndex;
+  };
+  value(0);
+  whitespace();
+  if (offset !== text.length) throw new SyntaxError('trailing JSON data');
+}
+
+function parseWorkUnitJson(text) {
+  if (typeof text !== 'string') return {ok:false, reason:'json_not_string'};
+  if (text.length > MAX_WORKUNIT_JSON_CHARS) return {ok:false, reason:'json_too_large'};
+  try {
+    scanStrictJson(text);
+    return snapshotWorkUnit(JSON.parse(text));
+  } catch (error) {
+    return {ok:false, reason:error?.message === 'duplicate_json_key' ? 'duplicate_json_key' : 'invalid_json'};
+  }
+}
+
 function validateWorkUnit(input) {
   let serialized;
   try {
@@ -165,6 +262,19 @@ function runWorkUnitTests() {
   });
   const unstableCanonical=canonical(unstableProxy);
   check('proxy property descriptors are read once per snapshot',unstableCanonical===JSON.stringify({safe:'first'})&&descriptorReads===1);
+  const duplicateCases = [
+    ['{"schema_version":1,"schema_version":1}', 'duplicate top-level key'],
+    ['{"schema_version":1,"purpose":"a","purpose":"b"}', 'duplicate ordinary key'],
+    ['{"schema_version":1,"\\u0070urpose":"a","purpose":"b"}', 'duplicate escaped key'],
+    ['{"schema_version":1,"nested":{"x":1,"x":2}}', 'duplicate nested key'],
+    ['{"schema_version":1,"array":[{"x":1,"x":2}]}', 'duplicate key inside array'],
+  ];
+  for (const [raw, label] of duplicateCases)
+    check(label + ' rejected before object construction', parseWorkUnitJson(raw).reason === 'duplicate_json_key');
+  check('strict JSON parser accepts valid WorkUnit', parseWorkUnitJson(JSON.stringify(snap.envelope)).ok);
+  check('strict JSON parser rejects trailing data', parseWorkUnitJson('{"x":1}{}').reason === 'invalid_json');
+  check('strict JSON parser rejects excessive nesting', parseWorkUnitJson('['.repeat(66) + '0' + ']'.repeat(66)).reason === 'invalid_json');
+  check('strict JSON parser enforces byte-independent input cap', parseWorkUnitJson(' '.repeat(MAX_WORKUNIT_JSON_CHARS + 1)).reason === 'json_too_large');
   return tests;
 }
-export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
+export {validateWorkUnit,snapshotWorkUnit,parseWorkUnitJson,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
