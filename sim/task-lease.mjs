@@ -407,7 +407,11 @@ export function runTaskLeaseTests() {
   const revokedReceipt=Proxy.revocable({capabilityRequestId:'cap-7',receiptId:'provider-7'},{});
   revokedReceipt.revoke();
   const revokedReceiptResult=store.reconcileRetry('wu-7',seventhExpired.lease.stateRevision,'effect_confirmed',false,revokedReceipt.proxy);
-  tests.push(['reconciliation rejects revoked Proxy receipt without leaking exception',!revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required']);
+  const afterRevokedReceipt=store.inspect('wu-7');
+  tests.push(['reconciliation rejects revoked Proxy receipt without leaking exception or mutating lease',
+    !revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required'&&
+    afterRevokedReceipt.state==='expired'&&afterRevokedReceipt.stateRevision===seventhExpired.lease.stateRevision&&
+    afterRevokedReceipt.receipts.length===0]);
   store.enqueue({...base,workUnitId:'wu-6'});
   const sixth=store.acquire('wu-6','worker-f',0);
   const sixthStart=store.start('wu-6',sixth.token);
@@ -416,12 +420,12 @@ export function runTaskLeaseTests() {
   tests.push(['mid-task revocation blocks the next effect',!revokedEffect.ok&&revokedEffect.reason==='denied'&&store.inspect('wu-6').state==='denied']);
   allowed=true;
   store.enqueue({...base,workUnitId:'wu-7'});
-  const seventh=store.acquire('wu-7','worker-g',0);
-  now=145;
-  const renewed=store.renew('wu-7',seventh.token,seventh.lease.expiresAt);
-  tests.push(['live lease renews with compare-and-swap revision',renewed.ok&&renewed.lease.expiresAt===155]);
-  tests.push(['pre-renewal token is fenced out',!store.start('wu-7',seventh.token).ok]);
-  const afterRenewStart=store.start('wu-7',renewed.token);
+  const eighth=store.acquire('wu-8','worker-h',0);
+  now=155;
+  const renewed=store.renew('wu-8',eighth.token,eighth.lease.expiresAt);
+  tests.push(['live lease renews with compare-and-swap revision',renewed.ok&&renewed.lease.expiresAt===165]);
+  tests.push(['pre-renewal token is fenced out',!store.start('wu-8',eighth.token).ok]);
+  const afterRenewStart=store.start('wu-8',renewed.token);
   tests.push(['renewed token can start work',afterRenewStart.ok]);
   let threw=false;
   try { stableIdempotencyKey('', 'cap'); } catch { threw=true; }
