@@ -422,8 +422,8 @@ export function runTaskLeaseTests() {
   for (const [capabilityId, receiptId] of [
     [' cap-padded','receipt-valid'],
     ['cap-valid','receipt-padded '],
-    ['cap-\\u0085-id','receipt-valid'],
-    ['cap-valid','receipt-\\u007f-id']
+    ['cap-\u0085-id','receipt-valid'],
+    ['cap-valid','receipt-\u007f-id']
   ]) {
     const rejected=invalidReceiptStore.commitReceipt('wu-invalid-receipt-identity',
       invalidReceiptStarted.token,capabilityId,receiptId);
