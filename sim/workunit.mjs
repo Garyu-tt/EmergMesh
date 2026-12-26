@@ -12,8 +12,6 @@ function canonical(value, seen = new Set()) {
   seen.add(value);
   let result;
   if (Array.isArray(value)) {
-    // Read the array length from its own data descriptor; never consult a Proxy
-    // get trap while deciding how many elements belong to the canonical value.
     const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
     if (!lengthDescriptor || !Object.hasOwn(lengthDescriptor, 'value') ||
         !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0)
@@ -32,8 +30,6 @@ function canonical(value, seen = new Set()) {
     result = '[' + items.join(',') + ']';
   }
   else {
-    // Observe each own key and descriptor once: repeated proxy traps can return
-    // inconsistent values and split the validated digest from the detached snapshot.
     const entries = [];
     for (const key of Reflect.ownKeys(value)) {
       if (typeof key === 'symbol') throw new TypeError('symbol property');
@@ -182,6 +178,15 @@ function runWorkUnitTests() {
   const arrayProxy=new Proxy(arrayTarget,{get(target,key,receiver){if(key==='length'){arrayLengthGets++;return 1;}return Reflect.get(target,key,receiver);}});
   const arraySnapshot=snapshotWorkUnit({...JSON.parse(JSON.stringify(envelope)),capability_requests:[{...envelope.capability_requests[0],arguments:{items:arrayProxy}}]});
   check('proxy array length get trap cannot truncate the detached snapshot',arraySnapshot.ok&&arraySnapshot.envelope.capability_requests[0].arguments.items.length===2&&arraySnapshot.envelope.capability_requests[0].arguments.items[1]===2&&arrayLengthGets===0);
+  const throwingOwnKeys = new Proxy(JSON.parse(JSON.stringify(envelope)), {ownKeys(){throw new Error('revoked-like ownKeys');}});
+  const ownKeysSnapshot = snapshotWorkUnit(throwingOwnKeys);
+  check('throwing proxy ownKeys fails closed',!ownKeysSnapshot.ok&&ownKeysSnapshot.reason==='non_canonical_envelope');
+  const throwingDescriptor = new Proxy(JSON.parse(JSON.stringify(envelope)), {getOwnPropertyDescriptor(target,key){
+    if(key==='purpose') throw new Error('descriptor unavailable');
+    return Reflect.getOwnPropertyDescriptor(target,key);
+  }});
+  const descriptorSnapshot = snapshotWorkUnit(throwingDescriptor);
+  check('throwing proxy descriptor fails closed',!descriptorSnapshot.ok&&descriptorSnapshot.reason==='non_canonical_envelope');
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
