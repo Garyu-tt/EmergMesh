@@ -21,7 +21,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   let leaseSequence = 0;
 
   function snapshot(record) {
-    return Object.freeze({...record});
+    return Object.freeze({...record, receipts:Object.freeze(record.receipts.map(x=>Object.freeze({...x})))});
   }
 
   function enqueue(input) {
@@ -213,6 +213,9 @@ export function runTaskLeaseTests() {
   tests.push(['new worker starts',secondStart.ok]);
   const effect=store.commitReceipt('wu-1',secondStart.token,'cap-1','receipt-1');
   tests.push(['effect receipt commits with stable key',effect.ok&&effect.idempotencyKey==='wu-1:cap-1']);
+  let receiptMutationRejected=false;
+  try { effect.lease.receipts.push({key:'forged',receiptId:'forged'}); } catch { receiptMutationRejected=true; }
+  tests.push(['lease snapshot receipts cannot mutate authority state',receiptMutationRejected&&store.inspect('wu-1').receipts.length===1]);
   tests.push(['duplicate effect receipt rejected',!store.commitReceipt('wu-1',effect.token,'cap-1','receipt-2').ok]);
   tests.push(['same capability key independent of attempt',stableIdempotencyKey('wu-1','cap-1')==='wu-1:cap-1']);
   const cancel=store.cancel('wu-1',effect.lease.stateRevision,true);
