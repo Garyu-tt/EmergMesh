@@ -61,10 +61,11 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function enqueue(input) {
     const data = ownDataInput(input);
+    const now = clock();
     if (!data ||
         !['workUnitId','digest','tenantId','agentPassportId','grantId'].every(k =>
           typeof data[k] === 'string' && data[k].trim()) ||
-        !Number.isSafeInteger(data.deadline) || data.deadline <= clock() ||
+        !Number.isSafeInteger(data.deadline) || data.deadline <= now ||
         !Number.isSafeInteger(data.maxAttempts) || data.maxAttempts < 1 ||
         !Number.isSafeInteger(data.passportRevision) || data.passportRevision < 0 ||
         !Number.isSafeInteger(data.policyRevision) || data.policyRevision < 0)
@@ -78,7 +79,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       attempt: 0, fencingToken: 0, leaseId: null, holderId: null,
       expiresAt: null, state: 'queued', stateRevision: 0, receipts: []
     };
-    records.set(input.workUnitId, record);
+    records.set(data.workUnitId, record);
     return snapshot(record);
   }
 
@@ -237,6 +238,15 @@ export function runTaskLeaseTests() {
   let accessorInputRejected=false;
   try { store.enqueue(accessorInput); } catch (error) { accessorInputRejected=error instanceof TypeError; }
   tests.push(['enqueue rejects accessor input without invoking getter',accessorInputRejected&&!enqueueGetterCalled]);
+  let inputGetTrapCalled=false;
+  const getTrapInput=new Proxy({...base,workUnitId:'wu-get-trap'},{get(){inputGetTrapCalled=true;throw new Error('input get trap executed');}});
+  let getTrapInputAccepted=false;
+  try { getTrapInputAccepted=store.enqueue(getTrapInput).workUnitId==='wu-get-trap'; } catch {}
+  tests.push(['enqueue uses detached identifier without invoking Proxy get trap',getTrapInputAccepted&&!inputGetTrapCalled]);
+  let clockCalls=0;
+  const clockStore=createTaskLeaseStore({clock:()=>{clockCalls++;return 100;}});
+  clockStore.enqueue({...base,workUnitId:'wu-clock'});
+  tests.push(['enqueue samples clock exactly once',clockCalls===1]);
   const hostileInput=new Proxy({...base,workUnitId:'wu-hostile'},{ownKeys(){throw new Error('input ownKeys trap executed');}});
   let hostileInputRejected=false;
   try { store.enqueue(hostileInput); } catch (error) { hostileInputRejected=error instanceof TypeError; }
