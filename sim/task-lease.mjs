@@ -76,6 +76,14 @@ function ownDataInput(input) {
 export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000} = {}) {
   if (typeof clock !== 'function' || !Number.isSafeInteger(leaseMs) || leaseMs <= 0)
     throw new TypeError('clock and positive leaseMs are required');
+  function readClock() {
+    let value;
+    try { value = clock(); }
+    catch (error) { throw new TypeError('clock failed', {cause:error}); }
+    if (!Number.isSafeInteger(value) || value < 0)
+      throw new TypeError('clock must return a non-negative safe integer');
+    return value;
+  }
   const records = new Map();
   let leaseSequence = 0;
 
@@ -85,7 +93,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function enqueue(input) {
     const data = ownDataInput(input);
-    const now = clock();
+    const now = readClock();
     if (!data ||
         !['workUnitId','digest','tenantId','agentPassportId','grantId'].every(k =>
           typeof data[k] === 'string' && data[k].trim()) ||
@@ -127,7 +135,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function acquire(id, holderId, expectedRevision) {
     const r = current(id);
-    const now = clock();
+    const now = readClock();
     if (r.stateRevision !== expectedRevision) return {ok:false, reason:'stale_revision'};
     if (!['queued','retry_wait'].includes(r.state)) return {ok:false, reason:'not_queued'};
     if (now >= r.deadline) return {ok:false, reason:'deadline_expired'};
@@ -147,7 +155,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function transition(id, supplied, from, to, phase) {
     const r = current(id);
     if (!sameTuple(r, supplied)) return {ok:false,reason:'stale_fence'};
-    const now = clock();
+    const now = readClock();
     if (now >= r.expiresAt || now >= r.deadline) return {ok:false,reason:'lease_expired'};
     if (r.state !== from) return {ok:false,reason:'invalid_state'};
     if (!authorized(r, phase)) { r.state='denied'; r.stateRevision++; return {ok:false,reason:'denied'}; }
@@ -161,7 +169,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function renew(id, supplied, expectedExpiry) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
-    const now=clock();
+    const now=readClock();
     if (r.state!=='leased' && r.state!=='running') return {ok:false,reason:'invalid_state'};
     if (now>=r.expiresAt || now>=r.deadline || r.expiresAt!==expectedExpiry)
       return {ok:false,reason:'lease_expired_or_stale'};
@@ -174,7 +182,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function commitReceipt(id, supplied, capabilityRequestId, receiptId) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
-    const now = clock();
+    const now = readClock();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
     if (!authorized(r,'effect')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
@@ -191,7 +199,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
     const required = ownStringArray(requiredCapabilityRequestIds);
     if (!required) return {ok:false,reason:'invalid_required_effects'};
-    const now = clock();
+    const now = readClock();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
     if (!authorized(r,'complete')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
@@ -214,7 +222,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function expire(id) {
     const r=current(id);
-    if (!['leased','running'].includes(r.state) || clock()<r.expiresAt)
+    if (!['leased','running'].includes(r.state) || readClock()<r.expiresAt)
       return {ok:false,reason:'not_expired'};
     r.state='expired'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
@@ -237,7 +245,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       r.state='succeeded'; r.stateRevision++;
       return {ok:true,lease:snapshot(r)};
     }
-    if (retryAllowed!==true || r.attempt>=r.maxAttempts || clock()>=r.deadline) {
+    if (retryAllowed!==true || r.attempt>=r.maxAttempts || readClock()>=r.deadline) {
       r.state='failed'; r.stateRevision++;
       return {ok:false,reason:'retry_not_permitted',lease:snapshot(r)};
     }
@@ -409,5 +417,42 @@ export function runTaskLeaseTests() {
     !accessorRequiredResult.ok && accessorRequiredResult.reason==='invalid_required_effects']);
   const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
   tests.push(['running task succeeds after verified receipts',fifthDone.ok&&fifthDone.lease.state==='succeeded']);
+  for (const badClock of [NaN, Infinity, -1, Number.MAX_SAFE_INTEGER + 1]) {
+    const invalidStore = createTaskLeaseStore({clock:()=>badClock});
+    let rejected = false;
+    try { invalidStore.enqueue({...base,workUnitId:'bad-clock-'+String(badClock)}); }
+    catch (error) { rejected = error instanceof TypeError; }
+    tests.push(['enqueue rejects invalid clock sample '+String(badClock), rejected]);
+  }
+  let throwClock = false;
+  const throwingClockStore = createTaskLeaseStore({
+    clock:()=>{ if (throwClock) throw new Error('clock unavailable'); return 100; },
+    leaseMs:10
+  });
+  throwingClockStore.enqueue({...base,workUnitId:'wu-clock-throw-expire'});
+  const throwLease = throwingClockStore.acquire('wu-clock-throw-expire','worker-clock-throw',0);
+  throwingClockStore.start('wu-clock-throw-expire',throwLease.token);
+  throwClock = true;
+  let expireClockRejected = false;
+  try { throwingClockStore.expire('wu-clock-throw-expire'); }
+  catch (error) { expireClockRejected = error instanceof TypeError; }
+  tests.push(['expire rejects throwing clock without mutating lease', expireClockRejected &&
+    throwingClockStore.inspect('wu-clock-throw-expire').state==='running']);
+  let retryNow = 100;
+  let throwRetryClock = false;
+  const retryClockStore = createTaskLeaseStore({
+    clock:()=>{ if (throwRetryClock) throw new Error('clock unavailable'); return retryNow; },
+    leaseMs:10
+  });
+  retryClockStore.enqueue({...base,workUnitId:'wu-clock-throw-retry'});
+  const retryLease = retryClockStore.acquire('wu-clock-throw-retry','worker-clock-retry',0);
+  retryNow = 110;
+  const retryExpired = retryClockStore.expire('wu-clock-throw-retry');
+  throwRetryClock = true;
+  let retryClockRejected = false;
+  try { retryClockStore.reconcileRetry('wu-clock-throw-retry',retryExpired.lease.stateRevision,'no_effect',true); }
+  catch (error) { retryClockRejected = error instanceof TypeError; }
+  tests.push(['retry rejects throwing clock without mutating expired lease', retryClockRejected &&
+    retryClockStore.inspect('wu-clock-throw-retry').state==='expired']);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
