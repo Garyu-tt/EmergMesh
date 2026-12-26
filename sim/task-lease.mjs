@@ -346,6 +346,19 @@ export function runTaskLeaseTests() {
     !revokedTokenThrew && revokedTokenResult?.ok===false && revokedTokenResult.reason==='stale_fence' &&
     afterRevokedToken.state===beforeRevokedToken.state &&
     afterRevokedToken.stateRevision===beforeRevokedToken.stateRevision]);
+  const revokedRenewPair=Proxy.revocable({...first.token},{});
+  revokedRenewPair.revoke();
+  const beforeRevokedRenew=store.inspect('wu-1');
+  let revokedRenewResult=null;
+  let revokedRenewThrew=false;
+  try { revokedRenewResult=store.renew('wu-1',revokedRenewPair.proxy,first.lease.expiresAt); }
+  catch { revokedRenewThrew=true; }
+  const afterRevokedRenew=store.inspect('wu-1');
+  tests.push(['renew rejects revoked token Proxy without throwing or mutating lease',
+    !revokedRenewThrew && revokedRenewResult?.ok===false && revokedRenewResult.reason==='stale_fence' &&
+    afterRevokedRenew.state===beforeRevokedRenew.state &&
+    afterRevokedRenew.stateRevision===beforeRevokedRenew.stateRevision &&
+    afterRevokedRenew.expiresAt===beforeRevokedRenew.expiresAt]);
   const transitionTimes=[100,100,109,111];
   let transitionClockCalls=0;
   const transitionClockStore=createTaskLeaseStore({clock:()=>transitionTimes[transitionClockCalls++] ?? 111,leaseMs:10});
