@@ -91,10 +91,10 @@ function validatePlainWorkUnit(input) {
 }
 
 function inspectWorkUnit(input) {
-  if (!object(input)) return {ok:false, reason:'envelope_not_object'};
   let encoded;
   let envelope;
   try {
+    if (!object(input)) return {ok:false, reason:'envelope_not_object'};
     encoded = canonical(input);
     envelope = JSON.parse(encoded);
   } catch {
@@ -185,6 +185,8 @@ function runWorkUnitTests() {
   }});
   const descriptorSnapshot=snapshotWorkUnit(descriptorProxy);
   check('canonical snapshot reads each own descriptor once',descriptorSnapshot.ok&&descriptorSnapshot.envelope.purpose==='prepare draft'&&purposeDescriptorReads===1);
+  const hostilePrototypeProxy=new Proxy(JSON.parse(JSON.stringify(envelope)),{getPrototypeOf(){throw Error('hostile prototype trap');}});
+  check('hostile top-level prototype trap fails closed',!snapshotWorkUnit(hostilePrototypeProxy).ok);
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
