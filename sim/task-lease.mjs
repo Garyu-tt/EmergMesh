@@ -28,6 +28,27 @@ function sameTuple(record, token) {
   }
 }
 
+function ownDataInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  try {
+    const prototype = Object.getPrototypeOf(input);
+    if (prototype !== Object.prototype && prototype !== null) return null;
+    const keys = ['workUnitId','digest','tenantId','agentPassportId','passportRevision','grantId','policyRevision','deadline','maxAttempts'];
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    const actualKeys = Reflect.ownKeys(descriptors);
+    if (actualKeys.length !== keys.length || keys.some(key => !actualKeys.includes(key))) return null;
+    const result = Object.create(null);
+    for (const key of keys) {
+      const descriptor = descriptors[key];
+      if (!descriptor || descriptor.enumerable !== true || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+      result[key] = descriptor.value;
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000} = {}) {
   if (typeof clock !== 'function' || !Number.isSafeInteger(leaseMs) || leaseMs <= 0)
     throw new TypeError('clock and positive leaseMs are required');
@@ -39,18 +60,21 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   }
 
   function enqueue(input) {
-    if (!input || typeof input !== 'object' ||
+    const data = ownDataInput(input);
+    if (!data ||
         !['workUnitId','digest','tenantId','agentPassportId','grantId'].every(k =>
-          typeof input[k] === 'string' && input[k].trim()) ||
-        !Number.isSafeInteger(input.deadline) || input.deadline <= clock() ||
-        !Number.isSafeInteger(input.maxAttempts) || input.maxAttempts < 1)
+          typeof data[k] === 'string' && data[k].trim()) ||
+        !Number.isSafeInteger(data.deadline) || data.deadline <= clock() ||
+        !Number.isSafeInteger(data.maxAttempts) || data.maxAttempts < 1 ||
+        !Number.isSafeInteger(data.passportRevision) || data.passportRevision < 0 ||
+        !Number.isSafeInteger(data.policyRevision) || data.policyRevision < 0)
       throw new TypeError('invalid WorkUnit lease descriptor');
-    if (records.has(input.workUnitId)) throw new Error('work_unit_exists');
+    if (records.has(data.workUnitId)) throw new Error('work_unit_exists');
     const record = {
-      workUnitId: input.workUnitId, digest: input.digest, tenantId: input.tenantId,
-      agentPassportId: input.agentPassportId, passportRevision: input.passportRevision,
-      grantId: input.grantId, policyRevision: input.policyRevision,
-      deadline: input.deadline, maxAttempts: input.maxAttempts,
+      workUnitId: data.workUnitId, digest: data.digest, tenantId: data.tenantId,
+      agentPassportId: data.agentPassportId, passportRevision: data.passportRevision,
+      grantId: data.grantId, policyRevision: data.policyRevision,
+      deadline: data.deadline, maxAttempts: data.maxAttempts,
       attempt: 0, fencingToken: 0, leaseId: null, holderId: null,
       expiresAt: null, state: 'queued', stateRevision: 0, receipts: []
     };
@@ -207,6 +231,16 @@ export function runTaskLeaseTests() {
     passportRevision:1,grantId:'grant-a',policyRevision:4,deadline:100,maxAttempts:3};
   // Use a deadline beyond the injected current time.
   base.deadline=1000;
+  let enqueueGetterCalled=false;
+  const accessorInput={...base};
+  Object.defineProperty(accessorInput,'workUnitId',{enumerable:true,get(){enqueueGetterCalled=true;throw new Error('input getter executed');}});
+  let accessorInputRejected=false;
+  try { store.enqueue(accessorInput); } catch (error) { accessorInputRejected=error instanceof TypeError; }
+  tests.push(['enqueue rejects accessor input without invoking getter',accessorInputRejected&&!enqueueGetterCalled]);
+  const hostileInput=new Proxy({...base,workUnitId:'wu-hostile'},{ownKeys(){throw new Error('input ownKeys trap executed');}});
+  let hostileInputRejected=false;
+  try { store.enqueue(hostileInput); } catch (error) { hostileInputRejected=error instanceof TypeError; }
+  tests.push(['enqueue rejects throwing Proxy descriptors without leaking exception',hostileInputRejected]);
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
