@@ -265,13 +265,16 @@ export function runTaskLeaseTests() {
     const guardedStore = createTaskLeaseStore({clock:()=>clockValue, leaseMs:10});
     guardedStore.enqueue({...base,workUnitId:'wu-invalid-clock-'+label});
     const prepared = prepare(guardedStore, 'wu-invalid-clock-'+label);
+    const before = guardedStore.inspect('wu-invalid-clock-'+label);
     clockValue = NaN;
     let rejected = false;
     try { operation(guardedStore, 'wu-invalid-clock-'+label, prepared); }
     catch (error) { rejected = error instanceof RangeError; }
     const after = guardedStore.inspect('wu-invalid-clock-'+label);
     tests.push(['invalid clock rejected by '+label+' without state mutation',
-      rejected && after.state===expectedState]);
+      rejected && after.state===expectedState &&
+      after.stateRevision===before.stateRevision &&
+      after.receipts.length===before.receipts.length]);
   }
   invalidClockLeavesStateUnchanged('acquire',()=>null,(s,id)=>s.acquire(id,'worker-invalid',0),'queued');
   invalidClockLeavesStateUnchanged('start',(s,id)=>s.acquire(id,'worker-invalid',0).token,
