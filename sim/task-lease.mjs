@@ -343,6 +343,12 @@ export function runTaskLeaseTests() {
   store.enqueue({...base,workUnitId:'wu-3'});
   const third=store.acquire('wu-3','worker-c',0);
   tests.push(['deadline caps lease expiry',third.ok&&third.lease.expiresAt===120]);
+  const nearLimit=Number.MAX_SAFE_INTEGER-5;
+  const boundedStore=createTaskLeaseStore({clock:()=>nearLimit,leaseMs:10});
+  boundedStore.enqueue({...base,workUnitId:'wu-safe-expiry',deadline:Number.MAX_SAFE_INTEGER});
+  const bounded=boundedStore.acquire('wu-safe-expiry','worker-safe',0);
+  tests.push(['lease expiry arithmetic remains within safe integer deadline',
+    bounded.ok&&bounded.lease.expiresAt===Number.MAX_SAFE_INTEGER&&Number.isSafeInteger(bounded.lease.expiresAt)]);
   now=120;
   const uncertain = store.expire('wu-3');
   tests.push(['exact lease deadline expires',uncertain.ok&&uncertain.lease.state==='expired']);
