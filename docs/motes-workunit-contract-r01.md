@@ -27,6 +27,20 @@ A persisted WorkUnit is an immutable request envelope plus an append-only lifecy
 
 Unknown schema versions, fields that alter authority, duplicate identifiers, invalid references, non-canonical arguments and expired delegation fail closed. Parsers must reject ambiguous duplicate keys and must not invoke caller-provided accessors or deserialize executable objects. Persist canonical validated snapshots, not caller-owned mutable objects.
 
+## Canonical serialization and approval digests
+
+The parser and digest implementation must use one documented canonical representation; ordinary `JSON.stringify` output or a language-specific object hash is not an approval contract. R01 uses UTF-8 JSON and the JSON Canonicalization Scheme (RFC 8785) for the validated envelope and plan. The following checks happen before canonicalization:
+
+- Reject invalid UTF-8, a byte-order mark, duplicate object member names at every nesting level, non-finite numbers, and values outside the supported schema. Duplicate keys must be detected while parsing; they cannot be detected after a parser has silently overwritten one value.
+- Reject unknown fields in authority-bearing objects. Required fields must be present with exact types; booleans are not integers. Counters, schema versions, epochs and timestamps use bounded integers, not floating-point values. Values outside the interoperable safe-integer range are represented as schema-defined decimal strings, never rounded.
+- Require Unicode NFC for identifiers, tenant/resource selectors, capability IDs, policy revisions and other strings used in authorization comparisons. Do not silently normalize an input after approval. Free-text purpose and display text are preserved as supplied and are never interpreted as authority.
+- Preserve array order unless the field schema explicitly declares a set. Set-like collections are validated for duplicates and sorted by their schema-defined stable key before canonicalization.
+- Resolve and validate every `context_ref` and capability argument before hashing. The digest input contains the complete immutable validated snapshot, not caller-owned objects or mutable references.
+
+Use SHA-256 over a domain-separated byte sequence: the fixed ASCII prefix `MOTES-WORKUNIT-R01\0`, followed by the canonical UTF-8 bytes. Approval and idempotency digests have distinct prefixes and distinct schemas; they are not interchangeable. An approval digest additionally binds the canonical plan, capability version, tenant, resource, destination, policy revision, approver identity and expiry. The idempotency digest binds tenant, native service, capability, resource and intended effect. Never hash a display serialization, omit a policy field, or reuse a digest across domains.
+
+Golden test vectors must include reordered object keys, reordered set-like values, ordered action sequences, escaped Unicode, NFC/NFD identifier pairs, duplicate keys, booleans in integer fields, unsafe integers, absent versus explicit-null fields, and changes to each approval-bound field. Equivalent canonical inputs must produce the same digest; any authority-bearing change must produce a different digest. Parser and canonicalizer versions are recorded with the persisted envelope so a future implementation can verify old receipts without reinterpreting them.
+
 ## Lifecycle and concurrency
 
 Allowed transitions are `created -> planned -> awaiting_approval -> queued -> leased -> executing -> reconciling -> succeeded | failed | cancelled | expired`. `awaiting_approval` may return to `planned` only after a new plan digest is produced. Terminal states are immutable; correction creates a new WorkUnit linked to the prior one.
