@@ -140,7 +140,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function acquire(id, holderId, expectedRevision) {
     const r = current(id);
-    if (typeof holderId !== 'string' || !holderId.trim())
+    if (typeof holderId !== 'string' || !holderId.trim() || holderId !== holderId.trim() || /[\u0000-\u001f\u007f-\u009f]/u.test(holderId))
       return {ok:false,reason:'invalid_holder'};
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
       return {ok:false,reason:'stale_revision'};
@@ -355,6 +355,12 @@ export function runTaskLeaseTests() {
   tests.push(['acquire rejects invalid expected revision before clock or authorization',
     invalidRevisionResult.reason==='stale_revision' &&
     acquireInputClockCalls.clock===0 && acquireInputClockCalls.authorize===0]);
+  for (const invalidHolder of [' worker-padded ', 'worker-\u0085-id', 'worker-\u007f-id']) {
+    const result=acquireInputStore.acquire('wu-invalid-acquire-input',invalidHolder,0);
+    tests.push(['acquire rejects non-canonical holder identity without side effects: '+JSON.stringify(invalidHolder),
+      result.reason==='invalid_holder' && acquireInputClockCalls.clock===0 && acquireInputClockCalls.authorize===0 &&
+      acquireInputStore.inspect('wu-invalid-acquire-input').stateRevision===acquireInputBefore.stateRevision]);
+  }
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
