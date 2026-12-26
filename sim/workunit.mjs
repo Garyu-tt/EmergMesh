@@ -164,7 +164,7 @@ function runWorkUnitTests() {
     }
   });
   const unstableCanonical=canonical(unstableProxy);
-  check('proxy property descriptors are read once per snapshot',unstableCanonical==='\\u007b\\u0022safe\\u0022:\\u0022first\\u0022\\u007d'&&descriptorReads===1);
+  check('proxy property descriptors are read once per snapshot',unstableCanonical===JSON.stringify({safe:'first'})&&descriptorReads===1);
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
