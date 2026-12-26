@@ -275,6 +275,14 @@ function runWorkUnitTests() {
   check('strict JSON parser rejects trailing data', parseWorkUnitJson('{"x":1}{}').reason === 'invalid_json');
   check('strict JSON parser rejects invalid escapes', parseWorkUnitJson('{"x":"\\ "}').reason === 'invalid_json');
   check('strict JSON parser rejects excessive nesting', parseWorkUnitJson('['.repeat(66) + '0' + ']'.repeat(66)).reason === 'invalid_json');
+  const depthEnvelope = structuredClone(snap.envelope);
+  let depthValue = 0;
+  for (let i = 0; i < 60; i++) depthValue = [depthValue];
+  depthEnvelope.capability_requests[0].arguments = {nested:depthValue};
+  check('strict JSON parser accepts the maximum permitted nesting depth', parseWorkUnitJson(JSON.stringify(depthEnvelope)).ok);
+  depthValue = [depthValue];
+  depthEnvelope.capability_requests[0].arguments = {nested:depthValue};
+  check('strict JSON parser rejects one level beyond the nesting limit', parseWorkUnitJson(JSON.stringify(depthEnvelope)).reason === 'invalid_json');
   check('strict JSON parser accepts a valid surrogate pair', parseWorkUnitJson(JSON.stringify({...snap.envelope,purpose:'draft 🚀'})).ok);
   check('strict JSON parser rejects an unpaired high surrogate', parseWorkUnitJson(JSON.stringify(snap.envelope).replace('prepare draft','\\ud800')).reason === 'invalid_json');
   check('strict JSON parser rejects an unpaired low surrogate', parseWorkUnitJson(JSON.stringify(snap.envelope).replace('prepare draft','\\udc00')).reason === 'invalid_json');
