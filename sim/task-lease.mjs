@@ -237,13 +237,15 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
 export function runTaskLeaseTests() {
   const tests=[];
-  const invalidLeaseDurations=[NaN, Infinity, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1];
+  const invalidLeaseDurations=[NaN, Infinity, -Infinity, 0, -1, 1.5,
+    Number.MAX_SAFE_INTEGER + 1, null, false, '10', [], {}];
+  let invalidDurationClockCalls=0;
   const invalidLeaseDurationResults=invalidLeaseDurations.map(leaseMs => {
-    try { createTaskLeaseStore({clock:()=>0, leaseMs}); return false; }
+    try { createTaskLeaseStore({clock:()=>{invalidDurationClockCalls++;return 0;}, leaseMs}); return false; }
     catch (error) { return error instanceof TypeError; }
   });
-  tests.push(['invalid lease durations rejected at store construction',
-    invalidLeaseDurationResults.every(Boolean)]);
+  tests.push(['invalid lease durations rejected before clock access',
+    invalidLeaseDurationResults.every(Boolean)&&invalidDurationClockCalls===0]);
   let now=100;
   let allowed=true;
   const store=createTaskLeaseStore({clock:()=>now,leaseMs:10,authorize:()=>allowed});
