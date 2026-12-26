@@ -121,6 +121,22 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     return {ok:true,lease:snapshot(r),token:token(r),idempotencyKey:key};
   }
 
+  function complete(id, supplied, requiredCapabilityRequestIds = []) {
+    const r=current(id);
+    if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    if (r.state!=='running' || clock()>=r.expiresAt || clock()>=r.deadline)
+      return {ok:false,reason:'lease_expired_or_not_running'};
+    if (!Array.isArray(requiredCapabilityRequestIds) ||
+        requiredCapabilityRequestIds.some(x=>typeof x!=='string' || !x.trim()))
+      return {ok:false,reason:'invalid_required_effects'};
+    if (!authorized(r,'complete')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
+    const committed=new Set(r.receipts.map(x=>x.key));
+    if (requiredCapabilityRequestIds.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
+      return {ok:false,reason:'missing_verified_receipt'};
+    r.state='succeeded'; r.stateRevision++;
+    return {ok:true,lease:snapshot(r)};
+  }
+
   function cancel(id, expectedRevision, actorAuthorized) {
     const r=current(id);
     if (actorAuthorized!==true) return {ok:false,reason:'denied'};
@@ -165,7 +181,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   }
 
   function inspect(id) { return snapshot(current(id)); }
-  return Object.freeze({enqueue,acquire,start,renew,commitReceipt,cancel,expire,reconcileRetry,inspect});
+  return Object.freeze({enqueue,acquire,start,renew,commitReceipt,complete,cancel,expire,reconcileRetry,inspect});
 }
 
 export function runTaskLeaseTests() {
@@ -232,5 +248,12 @@ export function runTaskLeaseTests() {
   let threw=false;
   try { stableIdempotencyKey('', 'cap'); } catch { threw=true; }
   tests.push(['invalid effect identity rejected',threw]);
+  store.enqueue({...base,workUnitId:'wu-5'});
+  const fifth=store.acquire('wu-5','worker-e',0);
+  const fifthStart=store.start('wu-5',fifth.token);
+  tests.push(['completion requires every effect receipt',!store.complete('wu-5',fifthStart.token,['cap-5']).ok]);
+  const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
+  const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
+  tests.push(['running task succeeds after verified receipts',fifthDone.ok&&fifthDone.lease.state==='succeeded']);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
