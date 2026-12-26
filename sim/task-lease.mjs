@@ -419,7 +419,6 @@ export function runTaskLeaseTests() {
   const revokedEffect=store.commitReceipt('wu-6',sixthStart.token,'cap-6','receipt-6');
   tests.push(['mid-task revocation blocks the next effect',!revokedEffect.ok&&revokedEffect.reason==='denied'&&store.inspect('wu-6').state==='denied']);
   allowed=true;
-  store.enqueue({...base,workUnitId:'wu-7'});
   const eighth=store.acquire('wu-8','worker-h',0);
   now=155;
   const renewed=store.renew('wu-8',eighth.token,eighth.lease.expiresAt);
