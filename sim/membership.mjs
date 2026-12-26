@@ -2,16 +2,29 @@ function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters
 
 function validIdentifier(value){return typeof value==="string"&&value.trim().length>0}
 
-function validCapacity(c){if(!c||typeof c!=="object"||Array.isArray(c))return false;const proto=Object.getPrototypeOf(c);return (proto===Object.prototype||proto===null)&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
+function normalizeCapacity(c){
+ try{
+  if(!c||typeof c!=="object"||Array.isArray(c))return null;
+  const proto=Object.getPrototypeOf(c);
+  if(proto!==Object.prototype&&proto!==null)return null;
+  const descriptors=Object.getOwnPropertyDescriptors(c),capacity={};
+  for(const key of ["ram","cpu","disk","gpu"]){
+   const descriptor=descriptors[key];
+   if(!descriptor||!("value" in descriptor)||!Number.isFinite(descriptor.value)||descriptor.value<0)return null;
+   capacity[key]=descriptor.value;
+  }
+  return capacity;
+ }catch{return null}
+}
 
 function invite(p,id,roles,expires){if(!p.quorum||!validIdentifier(id)||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(validIdentifier)||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
  if(!request||typeof request!=="object"||Array.isArray(request))return false;
- const t=p.invites.find(i=>i.id===request.invite);
- if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||!validIdentifier(request.id)||!validIdentifier(request.identity)||!validIdentifier(request.domain)||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(validIdentifier))return false;
+ const t=p.invites.find(i=>i.id===request.invite);\n let capacity;try{capacity=normalizeCapacity(request.capacity)}catch{return false}
+ if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||!validIdentifier(request.id)||!validIdentifier(request.identity)||!validIdentifier(request.domain)||!capacity||!Array.isArray(request.capabilities)||!request.capabilities.every(validIdentifier))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -45,6 +58,10 @@ function runMembershipTests(){
  check("array capacity record rejected",invite(p,"ticket-array-capacity",["compute"],100)&&!join(p,{...req(30),invite:"ticket-array-capacity",capacity:arrayCapacity},1));
  check("class capacity record rejected",invite(p,"ticket-class-capacity",["compute"],100)&&!join(p,{...req(31),invite:"ticket-class-capacity",capacity:classCapacity},1));
  check("null-prototype capacity record accepted",invite(p,"ticket-null-proto-capacity",["compute"],100)&&join(p,{...req(32),invite:"ticket-null-proto-capacity",capacity:Object.assign(Object.create(null),{ram:16,cpu:8,disk:100,gpu:0})},1));
+ let getterReads=0;const accessorCapacity={cpu:8,disk:100,gpu:0};Object.defineProperty(accessorCapacity,"ram",{enumerable:true,get(){getterReads++;return 16}});
+ check("capacity accessors rejected without execution",invite(p,"ticket-accessor-capacity",["compute"],100)&&!join(p,{...req(33),invite:"ticket-accessor-capacity",capacity:accessorCapacity},1)&&getterReads===0&&!p.invites.find(i=>i.id==="ticket-accessor-capacity").used);
+ const hostileCapacity=new Proxy({ram:16,cpu:8,disk:100,gpu:0},{getPrototypeOf(){throw Error("hostile prototype trap")}});
+ check("throwing capacity proxy rejected without consuming invite",invite(p,"ticket-proxy-capacity",["compute"],100)&&!join(p,{...req(34),invite:"ticket-proxy-capacity",capacity:hostileCapacity},1)&&!p.invites.find(i=>i.id==="ticket-proxy-capacity").used);
  check("single node bootstrap",add(0)&&poolHealth(p).nodes===1);
  check("single node workload",schedule(p,w(0))==="node-0");
  check("single node HA not promised",poolHealth(p).controlRedundancy==="not_guaranteed");
