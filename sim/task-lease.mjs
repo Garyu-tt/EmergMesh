@@ -6,12 +6,26 @@ function stableIdempotencyKey(workUnitId, capabilityRequestId) {
 }
 
 function sameTuple(record, token) {
-  return !!record && !!token &&
-    token.workUnitId === record.workUnitId &&
-    token.digest === record.digest &&
-    token.leaseId === record.leaseId &&
-    token.fencingToken === record.fencingToken &&
-    token.stateRevision === record.stateRevision;
+  if (!record || !token || typeof token !== 'object' || Array.isArray(token)) return false;
+  try {
+    const prototype = Object.getPrototypeOf(token);
+    if (prototype !== Object.prototype && prototype !== null) return false;
+    const descriptors = Object.getOwnPropertyDescriptors(token);
+    const keys = ['workUnitId', 'digest', 'leaseId', 'fencingToken', 'stateRevision'];
+    const actualKeys = Reflect.ownKeys(descriptors);
+    if (actualKeys.length !== keys.length || keys.some(key => !actualKeys.includes(key))) return false;
+    for (const key of keys) {
+      const descriptor = descriptors[key];
+      if (!descriptor || descriptor.enumerable !== true || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return false;
+    }
+    return descriptors.workUnitId.value === record.workUnitId &&
+      descriptors.digest.value === record.digest &&
+      descriptors.leaseId.value === record.leaseId &&
+      descriptors.fencingToken.value === record.fencingToken &&
+      descriptors.stateRevision.value === record.stateRevision;
+  } catch {
+    return false;
+  }
 }
 
 export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000} = {}) {
@@ -198,6 +212,20 @@ export function runTaskLeaseTests() {
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
   const raced=store.acquire('wu-1','worker-b',0);
   tests.push(['second acquire loses CAS race',!raced.ok&&raced.reason==='stale_revision']);
+  let tokenGetterCalled=false;
+  const accessorToken={};
+  for (const [key,value] of Object.entries(first.token)) {
+    if (key === 'workUnitId') Object.defineProperty(accessorToken,key,{enumerable:true,get(){tokenGetterCalled=true;throw new Error('getter executed');}});
+    else Object.defineProperty(accessorToken,key,{enumerable:true,value});
+  }
+  tests.push(['accessor token is rejected without invoking getter',
+    !store.start('wu-1',accessorToken).ok && !tokenGetterCalled]);
+  const getTrapToken=new Proxy(first.token,{get(){throw new Error('get trap executed');}});
+  tests.push(['proxy get trap cannot forge lease token',!store.start('wu-1',getTrapToken).ok]);
+  const ownKeysTrapToken=new Proxy(first.token,{ownKeys(){throw new Error('ownKeys trap executed');}});
+  tests.push(['throwing ownKeys trap fails closed',!store.start('wu-1',ownKeysTrapToken).ok]);
+  const descriptorTrapToken=new Proxy(first.token,{getOwnPropertyDescriptor(){throw new Error('descriptor trap executed');}});
+  tests.push(['throwing descriptor trap fails closed',!store.start('wu-1',descriptorTrapToken).ok]);
   const started=store.start('wu-1',first.token);
   tests.push(['exact lease starts',started.ok&&started.lease.state==='running']);
   const oldToken=first.token;
