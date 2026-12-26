@@ -6,8 +6,9 @@ function stableIdempotencyKey(workUnitId, capabilityRequestId) {
 }
 
 function sameTuple(record, token) {
-  if (!record || !token || typeof token !== 'object' || Array.isArray(token)) return false;
+  if (!record || !token || typeof token !== 'object') return false;
   try {
+    if (Array.isArray(token)) return false;
     const prototype = Object.getPrototypeOf(token);
     if (prototype !== Object.prototype && prototype !== null) return false;
     const descriptors = Object.getOwnPropertyDescriptors(token);
@@ -331,6 +332,18 @@ export function runTaskLeaseTests() {
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
+  const revokedTokenPair=Proxy.revocable({...first.token},{});
+  revokedTokenPair.revoke();
+  const beforeRevokedToken=store.inspect('wu-1');
+  let revokedTokenResult=null;
+  let revokedTokenThrew=false;
+  try { revokedTokenResult=store.start('wu-1',revokedTokenPair.proxy); }
+  catch { revokedTokenThrew=true; }
+  const afterRevokedToken=store.inspect('wu-1');
+  tests.push(['start rejects revoked token Proxy without throwing or mutating lease',
+    !revokedTokenThrew && revokedTokenResult?.ok===false && revokedTokenResult.reason==='stale_fence' &&
+    afterRevokedToken.state===beforeRevokedToken.state &&
+    afterRevokedToken.stateRevision===beforeRevokedToken.stateRevision]);
   const transitionTimes=[100,100,109,111];
   let transitionClockCalls=0;
   const transitionClockStore=createTaskLeaseStore({clock:()=>transitionTimes[transitionClockCalls++] ?? 111,leaseMs:10});
