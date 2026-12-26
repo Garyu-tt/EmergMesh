@@ -50,6 +50,21 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertIn("symlinked Markdown source", errors[0])
             self.assertNotIn("secret-target.md", "\n".join(errors))
 
+    def test_rejects_symlinked_directories_without_scanning_targets(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            root = Path(tmp)
+            external = Path(outside)
+            (external / "secret.md").write_text("[leak](missing-secret.md)\n", encoding="utf-8")
+            link = root / "linked-docs"
+            try:
+                link.symlink_to(external, target_is_directory=True)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"directory symlink creation unavailable: {error}")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("linked-docs: symlinked directory", errors[0])
+            self.assertNotIn("missing-secret.md", "\n".join(errors))
+
 
 if __name__ == "__main__":
     unittest.main()
