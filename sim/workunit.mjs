@@ -24,17 +24,20 @@ function canonical(value, seen = new Set()) {
     result = '[' + items.join(',') + ']';
   }
   else {
-    if (Reflect.ownKeys(value).some(key => typeof key === 'symbol')) throw new TypeError('symbol property');
-    const keys = Object.keys(value).sort();
-    if (Object.getOwnPropertyNames(value).length !== keys.length) throw new TypeError('non-enumerable property');
-    for (const key of keys) {
+    // Take one descriptor snapshot. Re-querying a Proxy descriptor while
+    // serializing can otherwise validate one value and hash another.
+    const ownKeys = Reflect.ownKeys(value);
+    if (ownKeys.some(key => typeof key === 'symbol')) throw new TypeError('symbol property');
+    const entries = [];
+    for (const key of ownKeys) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('accessor property');
+      if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, 'value'))
+        throw new TypeError('accessor or non-enumerable property');
+      entries.push([key, descriptor.value]);
     }
-    result = '{' + keys.map(key => {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      return JSON.stringify(key) + ':' + canonical(descriptor.value, seen);
-    }).join(',') + '}';
+    entries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    result = '{' + entries.map(([key, item]) =>
+      JSON.stringify(key) + ':' + canonical(item, seen)).join(',') + '}';
   }
   seen.delete(value);
   return result;
@@ -48,9 +51,7 @@ function freezeDeep(value) {
   return value;
 }
 
-function validateWorkUnit(input) {
-  if (!object(input)) return {ok:false, reason:'envelope_not_object'};
-  try { canonical(input); } catch { return {ok:false, reason:'non_canonical_envelope'}; }
+function validatePlainWorkUnit(input) {
   if (Object.keys(input).some(key => !KEYS.has(key))) return {ok:false, reason:'unknown_field'};
   if (input.schema_version !== 1) return {ok:false, reason:'unsupported_schema'};
   for (const key of ['work_unit_id','tenant_id','purpose','idempotency_key'])
@@ -86,14 +87,37 @@ function validateWorkUnit(input) {
   for (const ref of input.context_refs)
     if (!object(ref) || !nonEmpty(ref.ref_id) || ref.tenant_id !== input.tenant_id ||
         !nonEmpty(ref.owner) || !nonEmpty(ref.scope)) return {ok:false, reason:'invalid_context_ref'};
-  return {ok:true, digest:digest(input)};
+  return {ok:true};
+}
+
+function inspectWorkUnit(input) {
+  if (!object(input)) return {ok:false, reason:'envelope_not_object'};
+  let encoded;
+  let envelope;
+  try {
+    encoded = canonical(input);
+    envelope = JSON.parse(encoded);
+  } catch {
+    return {ok:false, reason:'non_canonical_envelope'};
+  }
+  // All semantic checks operate on the exact detached value that will be
+  // returned and hashed, never on caller-controlled Proxy get traps.
+  const checked = validatePlainWorkUnit(envelope);
+  if (!checked.ok) return checked;
+  return {ok:true, envelope, digest:createHash('sha256').update(encoded, 'utf8').digest('hex')};
+}
+
+function validateWorkUnit(input) {
+  const checked = inspectWorkUnit(input);
+  return checked.ok ? {ok:true, digest:checked.digest} : checked;
 }
 
 function snapshotWorkUnit(input) {
-  const checked = validateWorkUnit(input);
+  const checked = inspectWorkUnit(input);
   if (!checked.ok) return checked;
-  return {ok:true, envelope:freezeDeep(JSON.parse(canonical(input))), digest:checked.digest};
+  return {ok:true, envelope:freezeDeep(checked.envelope), digest:checked.digest};
 }
+
 function attenuateDelegation(parent, child) {
   if (!object(parent) || !object(child) || !Array.isArray(parent.capabilities) ||
       !Array.isArray(parent.resources) || !Array.isArray(child.capabilities) || !Array.isArray(child.resources)) return false;
@@ -150,6 +174,17 @@ function runWorkUnitTests() {
   const proxyEnvelope=new Proxy(proxyTarget,{get(target,key,receiver){if(key==='purpose')return 'proxy-substituted';return Reflect.get(target,key,receiver);}});
   const proxySnapshot=snapshotWorkUnit(proxyEnvelope);
   check('proxy get trap cannot substitute canonical snapshot data',proxySnapshot.ok&&proxySnapshot.envelope.purpose==='prepare draft');
+  const invalidDeadline={...JSON.parse(JSON.stringify(envelope)),deadline:600};
+  const deadlineProxy=new Proxy(invalidDeadline,{get(target,key,receiver){if(key==='deadline')return 400;return Reflect.get(target,key,receiver);}});
+  check('proxy get trap cannot validate a different deadline than the snapshot',!snapshotWorkUnit(deadlineProxy).ok);
+  let purposeDescriptorReads=0;
+  const descriptorProxy=new Proxy(JSON.parse(JSON.stringify(envelope)),{getOwnPropertyDescriptor(target,key){
+    const descriptor=Reflect.getOwnPropertyDescriptor(target,key);
+    if(key==='purpose'&&descriptor&&++purposeDescriptorReads>1)return {...descriptor,value:'substituted'};
+    return descriptor;
+  }});
+  const descriptorSnapshot=snapshotWorkUnit(descriptorProxy);
+  check('canonical snapshot reads each own descriptor once',descriptorSnapshot.ok&&descriptorSnapshot.envelope.purpose==='prepare draft'&&purposeDescriptorReads===1);
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
