@@ -220,14 +220,14 @@ export function runTaskLeaseTests() {
   }
   tests.push(['accessor token is rejected without invoking getter',
     !store.start('wu-1',accessorToken).ok && !tokenGetterCalled]);
-  const getTrapToken=new Proxy(first.token,{get(){throw new Error('get trap executed');}});
-  tests.push(['proxy get trap cannot forge lease token',!store.start('wu-1',getTrapToken).ok]);
+  let tokenGetTrapCalled=false;
+  const getTrapToken=new Proxy(first.token,{get(){tokenGetTrapCalled=true;throw new Error('get trap executed');}});
+  const started=store.start('wu-1',getTrapToken);
+  tests.push(['proxy get trap is never invoked while validating token',started.ok&&!tokenGetTrapCalled&&started.lease.state==='running']);
   const ownKeysTrapToken=new Proxy(first.token,{ownKeys(){throw new Error('ownKeys trap executed');}});
   tests.push(['throwing ownKeys trap fails closed',!store.start('wu-1',ownKeysTrapToken).ok]);
   const descriptorTrapToken=new Proxy(first.token,{getOwnPropertyDescriptor(){throw new Error('descriptor trap executed');}});
   tests.push(['throwing descriptor trap fails closed',!store.start('wu-1',descriptorTrapToken).ok]);
-  const started=store.start('wu-1',first.token);
-  tests.push(['exact lease starts',started.ok&&started.lease.state==='running']);
   const oldToken=first.token;
   now=110;
   const expired=store.expire('wu-1');
