@@ -2,11 +2,11 @@ function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters
 
 function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
 
-function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string")||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
+function invite(p,id,roles,expires){if(!p.quorum||typeof id!=="string"||!id||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(r=>typeof r==="string"&&r.length>0)||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
  const t=p.invites.find(i=>i.id===request.invite);
- if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"))return false;
+ if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||typeof request.id!=="string"||!request.id||typeof request.identity!=="string"||!request.identity||typeof request.domain!=="string"||!request.domain||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(c=>typeof c==="string"&&c.length>0))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
  t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
@@ -18,7 +18,7 @@ function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for
 function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(!w.allowedDomains||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
 
 function schedule(p,w){
- if(!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!validCapacity(w.resources)||!Array.isArray(w.requires)||p.workloads.some(x=>x.id===w.id))return null;
+ if(!p.quorum||!w||typeof w.id!=="string"||!w.id||typeof w.role!=="string"||!w.role||!validCapacity(w.resources)||!Array.isArray(w.requires)||!w.requires.every(c=>typeof c==="string"&&c.length>0)||p.workloads.some(x=>x.id===w.id))return null;
  const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
  if(!choices.length)return null;
  const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],node:id,epoch:1});p.revision++;return id
@@ -48,6 +48,10 @@ function runMembershipTests(){
  check("GPU node capability admission",add(2,"gpu",1)&&schedule(p,w(2,"gpu",1))==="node-2");
  check("GPU capacity respected",schedule(p,w(3,"gpu",1))===null);
  check("no automatic voter promotion",p.voters.length===0);
+ check("empty invite role rejected",!invite(p,"ticket-empty-role",[""],100));
+ check("empty capability rejected at join",invite(p,"ticket-empty-capability",["compute"],100)&&!join(p,{...req(23),invite:"ticket-empty-capability",id:"node-empty-capability",capabilities:[""]},1));
+ check("empty workload role rejected",schedule(p,{...w(24),role:""})===null);
+ check("empty required capability rejected",schedule(p,{...w(25),requires:[""]})===null);
  check("expired invite denied",invite(p,"ticket-3",["compute"],5)&&!join(p,req(3),5));
  check("duplicate identity denied",invite(p,"ticket-4",["compute"],100)&&!join(p,{...req(4),identity:"key-0"},1));
  check("node without readiness not scheduled",invite(p,"ticket-5",["compute"],100)&&join(p,req(5),1)&&p.nodes.find(n=>n.id==="node-5").state==="joining");
