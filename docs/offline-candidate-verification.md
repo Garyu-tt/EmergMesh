@@ -23,7 +23,12 @@ In a native PowerShell session, use the Windows system tar explicitly. A differe
     if (Test-Path -LiteralPath $destination -ErrorAction Stop) { throw 'Choose a new extraction directory' }
     node -e "require('node:fs').mkdirSync(process.argv[1])" -- $destination
     if ($LASTEXITCODE -ne 0) { throw 'Could not exclusively create extraction directory' }
-    & $nativeTar -xf $archive -C $destination
-    if ($LASTEXITCODE -ne 0) { throw "Candidate extraction failed: $LASTEXITCODE" }
+    Push-Location -LiteralPath $destination
+    try {
+        & $nativeTar -xf $archive
+        if ($LASTEXITCODE -ne 0) { throw "Candidate extraction failed: $LASTEXITCODE" }
+    } finally {
+        Pop-Location
+    }
 
 Run the documented acceptance from the resulting EmergMesh directory, not the tools checkout. Do not extract after a verification failure. If extraction fails, do not run acceptance on the partial tree; choose a new destination for any retry.
