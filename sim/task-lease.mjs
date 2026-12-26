@@ -472,6 +472,17 @@ export function runTaskLeaseTests() {
     store.inspect('wu-5').state===completionBeforeHostileInput.state &&
     store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision]);
 
+  const sparseRequiredIds = new Array(1);
+  const oversizedRequiredIds = new Array(4097);
+  const sparseRequiredResult = store.complete('wu-5',fifthStart.token,sparseRequiredIds);
+  const oversizedRequiredResult = store.complete('wu-5',fifthStart.token,oversizedRequiredIds);
+  tests.push(['complete rejects sparse and oversized required-effect arrays without mutation',
+    sparseRequiredResult.reason==='invalid_required_effects' &&
+    oversizedRequiredResult.reason==='invalid_required_effects' &&
+    store.inspect('wu-5').state===completionBeforeHostileInput.state &&
+    store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision &&
+    store.inspect('wu-5').receipts.length===completionBeforeHostileInput.receipts.length]);
+
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
   const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
   tests.push(['running task succeeds after verified receipts',fifthDone.ok&&fifthDone.lease.state==='succeeded']);
