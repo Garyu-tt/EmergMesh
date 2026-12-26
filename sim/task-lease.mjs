@@ -502,6 +502,16 @@ export function runTaskLeaseTests() {
     afterClockInput.state===beforeClockInput.state &&
     afterClockInput.stateRevision===beforeClockInput.stateRevision &&
     afterClockInput.receipts.length===beforeClockInput.receipts.length]);
+  const prototypeTrapBefore=store.inspect('wu-5');
+  const prototypeTrapInput=new Proxy([], {getPrototypeOf(){throw new Error('prototype trap');}});
+  const prototypeTrapResult=store.complete('wu-5',fifthStart.token,prototypeTrapInput);
+  const prototypeTrapAfter=store.inspect('wu-5');
+  tests.push(['complete rejects throwing getPrototypeOf trap without mutation',
+    prototypeTrapResult.reason==='invalid_required_effects' &&
+    prototypeTrapAfter.state===prototypeTrapBefore.state &&
+    prototypeTrapAfter.stateRevision===prototypeTrapBefore.stateRevision &&
+    prototypeTrapAfter.receipts.length===prototypeTrapBefore.receipts.length]);
+
 
   const completionBeforeHostileInput=store.inspect('wu-5');
   const revokedRequiredPair=Proxy.revocable(['cap-5'], {});
