@@ -451,5 +451,37 @@ export function runTaskLeaseTests() {
   tests.push(['revoked reconciliation receipt Proxy fails closed without mutation',
     !revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required'&&
     store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
+  const reconcilePrototypeTrap = new Proxy(
+    {capabilityRequestId:'cap-prototype-trap',receiptId:'receipt-prototype-trap'},
+    {getPrototypeOf(){throw new Error('receipt prototype trap executed');}}
+  );
+  const reconcilePrototypeBefore = store.inspect('wu-reconcile-accessor');
+  const reconcilePrototypeResult = store.reconcileRetry(
+    'wu-reconcile-accessor', reconcilePrototypeBefore.stateRevision,
+    'effect_confirmed', false, reconcilePrototypeTrap
+  );
+  const reconcilePrototypeAfter = store.inspect('wu-reconcile-accessor');
+  tests.push(['reconciliation receipt prototype trap fails closed without mutation',
+    !reconcilePrototypeResult.ok &&
+    reconcilePrototypeResult.reason==='verified_receipt_required' &&
+    reconcilePrototypeAfter.state===reconcilePrototypeBefore.state &&
+    reconcilePrototypeAfter.stateRevision===reconcilePrototypeBefore.stateRevision &&
+    reconcilePrototypeAfter.receipts.length===reconcilePrototypeBefore.receipts.length]);
+  const reconcileDescriptorTrap = new Proxy(
+    {capabilityRequestId:'cap-descriptor-trap',receiptId:'receipt-descriptor-trap'},
+    {getOwnPropertyDescriptor(){throw new Error('receipt descriptor trap executed');}}
+  );
+  const reconcileDescriptorBefore = store.inspect('wu-reconcile-accessor');
+  const reconcileDescriptorResult = store.reconcileRetry(
+    'wu-reconcile-accessor', reconcileDescriptorBefore.stateRevision,
+    'effect_confirmed', false, reconcileDescriptorTrap
+  );
+  const reconcileDescriptorAfter = store.inspect('wu-reconcile-accessor');
+  tests.push(['reconciliation receipt descriptor trap fails closed without mutation',
+    !reconcileDescriptorResult.ok &&
+    reconcileDescriptorResult.reason==='verified_receipt_required' &&
+    reconcileDescriptorAfter.state===reconcileDescriptorBefore.state &&
+    reconcileDescriptorAfter.stateRevision===reconcileDescriptorBefore.stateRevision &&
+    reconcileDescriptorAfter.receipts.length===reconcileDescriptorBefore.receipts.length]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
