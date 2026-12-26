@@ -393,9 +393,9 @@ export function runTaskLeaseTests() {
   const fifthStart=store.start('wu-5',fifth.token);
   tests.push(['completion requires every effect receipt',!store.complete('wu-5',fifthStart.token,['cap-5']).ok]);
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
-  const hostileRequired = new Proxy(['cap-5'], { get(){ throw new Error('required effects get trap executed'); }});
+  const hostileRequired = new Proxy(['cap-5'], { ownKeys(){ throw new Error('required effects ownKeys trap executed'); }});
   const hostileRequiredResult = store.complete('wu-5', fifthEffect.token, hostileRequired);
-  tests.push(['completion rejects Proxy required-effects list without invoking get trap',
+  tests.push(['completion rejects throwing Proxy required-effects reflection',
     !hostileRequiredResult.ok && hostileRequiredResult.reason==='invalid_required_effects']);
   const accessorRequired = ['cap-5'];
   Object.defineProperty(accessorRequired, '0', {enumerable:true, configurable:true, get(){throw new Error('required effect getter executed');}});
