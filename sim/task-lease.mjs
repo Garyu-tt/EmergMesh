@@ -293,8 +293,10 @@ export function runTaskLeaseTests() {
   base.deadline=1000;
   let invalidInputClockCalls = 0;
   const invalidInputStore = createTaskLeaseStore({clock:()=>{invalidInputClockCalls++;return now;}});
+  const revokedInput = Proxy.revocable({...base},{});
+  revokedInput.revoke();
   let invalidInputRejected = false;
-  try { invalidInputStore.enqueue(Proxy.revocable({...base},{}).proxy); }
+  try { invalidInputStore.enqueue(revokedInput.proxy); }
   catch (error) { invalidInputRejected = error instanceof TypeError; }
   tests.push(['enqueue rejects revoked Proxy before reading clock',
     invalidInputRejected && invalidInputClockCalls === 0]);
