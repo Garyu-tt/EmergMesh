@@ -220,11 +220,11 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    const requiredEffects = ownStringArray(requiredCapabilityRequestIds);
+    if (!requiredEffects) return {ok:false,reason:'invalid_required_effects'};
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
-    const requiredEffects = ownStringArray(requiredCapabilityRequestIds);
-    if (!requiredEffects) return {ok:false,reason:'invalid_required_effects'};
     if (!authorized(r,'complete')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const committed=new Set(r.receipts.map(x=>x.key));
     if (requiredEffects.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
@@ -532,6 +532,31 @@ export function runTaskLeaseTests() {
   const completedWithoutEffects = store.complete('wu-required-array', requiredArrayStart.token, []);
   tests.push(['completion accepts a plain dense empty required-effect list after hostile inputs',
     completedWithoutEffects.ok && completedWithoutEffects.lease.state==='succeeded']);
+
+  let completionValidationClockCalls = 0;
+  const completionValidationStore = createTaskLeaseStore({
+    clock:()=>{completionValidationClockCalls++;return 100;}
+  });
+  completionValidationStore.enqueue({...base,workUnitId:'wu-completion-validation-clock'});
+  const validationLease = completionValidationStore.acquire('wu-completion-validation-clock','worker-validation',0);
+  const validationStart = completionValidationStore.start('wu-completion-validation-clock',validationLease.token);
+  completionValidationClockCalls = 0;
+  const validationBefore = completionValidationStore.inspect('wu-completion-validation-clock');
+  const invalidEffectsResult = completionValidationStore.complete(
+    'wu-completion-validation-clock',validationStart.token,new Array(1)
+  );
+  const validationAfter = completionValidationStore.inspect('wu-completion-validation-clock');
+  tests.push(['invalid completion effects are rejected before sampling clock without mutation',
+    !invalidEffectsResult.ok && invalidEffectsResult.reason==='invalid_required_effects' &&
+    completionValidationClockCalls===0 &&
+    validationAfter.state===validationBefore.state &&
+    validationAfter.stateRevision===validationBefore.stateRevision &&
+    validationAfter.receipts.length===validationBefore.receipts.length]);
+  const validEffectsResult = completionValidationStore.complete(
+    'wu-completion-validation-clock',validationStart.token,[]
+  );
+  tests.push(['valid completion samples clock exactly once after input validation',
+    validEffectsResult.ok && completionValidationClockCalls===1]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
