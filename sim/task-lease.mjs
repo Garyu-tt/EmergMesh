@@ -139,13 +139,20 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     return {ok:true,lease:snapshot(r)};
   }
 
-  function reconcileRetry(id, expectedRevision, outcome, retryAllowed) {
+  function reconcileRetry(id, expectedRevision, outcome, retryAllowed, reconciliation = null) {
     const r=current(id);
     if (r.state!=='expired' || r.stateRevision!==expectedRevision)
       return {ok:false,reason:'stale_or_not_expired'};
     if (outcome!=='no_effect' && outcome!=='effect_confirmed')
       return {ok:false,reason:'uncertain_outcome'};
     if (outcome==='effect_confirmed') {
+      if (!reconciliation || typeof reconciliation.capabilityRequestId!=='string' ||
+          !reconciliation.capabilityRequestId.trim() || typeof reconciliation.receiptId!=='string' ||
+          !reconciliation.receiptId.trim())
+        return {ok:false,reason:'verified_receipt_required'};
+      const key=stableIdempotencyKey(r.workUnitId,reconciliation.capabilityRequestId);
+      if (r.receipts.some(x=>x.key===key)) return {ok:false,reason:'duplicate_effect'};
+      r.receipts.push(Object.freeze({key,receiptId:reconciliation.receiptId}));
       r.state='succeeded'; r.stateRevision++;
       return {ok:true,lease:snapshot(r)};
     }
@@ -203,10 +210,25 @@ export function runTaskLeaseTests() {
   store.enqueue({...base,workUnitId:'wu-3'});
   const third=store.acquire('wu-3','worker-c',0);
   tests.push(['deadline caps lease expiry',third.ok&&third.lease.expiresAt===120]);
+  now=120;
+  const uncertain = store.expire('wu-3');
+  tests.push(['exact lease deadline expires',uncertain.ok&&uncertain.lease.state==='expired']);
+  const unknown = store.reconcileRetry('wu-3',uncertain.lease.stateRevision,'ambiguous',true);
+  tests.push(['ambiguous outcome is not retried',!unknown.ok&&unknown.reason==='uncertain_outcome'&&store.inspect('wu-3').state==='expired']);
+  const missingReceipt = store.reconcileRetry('wu-3',uncertain.lease.stateRevision,'effect_confirmed',false);
+  tests.push(['effect confirmation requires a receipt',!missingReceipt.ok&&missingReceipt.reason==='verified_receipt_required']);
   const wrongDigest={...third.token,digest:'sha256:forged'};
   tests.push(['digest substitution rejected',!store.start('wu-3',wrongDigest).ok]);
   tests.push(['stale revision cancellation rejected',!store.cancel('wu-3',0,true).ok]);
   tests.push(['unauthorized cancellation rejected',!store.cancel('wu-3',third.lease.stateRevision,false).ok]);
+  store.enqueue({...base,workUnitId:'wu-4'});
+  const fourth=store.acquire('wu-4','worker-d',0);
+  store.start('wu-4',fourth.token);
+  now=140;
+  const fourthExpired=store.expire('wu-4');
+  const confirmed=store.reconcileRetry('wu-4',fourthExpired.lease.stateRevision,'effect_confirmed',false,
+    {capabilityRequestId:'cap-4',receiptId:'provider-receipt-4'});
+  tests.push(['reconciled effect succeeds only with durable receipt',confirmed.ok&&confirmed.lease.state==='succeeded'&&confirmed.lease.receipts.length===1]);
   let threw=false;
   try { stableIdempotencyKey('', 'cap'); } catch { threw=true; }
   tests.push(['invalid effect identity rejected',threw]);
