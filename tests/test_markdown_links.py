@@ -22,12 +22,15 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "[missing](absent.md) [escape](../outside.md)\n", encoding="utf-8"
+                "[missing](absent.md) [escape](../outside.md) "
+                "[encoded escape](%2e%2e%2Foutside.md)\n",
+                encoding="utf-8",
             )
             errors = local_link_errors(root)
-            self.assertEqual(len(errors), 2)
+            self.assertEqual(len(errors), 3)
             self.assertIn("missing local target", errors[0])
             self.assertIn("escapes repository", errors[1])
+            self.assertIn("escapes repository", errors[2])
 
     def test_ignores_fragment_only_links(self):
         with tempfile.TemporaryDirectory() as tmp:
