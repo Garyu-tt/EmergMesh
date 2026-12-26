@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - architecture/r03-simulator
+      - chat/array-length-descriptor-20261226
 
 permissions:
   contents: read
