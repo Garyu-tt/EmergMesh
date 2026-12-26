@@ -35,10 +35,11 @@ function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for
 function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(!w.allowedDomains||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
 
 function schedule(p,w){
- if(!p.quorum||!w||!validIdentifier(w.id)||!validIdentifier(w.role)||!validCapacity(w.resources)||!Array.isArray(w.requires)||!w.requires.every(validIdentifier)||p.workloads.some(x=>x.id===w.id))return null;
+ let resources;try{resources=normalizeCapacity(w?.resources)}catch{return null}
+ if(!p.quorum||!w||!validIdentifier(w.id)||!validIdentifier(w.role)||!resources||!Array.isArray(w.requires)||!w.requires.every(validIdentifier)||p.workloads.some(x=>x.id===w.id))return null;
  const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
  if(!choices.length)return null;
- const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],node:id,epoch:1});p.revision++;return id
+ const id=choices[0].n.id;p.workloads.push({...w,resources,requires:[...w.requires],node:id,epoch:1});p.revision++;return id
 }
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
@@ -64,6 +65,8 @@ function runMembershipTests(){
  const hostileCapacity=new Proxy({ram:16,cpu:8,disk:100,gpu:0},{getPrototypeOf(){throw Error("hostile prototype trap")}});
  check("throwing capacity proxy rejected without consuming invite",invite(p,"ticket-proxy-capacity",["compute"],100)&&!join(p,{...req(34),invite:"ticket-proxy-capacity",capacity:hostileCapacity},1)&&!p.invites.find(i=>i.id==="ticket-proxy-capacity").used);
  check("single node bootstrap",add(0)&&poolHealth(p).nodes===1);
+ let workloadGetterReads=0;const accessorResources={cpu:2,disk:10,gpu:0};Object.defineProperty(accessorResources,"ram",{enumerable:true,get(){workloadGetterReads++;return 4}});
+ check("workload resource accessors rejected without execution",schedule(p,{...w(90),resources:accessorResources})===null&&workloadGetterReads===0);
  check("single node workload",schedule(p,w(0))==="node-0");
  check("single node HA not promised",poolHealth(p).controlRedundancy==="not_guaranteed");
  check("unapproved join denied",!join(p,req(1),1));
