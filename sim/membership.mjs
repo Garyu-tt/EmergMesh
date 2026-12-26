@@ -2,16 +2,17 @@ function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters
 
 function validIdentifier(value){return typeof value==="string"&&value.trim().length>0}
 
-function validCapacity(c){try{if(!c||typeof c!=="object"||Array.isArray(c))return false;const proto=Object.getPrototypeOf(c);if(proto!==Object.prototype&&proto!==null)return false;const keys=Reflect.ownKeys(c);if(keys.length!==4||!["ram","cpu","disk","gpu"].every(k=>keys.includes(k)))return false;return ["ram","cpu","disk","gpu"].every(k=>{const d=Object.getOwnPropertyDescriptor(c,k);return !!d&&d.enumerable&&Object.hasOwn(d,"value")&&Number.isFinite(d.value)&&d.value>=0})}catch{return false}}
+function capacitySnapshot(c){try{if(!c||typeof c!=="object"||Array.isArray(c))return null;const proto=Object.getPrototypeOf(c);if(proto!==Object.prototype&&proto!==null)return null;const keys=Reflect.ownKeys(c);if(keys.length!==4||!["ram","cpu","disk","gpu"].every(k=>keys.includes(k)))return null;const snapshot={};for(const k of ["ram","cpu","disk","gpu"]){const d=Object.getOwnPropertyDescriptor(c,k);if(!d||!d.enumerable||!Object.hasOwn(d,"value")||!Number.isFinite(d.value)||d.value<0)return null;snapshot[k]=d.value}return snapshot}catch{return null}}
+function validCapacity(c){return capacitySnapshot(c)!==null}
 
 function invite(p,id,roles,expires){if(!p.quorum||!validIdentifier(id)||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(validIdentifier)||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
  if(!request||typeof request!=="object"||Array.isArray(request))return false;
- const t=p.invites.find(i=>i.id===request.invite);
- if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||!validIdentifier(request.id)||!validIdentifier(request.identity)||!validIdentifier(request.domain)||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(validIdentifier))return false;
+ const t=p.invites.find(i=>i.id===request.invite),capacity=capacitySnapshot(request.capacity);
+ if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||!validIdentifier(request.id)||!validIdentifier(request.identity)||!validIdentifier(request.domain)||!capacity||!Array.isArray(request.capabilities)||!request.capabilities.every(validIdentifier))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
- t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity:{...request.capacity},capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
+ t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
 }
 
 function ready(p,id,evidence){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="joining"||evidence?.checksPassed!==true||evidence?.identity!==n.identity)return false;n.state="ready";n.fresh=true;p.revision++;return true}
@@ -21,10 +22,12 @@ function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for
 function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(!w.allowedDomains||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
 
 function schedule(p,w){
- if(!p.quorum||!w||!validIdentifier(w.id)||!validIdentifier(w.role)||!validCapacity(w.resources)||!Array.isArray(w.requires)||!w.requires.every(validIdentifier)||p.workloads.some(x=>x.id===w.id))return null;
- const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
+ if(!p.quorum||!w||!validIdentifier(w.id)||!validIdentifier(w.role)||!Array.isArray(w.requires)||!w.requires.every(validIdentifier)||p.workloads.some(x=>x.id===w.id))return null;
+ const resources=capacitySnapshot(w.resources);if(!resources)return null;
+ const safeWorkload={...w,resources};
+ const choices=p.nodes.filter(n=>eligible(p,safeWorkload,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
  if(!choices.length)return null;
- const id=choices[0].n.id;p.workloads.push({...w,resources:{...w.resources},requires:[...w.requires],node:id,epoch:1});p.revision++;return id
+ const id=choices[0].n.id;p.workloads.push({...safeWorkload,resources,requires:[...w.requires],node:id,epoch:1});p.revision++;return id
 }
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
@@ -60,6 +63,11 @@ function runMembershipTests(){
  check("capacity extra keys rejected",invite(p,"ticket-extra-capacity",["compute"],100)&&!join(p,{...req(41),invite:"ticket-extra-capacity",capacity:{ram:16,cpu:8,disk:100,gpu:0,extra:1}},1));
  const hostileCapacity=new Proxy({ram:16,cpu:8,disk:100,gpu:0},{ownKeys(){throw Error("hostile proxy")}});
  check("hostile capacity proxy rejected",invite(p,"ticket-proxy-capacity",["compute"],100)&&!join(p,{...req(42),invite:"ticket-proxy-capacity",capacity:hostileCapacity},1));
+ const snapshotPool=createPool(),proxyGetCapacity=new Proxy({ram:16,cpu:8,disk:100,gpu:0},{get(){throw Error("capacity get trap must not run")}});
+ check("capacity proxy snapshots descriptors without invoking get",invite(snapshotPool,"ticket-proxy-snapshot",["compute"],100)&&join(snapshotPool,{...req(43),invite:"ticket-proxy-snapshot",id:"node-proxy-snapshot",capacity:proxyGetCapacity},1)&&snapshotPool.nodes[0].capacity.ram===16);
+ const resourcePool=createPool();invite(resourcePool,"ticket-resource-proxy",["compute"],100);join(resourcePool,{...req(44),invite:"ticket-resource-proxy",id:"node-resource-proxy"},1);ready(resourcePool,"node-resource-proxy",{checksPassed:true,identity:"key-44"});
+ const proxyResources=new Proxy({ram:4,cpu:2,disk:10,gpu:0},{get(){throw Error("resource get trap must not run")}});
+ check("workload resources snapshot descriptors without invoking get",schedule(resourcePool,{...w(44),resources:proxyResources})==="node-resource-proxy");
  check("single node bootstrap",add(0)&&poolHealth(p).nodes===1);
  check("single node workload",schedule(p,w(0))==="node-0");
  check("single node HA not promised",poolHealth(p).controlRedundancy==="not_guaranteed");
