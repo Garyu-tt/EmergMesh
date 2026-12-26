@@ -512,6 +512,21 @@ export function runTaskLeaseTests() {
     prototypeTrapAfter.stateRevision===prototypeTrapBefore.stateRevision &&
     prototypeTrapAfter.receipts.length===prototypeTrapBefore.receipts.length]);
 
+  for (const [label, handler] of [
+    ['ownKeys', {ownKeys(){throw new Error('completion ownKeys trap');}}],
+    ['getOwnPropertyDescriptor', {getOwnPropertyDescriptor(){throw new Error('completion descriptor trap');}}]
+  ]) {
+    const trapBefore=store.inspect('wu-5');
+    const trapInput=new Proxy(['cap-5'],handler);
+    const trapResult=store.complete('wu-5',fifthStart.token,trapInput);
+    const trapAfter=store.inspect('wu-5');
+    tests.push(['complete rejects throwing '+label+' trap without mutation',
+      trapResult.reason==='invalid_required_effects' &&
+      trapAfter.state===trapBefore.state &&
+      trapAfter.stateRevision===trapBefore.stateRevision &&
+      trapAfter.receipts.length===trapBefore.receipts.length]);
+  }
+
 
   const completionBeforeHostileInput=store.inspect('wu-5');
   const revokedRequiredPair=Proxy.revocable(['cap-5'], {});
