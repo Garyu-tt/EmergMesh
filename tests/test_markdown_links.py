@@ -52,6 +52,17 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("missing local target", errors[0])
 
+    def test_backtick_in_backtick_fence_info_does_not_open_fence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "```bad`info\n[missing](absent.md)\n",
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing local target", errors[0])
+
     def test_ignores_fragment_only_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
