@@ -258,6 +258,34 @@ export function runTaskLeaseTests() {
     try { invalidClockStore.enqueue(base); } catch (error) { invalidClockRejected=error instanceof RangeError; }
     tests.push(['invalid clock value rejected: '+String(invalidNow),invalidClockRejected]);
   }
+  // Every time-sensitive transition must use the validated clock adapter,
+  // and a bad clock must not partially mutate the lease.
+  function invalidClockLeavesStateUnchanged(label, prepare, operation, expectedState) {
+    let clockValue = 100;
+    const guardedStore = createTaskLeaseStore({clock:()=>clockValue, leaseMs:10});
+    guardedStore.enqueue({...base,workUnitId:'wu-invalid-clock-'+label});
+    const prepared = prepare(guardedStore, 'wu-invalid-clock-'+label);
+    clockValue = NaN;
+    let rejected = false;
+    try { operation(guardedStore, 'wu-invalid-clock-'+label, prepared); }
+    catch (error) { rejected = error instanceof RangeError; }
+    const after = guardedStore.inspect('wu-invalid-clock-'+label);
+    tests.push(['invalid clock rejected by '+label+' without state mutation',
+      rejected && after.state===expectedState]);
+  }
+  invalidClockLeavesStateUnchanged('acquire',()=>null,(s,id)=>s.acquire(id,'worker-invalid',0),'queued');
+  invalidClockLeavesStateUnchanged('start',(s,id)=>s.acquire(id,'worker-invalid',0).token,
+    (s,id,token)=>s.start(id,token),'leased');
+  invalidClockLeavesStateUnchanged('renew',(s,id)=>s.acquire(id,'worker-invalid',0).token,
+    (s,id,token)=>s.renew(id,token,110),'leased');
+  invalidClockLeavesStateUnchanged('expire',(s,id)=>s.acquire(id,'worker-invalid',0).token,
+    (s,id)=>s.expire(id),'leased');
+  invalidClockLeavesStateUnchanged('commitReceipt',(s,id)=>{
+    const lease=s.acquire(id,'worker-invalid',0); return s.start(id,lease.token).token;
+  },(s,id,token)=>s.commitReceipt(id,token,'cap-invalid','receipt-invalid'),'running');
+  invalidClockLeavesStateUnchanged('complete',(s,id)=>{
+    const lease=s.acquire(id,'worker-invalid',0); return s.start(id,lease.token).token;
+  },(s,id,token)=>s.complete(id,token,[]),'running');
   let clockCalls=0;
   const clockStore=createTaskLeaseStore({clock:()=>{clockCalls++;return 100;}});
   clockStore.enqueue({...base,workUnitId:'wu-clock'});
