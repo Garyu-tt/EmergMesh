@@ -52,6 +52,28 @@ function ownReconciliationReceipt(input) {
   }
 }
 
+function ownStringArray(input, maximumLength = 64) {
+  try {
+    if (!Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype) return null;
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    const length = descriptors.length?.value;
+    if (!Number.isSafeInteger(length) || length < 0 || length > maximumLength) return null;
+    const keys = Reflect.ownKeys(descriptors);
+    if (keys.length !== length + 1) return null;
+    const result = [];
+    for (let index = 0; index < length; index++) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor || descriptor.enumerable !== true ||
+          !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
+          typeof descriptor.value !== 'string' || !descriptor.value.trim()) return null;
+      result.push(descriptor.value);
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 function ownDataInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   try {
@@ -201,12 +223,11 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
-    if (!Array.isArray(requiredCapabilityRequestIds) ||
-        requiredCapabilityRequestIds.some(x=>typeof x!=='string' || !x.trim()))
-      return {ok:false,reason:'invalid_required_effects'};
+    const requiredEffects = ownStringArray(requiredCapabilityRequestIds);
+    if (!requiredEffects) return {ok:false,reason:'invalid_required_effects'};
     if (!authorized(r,'complete')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const committed=new Set(r.receipts.map(x=>x.key));
-    if (requiredCapabilityRequestIds.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
+    if (requiredEffects.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
       return {ok:false,reason:'missing_verified_receipt'};
     r.state='succeeded'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
@@ -483,5 +504,34 @@ export function runTaskLeaseTests() {
     reconcileDescriptorAfter.state===reconcileDescriptorBefore.state &&
     reconcileDescriptorAfter.stateRevision===reconcileDescriptorBefore.stateRevision &&
     reconcileDescriptorAfter.receipts.length===reconcileDescriptorBefore.receipts.length]);
+  store.enqueue({...base,workUnitId:'wu-required-array'});
+  const requiredArrayLease=store.acquire('wu-required-array','worker-required-array',0);
+  const requiredArrayStart=store.start('wu-required-array',requiredArrayLease.token);
+  const requiredArrayBefore=store.inspect('wu-required-array');
+  const sparseRequired = new Array(1);
+  const oversizedRequired = new Array(65).fill('cap');
+  let requiredGetterCalled = false;
+  const accessorRequired = ['cap'];
+  Object.defineProperty(accessorRequired, '0', {enumerable:true,get(){requiredGetterCalled=true;throw new Error('required effect getter executed');}});
+  const requiredArrayProxy = new Proxy(['cap'], {ownKeys(){throw new Error('required effects ownKeys trap executed');}});
+  const revokedRequiredPair = Proxy.revocable(['cap'], {});
+  revokedRequiredPair.revoke();
+  const malformedRequiredArrays = [
+    sparseRequired, oversizedRequired, accessorRequired,
+    requiredArrayProxy, revokedRequiredPair.proxy, ['cap', '']
+  ];
+  const malformedRequiredResults = malformedRequiredArrays.map(value =>
+    store.complete('wu-required-array', requiredArrayStart.token, value));
+  const requiredArrayAfter = store.inspect('wu-required-array');
+  tests.push(['completion rejects sparse, oversized and hostile required-effect arrays without mutation',
+    malformedRequiredResults.every(result => !result.ok && result.reason==='invalid_required_effects') &&
+    !requiredGetterCalled &&
+    requiredArrayAfter.state===requiredArrayBefore.state &&
+    requiredArrayAfter.stateRevision===requiredArrayBefore.stateRevision &&
+    requiredArrayAfter.receipts.length===requiredArrayBefore.receipts.length]);
+  const completedWithoutEffects = store.complete('wu-required-array', requiredArrayStart.token, []);
+  tests.push(['completion accepts a plain dense empty required-effect list after hostile inputs',
+    completedWithoutEffects.ok && completedWithoutEffects.lease.state==='succeeded']);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
