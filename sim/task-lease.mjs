@@ -187,6 +187,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function commitReceipt(id, supplied, capabilityRequestId, receiptId) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    const canonicalReceiptId = value => typeof value === 'string' && value.length > 0 &&
+      value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\p{Cf}]/u.test(value);
+    if (!canonicalReceiptId(capabilityRequestId) || !canonicalReceiptId(receiptId))
+      return {ok:false,reason:'invalid_receipt'};
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
@@ -374,6 +378,36 @@ export function runTaskLeaseTests() {
   const receiptStarted=receiptClockStore.start('wu-clock-receipt',receiptLease.token);
   const clockReceipt=receiptClockStore.commitReceipt('wu-clock-receipt',receiptStarted.token,'cap-clock','receipt-clock');
   tests.push(['commitReceipt samples clock once at lease boundary',clockReceipt.ok&&receiptClockCalls===4]);
+
+  let canonicalReceiptClockCalls=0;
+  let canonicalReceiptAuthCalls=0;
+  const canonicalReceiptStore=createTaskLeaseStore({
+    clock:()=>{canonicalReceiptClockCalls++;return 100;},
+    authorize:()=>{canonicalReceiptAuthCalls++;return true;}
+  });
+  canonicalReceiptStore.enqueue({...base,workUnitId:'wu-canonical-receipt'});
+  const canonicalReceiptLease=canonicalReceiptStore.acquire('wu-canonical-receipt','worker-canonical',0);
+  const canonicalReceiptStarted=canonicalReceiptStore.start('wu-canonical-receipt',canonicalReceiptLease.token);
+  const canonicalClockBefore=canonicalReceiptClockCalls;
+  const canonicalAuthBefore=canonicalReceiptAuthCalls;
+  const canonicalBefore=canonicalReceiptStore.inspect('wu-canonical-receipt');
+  for (const [capabilityId, receiptId] of [
+    ['cap-\u200bhidden','receipt-valid'],
+    ['cap-valid','receipt-\u202ereversed'],
+    ['cap-\u0085control','receipt-valid'],
+    ['cap-valid',' receipt-padded']
+  ]) {
+    const rejected=canonicalReceiptStore.commitReceipt('wu-canonical-receipt',
+      canonicalReceiptStarted.token,capabilityId,receiptId);
+    const after=canonicalReceiptStore.inspect('wu-canonical-receipt');
+    tests.push(['commitReceipt rejects Unicode format/control and padded IDs before side effects',
+      rejected.reason==='invalid_receipt' &&
+      canonicalReceiptClockCalls===canonicalClockBefore &&
+      canonicalReceiptAuthCalls===canonicalAuthBefore &&
+      after.state===canonicalBefore.state &&
+      after.stateRevision===canonicalBefore.stateRevision &&
+      after.receipts.length===canonicalBefore.receipts.length]);
+  }
   const completionTimes=[100,100,100,100,109,111];
   let completionClockCalls=0;
   const completionClockStore=createTaskLeaseStore({clock:()=>completionTimes[completionClockCalls++] ?? 111,leaseMs:10});
