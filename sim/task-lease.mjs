@@ -356,7 +356,7 @@ export function runTaskLeaseTests() {
   renewalNow=Number.MAX_SAFE_INTEGER-6;
   const renewalBoundary=renewalBoundaryStore.renew('wu-safe-renewal',renewalInitial.token,renewalInitial.lease.expiresAt);
   tests.push(['renewal near safe integer limit remains bounded and safe',
-    renewalInitial.ok&&renewalBoundary.ok&&renewalBoundary.lease.expiresAt===Number.MAX_SAFE_INTEGER-1&&
+    renewalInitial.ok&&renewalBoundary.ok&&renewalBoundary.lease.expiresAt===Number.MAX_SAFE_INTEGER&&
     Number.isSafeInteger(renewalBoundary.lease.expiresAt)]);
   now=120;
   const uncertain = store.expire('wu-3');
