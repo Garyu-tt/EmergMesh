@@ -384,5 +384,15 @@ export function runTaskLeaseTests() {
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
   const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
   tests.push(['running task succeeds after verified receipts',fifthDone.ok&&fifthDone.lease.state==='succeeded']);
+  let enqueueClockThrows=true;
+  const enqueueThrowStore=createTaskLeaseStore({clock:()=>{if(enqueueClockThrows)throw new Error('clock unavailable');return 100;}});
+  let enqueueClockException=false;
+  try { enqueueThrowStore.enqueue({...base,workUnitId:'wu-clock-throw-retry'}); }
+  catch (error) { enqueueClockException=error instanceof Error && error.message==='clock unavailable'; }
+  enqueueClockThrows=false;
+  const enqueueAfterClockRecovery=enqueueThrowStore.enqueue({...base,workUnitId:'wu-clock-throw-retry'});
+  tests.push(['throwing enqueue clock leaves identifier reusable after recovery',
+    enqueueClockException && enqueueAfterClockRecovery.state==='queued' &&
+    enqueueAfterClockRecovery.stateRevision===0]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
