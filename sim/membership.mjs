@@ -7,6 +7,7 @@ function validCapacity(c){return c&&["ram","cpu","disk","gpu"].every(k=>Number.i
 function invite(p,id,roles,expires){if(!p.quorum||!validIdentifier(id)||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(validIdentifier)||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
+ if(!request||typeof request!=="object"||Array.isArray(request))return false;
  const t=p.invites.find(i=>i.id===request.invite);
  if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||!validIdentifier(request.id)||!validIdentifier(request.identity)||!validIdentifier(request.domain)||!validCapacity(request.capacity)||!Array.isArray(request.capabilities)||!request.capabilities.every(validIdentifier))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
@@ -58,6 +59,11 @@ function runMembershipTests(){
  check("whitespace-only join capability rejected",invite(p,"ticket-space-capability",["compute"],100)&&!join(p,{...req(26),invite:"ticket-space-capability",id:"node-space-capability",capabilities:["\t "]},1));
  check("whitespace-only workload role rejected",schedule(p,{...w(27),role:" \t"})===null);
  check("whitespace-only required capability rejected",schedule(p,{...w(28),requires:[" \n"]})===null);
+ const guarded=invite(p,"ticket-null-request",["compute"],100);
+ check("null join request rejected without consuming invite",guarded&&!join(p,null,1)&&p.invites.find(i=>i.id==="ticket-null-request").used===false);
+ check("undefined join request rejected",!join(p,undefined,1));
+ check("array join request rejected",!join(p,[],1));
+ check("primitive join request rejected",!join(p,"ticket-null-request",1));
  check("expired invite denied",invite(p,"ticket-3",["compute"],5)&&!join(p,req(3),5));
  check("duplicate identity denied",invite(p,"ticket-4",["compute"],100)&&!join(p,{...req(4),identity:"key-0"},1));
  check("node without readiness not scheduled",invite(p,"ticket-5",["compute"],100)&&join(p,req(5),1)&&p.nodes.find(n=>n.id==="node-5").state==="joining");
