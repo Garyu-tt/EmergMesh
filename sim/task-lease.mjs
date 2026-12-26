@@ -278,6 +278,84 @@ export function runTaskLeaseTests() {
   catch (error) { acquireClockRejected = error instanceof TypeError; }
   tests.push(['invalid acquire clock sample cannot grant a lease',
     acquireClockRejected && brokenAcquireStore.inspect('wu-broken-acquire-clock').state==='queued']);
+  let failureClockValue = 100;
+  const failureClockStore = createTaskLeaseStore({clock:()=>failureClockValue,leaseMs:10});
+  failureClockStore.enqueue({...base,workUnitId:'wu-clock-failure-atomicity',deadline:1000});
+  const failureLease = failureClockStore.acquire('wu-clock-failure-atomicity','worker-failure',0);
+  const failureBeforeStart = failureClockStore.inspect('wu-clock-failure-atomicity');
+  failureClockValue = NaN;
+  let startClockRejected = false;
+  try { failureClockStore.start('wu-clock-failure-atomicity',failureLease.token); }
+  catch (error) { startClockRejected = error instanceof TypeError; }
+  const afterFailedStart = failureClockStore.inspect('wu-clock-failure-atomicity');
+  tests.push(['invalid transition clock preserves lease state and revision',
+    startClockRejected && afterFailedStart.state === failureBeforeStart.state &&
+    afterFailedStart.stateRevision === failureBeforeStart.stateRevision &&
+    afterFailedStart.expiresAt === failureBeforeStart.expiresAt]);
+  failureClockValue = 100;
+  const failureStarted = failureClockStore.start('wu-clock-failure-atomicity',failureLease.token);
+  const beforeFailedRenew = failureClockStore.inspect('wu-clock-failure-atomicity');
+  failureClockValue = NaN;
+  let renewClockRejected = false;
+  try { failureClockStore.renew('wu-clock-failure-atomicity',failureStarted.token,beforeFailedRenew.expiresAt); }
+  catch (error) { renewClockRejected = error instanceof TypeError; }
+  const afterFailedRenew = failureClockStore.inspect('wu-clock-failure-atomicity');
+  tests.push(['invalid renew clock preserves expiry and revision',
+    renewClockRejected && afterFailedRenew.expiresAt === beforeFailedRenew.expiresAt &&
+    afterFailedRenew.stateRevision === beforeFailedRenew.stateRevision]);
+  failureClockValue = 100;
+  const failureRenewed = failureClockStore.renew('wu-clock-failure-atomicity',failureStarted.token,beforeFailedRenew.expiresAt);
+  const beforeFailedReceipt = failureClockStore.inspect('wu-clock-failure-atomicity');
+  failureClockValue = NaN;
+  let receiptClockRejected = false;
+  try { failureClockStore.commitReceipt('wu-clock-failure-atomicity',failureRenewed.token,'cap-failure','receipt-failure'); }
+  catch (error) { receiptClockRejected = error instanceof TypeError; }
+  const afterFailedReceipt = failureClockStore.inspect('wu-clock-failure-atomicity');
+  tests.push(['invalid receipt clock commits no receipt or revision',
+    receiptClockRejected && afterFailedReceipt.receipts.length === beforeFailedReceipt.receipts.length &&
+    afterFailedReceipt.stateRevision === beforeFailedReceipt.stateRevision]);
+  failureClockValue = 100;
+  const failureReceipt = failureClockStore.commitReceipt('wu-clock-failure-atomicity',failureRenewed.token,'cap-failure','receipt-failure');
+  const beforeFailedComplete = failureClockStore.inspect('wu-clock-failure-atomicity');
+  failureClockValue = NaN;
+  let completeClockRejected = false;
+  try { failureClockStore.complete('wu-clock-failure-atomicity',failureReceipt.token,['cap-failure']); }
+  catch (error) { completeClockRejected = error instanceof TypeError; }
+  const afterFailedComplete = failureClockStore.inspect('wu-clock-failure-atomicity');
+  tests.push(['invalid completion clock preserves running state and revision',
+    completeClockRejected && afterFailedComplete.state === 'running' &&
+    afterFailedComplete.stateRevision === beforeFailedComplete.stateRevision]);
+  failureClockValue = 100;
+  const failureCompleted = failureClockStore.complete('wu-clock-failure-atomicity',failureReceipt.token,['cap-failure']);
+  tests.push(['valid clock permits completion after rejected clock sample',failureCompleted.ok]);
+
+  let expiryClockValue = 100;
+  const expiryClockStore = createTaskLeaseStore({clock:()=>expiryClockValue,leaseMs:10});
+  expiryClockStore.enqueue({...base,workUnitId:'wu-expire-clock-failure',deadline:1000});
+  expiryClockStore.acquire('wu-expire-clock-failure','worker-expire',0);
+  const beforeFailedExpire = expiryClockStore.inspect('wu-expire-clock-failure');
+  expiryClockValue = NaN;
+  let expireClockRejected = false;
+  try { expiryClockStore.expire('wu-expire-clock-failure'); }
+  catch (error) { expireClockRejected = error instanceof TypeError; }
+  const afterFailedExpire = expiryClockStore.inspect('wu-expire-clock-failure');
+  tests.push(['invalid expiry clock leaves lease active and revision unchanged',
+    expireClockRejected && afterFailedExpire.state === beforeFailedExpire.state &&
+    afterFailedExpire.stateRevision === beforeFailedExpire.stateRevision]);
+  expiryClockValue = 110;
+  const expiryClockResult = expiryClockStore.expire('wu-expire-clock-failure');
+  const beforeFailedRetry = expiryClockStore.inspect('wu-expire-clock-failure');
+  expiryClockValue = NaN;
+  let retryClockRejected = false;
+  try { expiryClockStore.reconcileRetry('wu-expire-clock-failure',beforeFailedRetry.stateRevision,'no_effect',true); }
+  catch (error) { retryClockRejected = error instanceof TypeError; }
+  const afterFailedRetry = expiryClockStore.inspect('wu-expire-clock-failure');
+  tests.push(['invalid retry clock preserves expired state and revision',
+    expiryClockResult.ok && retryClockRejected && afterFailedRetry.state === 'expired' &&
+    afterFailedRetry.stateRevision === beforeFailedRetry.stateRevision]);
+  expiryClockValue = 120;
+  const recoveredRetry = expiryClockStore.reconcileRetry('wu-expire-clock-failure',afterFailedRetry.stateRevision,'no_effect',true);
+  tests.push(['valid clock permits retry after rejected retry clock sample',recoveredRetry.ok && recoveredRetry.lease.state === 'retry_wait']);
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
