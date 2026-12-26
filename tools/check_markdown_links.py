@@ -9,6 +9,32 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
+FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n)?$")
+FENCE_CLOSE = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*(?:\n)?$")
+
+
+def mask_fenced_code(text: str) -> str:
+    """Replace fenced code content with spaces while preserving line positions."""
+    output: list[str] = []
+    fence_char: str | None = None
+    fence_size = 0
+    for line in text.splitlines(keepends=True):
+        if fence_char is None:
+            opening = FENCE_OPEN.match(line)
+            if opening:
+                marker = opening.group(1)
+                fence_char, fence_size = marker[0], len(marker)
+                output.append("".join("\n" if char == "\n" else " " for char in line))
+            else:
+                output.append(line)
+            continue
+        closing = FENCE_CLOSE.match(line)
+        if closing and closing.group(1)[0] == fence_char and len(closing.group(1)) >= fence_size:
+            output.append("".join("\n" if char == "\n" else " " for char in line))
+            fence_char, fence_size = None, 0
+        else:
+            output.append("".join("\n" if char == "\n" else " " for char in line))
+    return "".join(output)
 
 
 def local_link_errors(root: Path) -> list[str]:
@@ -18,7 +44,8 @@ def local_link_errors(root: Path) -> list[str]:
         if ".git" in source.parts:
             continue
         text = source.read_text(encoding="utf-8")
-        for match in LINK.finditer(text):
+        visible = mask_fenced_code(text)
+        for match in LINK.finditer(visible):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
