@@ -95,14 +95,16 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function enqueue(input) {
     const data = ownDataInput(input);
-    const now = readNow();
     if (!data ||
         !['workUnitId','digest','tenantId','agentPassportId','grantId'].every(k =>
           typeof data[k] === 'string' && data[k].trim()) ||
-        !Number.isSafeInteger(data.deadline) || data.deadline <= now ||
+        !Number.isSafeInteger(data.deadline) ||
         !Number.isSafeInteger(data.maxAttempts) || data.maxAttempts < 1 ||
         !Number.isSafeInteger(data.passportRevision) || data.passportRevision < 0 ||
         !Number.isSafeInteger(data.policyRevision) || data.policyRevision < 0)
+      throw new TypeError('invalid WorkUnit lease descriptor');
+    const now = readNow();
+    if (data.deadline <= now)
       throw new TypeError('invalid WorkUnit lease descriptor');
     if (records.has(data.workUnitId)) throw new Error('work_unit_exists');
     const record = {
@@ -289,6 +291,13 @@ export function runTaskLeaseTests() {
     passportRevision:1,grantId:'grant-a',policyRevision:4,deadline:100,maxAttempts:3};
   // Use a deadline beyond the injected current time.
   base.deadline=1000;
+  let invalidInputClockCalls = 0;
+  const invalidInputStore = createTaskLeaseStore({clock:()=>{invalidInputClockCalls++;return now;}});
+  let invalidInputRejected = false;
+  try { invalidInputStore.enqueue(Proxy.revocable({...base},{}).proxy); }
+  catch (error) { invalidInputRejected = error instanceof TypeError; }
+  tests.push(['enqueue rejects revoked Proxy before reading clock',
+    invalidInputRejected && invalidInputClockCalls === 0]);
   let enqueueGetterCalled=false;
   const accessorInput={...base};
   Object.defineProperty(accessorInput,'workUnitId',{enumerable:true,get(){enqueueGetterCalled=true;throw new Error('input getter executed');}});
