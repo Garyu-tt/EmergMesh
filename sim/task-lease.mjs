@@ -53,8 +53,9 @@ function ownReconciliationReceipt(input) {
 }
 
 function ownDataInput(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  if (!input || typeof input !== 'object') return null;
   try {
+    if (Array.isArray(input)) return null;
     const prototype = Object.getPrototypeOf(input);
     if (prototype !== Object.prototype && prototype !== null) return null;
     const keys = ['workUnitId','digest','tenantId','agentPassportId','passportRevision','grantId','policyRevision','deadline','maxAttempts'];
@@ -291,6 +292,11 @@ export function runTaskLeaseTests() {
   let hostileInputRejected=false;
   try { store.enqueue(hostileInput); } catch (error) { hostileInputRejected=error instanceof TypeError; }
   tests.push(['enqueue rejects throwing Proxy descriptors without leaking exception',hostileInputRejected]);
+  const revokedEnqueuePair=Proxy.revocable({...base,workUnitId:'wu-revoked-enqueue'}, {});
+  revokedEnqueuePair.revoke();
+  let revokedEnqueueRejected=false;
+  try { store.enqueue(revokedEnqueuePair.proxy); } catch (error) { revokedEnqueueRejected=error instanceof TypeError; }
+  tests.push(['enqueue rejects revoked Proxy without leaking reflection exception',revokedEnqueueRejected]);
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
