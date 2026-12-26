@@ -29,6 +29,29 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertIn("missing local target", errors[0])
             self.assertIn("escapes repository", errors[1])
 
+    def test_ignores_links_inside_backtick_and_tilde_fences(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "```python\\n[missing](not-a-real-file.md)\\n```\\n"
+                "~~~text\\n[also missing](also-not-real.md)\\n~~~~\\n"
+                "[real](real.md)\\n",
+                encoding="utf-8",
+            )
+            (root / "real.md").write_text("ok", encoding="utf-8")
+            self.assertEqual(local_link_errors(root), [])
+
+    def test_unclosed_fence_masks_until_end_of_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "before\\n[missing](absent.md)\\n```\\n[example](ignored.md)\\n",
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing local target", errors[0])
+
     def test_ignores_fragment_only_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
