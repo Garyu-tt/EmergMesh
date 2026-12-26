@@ -196,23 +196,45 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     return {ok:true,lease:snapshot(r),token:token(r),idempotencyKey:key};
   }
 
-  function complete(id, supplied, requiredCapabilityRequestIds = []) {
-    const r=current(id);
-    if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
-    const now = readNow();
-    if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
-      return {ok:false,reason:'lease_expired_or_not_running'};
-    if (!Array.isArray(requiredCapabilityRequestIds) ||
-        requiredCapabilityRequestIds.some(x=>typeof x!=='string' || !x.trim()))
-      return {ok:false,reason:'invalid_required_effects'};
-    if (!authorized(r,'complete')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
-    const committed=new Set(r.receipts.map(x=>x.key));
-    if (requiredCapabilityRequestIds.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
-      return {ok:false,reason:'missing_verified_receipt'};
-    r.state='succeeded'; r.stateRevision++;
-    return {ok:true,lease:snapshot(r)};
+    function ownStringArray(input) {
+    if (!input || typeof input !== 'object') return null;
+    try {
+      if (!Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype) return null;
+      const descriptors = Object.getOwnPropertyDescriptors(input);
+      const length = descriptors.length?.value;
+      if (!Number.isSafeInteger(length) || length < 0 || length > 4096) return null;
+      const actualKeys = Reflect.ownKeys(descriptors);
+      if (actualKeys.length !== length + 1 || !actualKeys.includes('length')) return null;
+      const result = [];
+      for (let index = 0; index < length; index++) {
+        const descriptor = descriptors[String(index)];
+        if (!descriptor || descriptor.enumerable !== true ||
+            !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
+            typeof descriptor.value !== 'string' || !descriptor.value.trim()) return null;
+        result.push(descriptor.value);
+      }
+      return result;
+    } catch {
+      return null;
+    }
   }
-
+  
+  function complete(id, supplied, requiredCapabilityRequestIds = []) {
+      const r=current(id);
+      if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+      const now = readNow();
+      if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
+        return {ok:false,reason:'lease_expired_or_not_running'};
+      const requiredIds = ownStringArray(requiredCapabilityRequestIds);
+      if (!requiredIds) return {ok:false,reason:'invalid_required_effects'};
+      if (!authorized(r,'complete')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
+      const committed=new Set(r.receipts.map(x=>x.key));
+      if (requiredIds.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
+        return {ok:false,reason:'missing_verified_receipt'};
+      r.state='succeeded'; r.stateRevision++;
+      return {ok:true,lease:snapshot(r)};
+    }
+  
   function cancel(id, expectedRevision, actorAuthorized) {
     const r=current(id);
     if (actorAuthorized!==true) return {ok:false,reason:'denied'};
@@ -427,6 +449,17 @@ export function runTaskLeaseTests() {
   const fifth=store.acquire('wu-5','worker-e',0);
   const fifthStart=store.start('wu-5',fifth.token);
   tests.push(['completion requires every effect receipt',!store.complete('wu-5',fifthStart.token,['cap-5']).ok]);
+  const completionBeforeHostileInput=store.inspect('wu-5');
+  const revokedRequiredPair=Proxy.revocable(['cap-5'], {});
+  revokedRequiredPair.revoke();
+  const revokedRequiredResult=store.complete('wu-5',fifthStart.token,revokedRequiredPair.proxy);
+  const completionAfterHostileInput=store.inspect('wu-5');
+  tests.push(['complete rejects revoked required-effect Proxy without mutating lease',
+    revokedRequiredResult.reason==='invalid_required_effects' &&
+    completionAfterHostileInput.state===completionBeforeHostileInput.state &&
+    completionAfterHostileInput.stateRevision===completionBeforeHostileInput.stateRevision &&
+    completionAfterHostileInput.receipts.length===completionBeforeHostileInput.receipts.length]);
+
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
   const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
   tests.push(['running task succeeds after verified receipts',fifthDone.ok&&fifthDone.lease.state==='succeeded']);
