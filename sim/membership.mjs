@@ -2,7 +2,7 @@ function createPool(){return {revision:0,nodes:[],invites:[],workloads:[],voters
 
 function validIdentifier(value){return typeof value==="string"&&value.trim().length>0}
 
-function validCapacity(c){if(!c||typeof c!=="object"||Array.isArray(c))return false;const proto=Object.getPrototypeOf(c);return (proto===Object.prototype||proto===null)&&["ram","cpu","disk","gpu"].every(k=>Number.isFinite(c[k])&&c[k]>=0)}
+function validCapacity(c){try{if(!c||typeof c!=="object"||Array.isArray(c))return false;const proto=Object.getPrototypeOf(c);if(proto!==Object.prototype&&proto!==null)return false;const keys=Reflect.ownKeys(c);if(keys.length!==4||!["ram","cpu","disk","gpu"].every(k=>keys.includes(k)))return false;return ["ram","cpu","disk","gpu"].every(k=>{const d=Object.getOwnPropertyDescriptor(c,k);return !!d&&d.enumerable&&Object.hasOwn(d,"value")&&Number.isFinite(d.value)&&d.value>=0})}catch{return false}}
 
 function invite(p,id,roles,expires){if(!p.quorum||!validIdentifier(id)||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(validIdentifier)||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
@@ -55,7 +55,7 @@ function runMembershipTests(){
   const ticket="ticket-"+label.replaceAll(" ","-");
   check(label+" rejected without consuming invite",invite(p,ticket,["compute"],100)&&!join(p,{...req(33),invite:ticket,id:"node-"+ticket,capacity},1)&&p.invites.find(i=>i.id===ticket).used===false);
  }
- check("single node bootstrap",add(0)&&poolHealth(p).nodes===1);
+ let getterCalls=0;const getterCapacity={ram:16,cpu:8,disk:100,gpu:0};Object.defineProperty(getterCapacity,"ram",{enumerable:true,get(){getterCalls++;return 16}});\n check("capacity accessors rejected without evaluation",invite(p,"ticket-accessor-capacity",["compute"],100)&&!join(p,{...req(40),invite:"ticket-accessor-capacity",capacity:getterCapacity},1)&&getterCalls===0&&p.invites.find(i=>i.id==="ticket-accessor-capacity").used===false);\n check("capacity extra keys rejected",invite(p,"ticket-extra-capacity",["compute"],100)&&!join(p,{...req(41),invite:"ticket-extra-capacity",capacity:{ram:16,cpu:8,disk:100,gpu:0,extra:1}},1));\n const hostileCapacity=new Proxy({ram:16,cpu:8,disk:100,gpu:0},{ownKeys(){throw Error("hostile proxy")}});\n check("hostile capacity proxy rejected",invite(p,"ticket-proxy-capacity",["compute"],100)&&!join(p,{...req(42),invite:"ticket-proxy-capacity",capacity:hostileCapacity},1));\n check("single node bootstrap",add(0)&&poolHealth(p).nodes===1);
  check("single node workload",schedule(p,w(0))==="node-0");
  check("single node HA not promised",poolHealth(p).controlRedundancy==="not_guaranteed");
  check("unapproved join denied",!join(p,req(1),1));
