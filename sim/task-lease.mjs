@@ -258,6 +258,58 @@ export function runTaskLeaseTests() {
     try { invalidClockStore.enqueue(base); } catch (error) { invalidClockRejected=error instanceof RangeError; }
     tests.push(['invalid clock value rejected: '+String(invalidNow),invalidClockRejected]);
   }
+  // A throwing injected clock is an I/O failure, not a timestamp. Each
+  // operation must propagate it before changing lease state or receipts.
+  function throwingClockLeavesStateUnchanged(label, prepare, operation, expectedState) {
+    let shouldThrow = false;
+    const guardedStore = createTaskLeaseStore({clock:()=>{if (shouldThrow) throw new Error('clock unavailable'); return 100;}, leaseMs:10});
+    const id = 'wu-throwing-clock-' + label;
+    guardedStore.enqueue({...base,workUnitId:id});
+    const prepared = prepare(guardedStore,id);
+    const before = guardedStore.inspect(id);
+    shouldThrow = true;
+    let propagated = false;
+    try { operation(guardedStore,id,prepared); }
+    catch (error) { propagated = error instanceof Error && error.message === 'clock unavailable'; }
+    shouldThrow = false;
+    const after = guardedStore.inspect(id);
+    tests.push(['throwing clock rejected by '+label+' without state or revision mutation',
+      propagated && after.state===expectedState && after.stateRevision===before.stateRevision &&
+      after.attempt===before.attempt && after.fencingToken===before.fencingToken &&
+      after.expiresAt===before.expiresAt && after.receipts.length===before.receipts.length]);
+  }
+  throwingClockLeavesStateUnchanged('acquire',()=>null,(s,id)=>s.acquire(id,'worker-throw',0),'queued');
+  throwingClockLeavesStateUnchanged('start',(s,id)=>s.acquire(id,'worker-throw',0).token,
+    (s,id,token)=>s.start(id,token),'leased');
+  throwingClockLeavesStateUnchanged('renew',(s,id)=>s.acquire(id,'worker-throw',0).token,
+    (s,id,token)=>s.renew(id,token,110),'leased');
+  throwingClockLeavesStateUnchanged('expire',(s,id)=>s.acquire(id,'worker-throw',0).token,
+    (s,id)=>s.expire(id),'leased');
+  throwingClockLeavesStateUnchanged('commitReceipt',(s,id)=>{const lease=s.acquire(id,'worker-throw',0);return s.start(id,lease.token).token;},
+    (s,id,token)=>s.commitReceipt(id,token,'cap-throw','receipt-throw'),'running');
+  throwingClockLeavesStateUnchanged('complete',(s,id)=>{const lease=s.acquire(id,'worker-throw',0);return s.start(id,lease.token).token;},
+    (s,id,token)=>s.complete(id,token,[]),'running');
+  {
+    let shouldThrow = false;
+    let now = 100;
+    const retryStore = createTaskLeaseStore({clock:()=>{if (shouldThrow) throw new Error('clock unavailable'); return now;},leaseMs:10});
+    retryStore.enqueue({...base,workUnitId:'wu-throwing-clock-reconcile'});
+    const lease = retryStore.acquire('wu-throwing-clock-reconcile','worker-throw',0);
+    now = 110;
+    retryStore.expire('wu-throwing-clock-reconcile');
+    const before = retryStore.inspect('wu-throwing-clock-reconcile');
+    shouldThrow = true;
+    let propagated = false;
+    try { retryStore.reconcileRetry('wu-throwing-clock-reconcile',before.stateRevision,'no_effect',true); }
+    catch (error) { propagated = error instanceof Error && error.message === 'clock unavailable'; }
+    shouldThrow = false;
+    const after = retryStore.inspect('wu-throwing-clock-reconcile');
+    tests.push(['throwing clock rejected by reconcileRetry without state or revision mutation',
+      propagated && after.state==='expired' && after.stateRevision===before.stateRevision &&
+      after.attempt===before.attempt && after.fencingToken===before.fencingToken &&
+      after.receipts.length===before.receipts.length]);
+  }
+
   // Every time-sensitive transition must use the validated clock adapter,
   // and a bad clock must not partially mutate the lease.
   function invalidClockLeavesStateUnchanged(label, prepare, operation, expectedState) {
