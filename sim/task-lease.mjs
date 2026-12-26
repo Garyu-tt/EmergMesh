@@ -58,6 +58,9 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       throw new RangeError('clock must return a non-negative safe integer');
     return now;
   }
+  function boundedExpiry(now, deadline) {
+    return now + Math.min(leaseMs, deadline - now);
+  }
   const records = new Map();
   let leaseSequence = 0;
 
@@ -120,7 +123,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     r.fencingToken++;
     r.leaseId = 'lease-' + (++leaseSequence);
     r.holderId = holderId;
-    r.expiresAt = Math.min(now + leaseMs, r.deadline);
+    r.expiresAt = boundedExpiry(now, r.deadline);
     r.state = 'leased';
     r.stateRevision++;
     return {ok:true, lease:snapshot(r), token:token(r)};
@@ -148,7 +151,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (now>=r.expiresAt || now>=r.deadline || r.expiresAt!==expectedExpiry)
       return {ok:false,reason:'lease_expired_or_stale'};
     if (!authorized(r,'renew')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
-    r.expiresAt=Math.min(now+leaseMs,r.deadline);
+    r.expiresAt=boundedExpiry(now, r.deadline);
     r.stateRevision++;
     return {ok:true,lease:snapshot(r),token:token(r)};
   }
