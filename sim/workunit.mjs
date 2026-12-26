@@ -31,7 +31,10 @@ function canonical(value, seen = new Set()) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('accessor property');
     }
-    result = '{' + keys.map(key => JSON.stringify(key) + ':' + canonical(value[key], seen)).join(',') + '}';
+    result = '{' + keys.map(key => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return JSON.stringify(key) + ':' + canonical(descriptor.value, seen);
+    }).join(',') + '}';
   }
   seen.delete(value);
   return result;
@@ -143,6 +146,10 @@ function runWorkUnitTests() {
   const accessor={...snapshotWorkUnit(envelope).envelope};
   Object.defineProperty(accessor,'purpose',{get(){return 'forged';},enumerable:true});
   check('accessor payload rejected',!validateWorkUnit(accessor).ok);
+  const proxyTarget=JSON.parse(JSON.stringify(envelope));
+  const proxyEnvelope=new Proxy(proxyTarget,{get(target,key,receiver){if(key==='purpose')return 'proxy-substituted';return Reflect.get(target,key,receiver);}});
+  const proxySnapshot=snapshotWorkUnit(proxyEnvelope);
+  check('proxy get trap cannot substitute canonical snapshot data',proxySnapshot.ok&&proxySnapshot.envelope.purpose==='prepare draft');
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
