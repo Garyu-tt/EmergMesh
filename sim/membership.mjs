@@ -21,7 +21,8 @@ function invite(p,id,roles,expires){if(!p.quorum||!validIdentifier(id)||p.invite
 
 function join(p,request,now){
  if(!request||typeof request!=="object"||Array.isArray(request))return false;
- const t=p.invites.find(i=>i.id===request.invite);\n let capacity;try{capacity=normalizeCapacity(request.capacity)}catch{return false}
+ const t=p.invites.find(i=>i.id===request.invite);
+ let capacity;try{capacity=normalizeCapacity(request.capacity)}catch{return false}
  if(!p.quorum||!t||t.used||!Number.isFinite(now)||now>=t.expires||request.identityVerified!==true||request.compatible!==true||!validIdentifier(request.id)||!validIdentifier(request.identity)||!validIdentifier(request.domain)||!capacity||!Array.isArray(request.capabilities)||!request.capabilities.every(validIdentifier))return false;
  if(p.nodes.some(n=>n.id===request.id||n.identity===request.identity))return false;
  t.used=true;p.nodes.push({id:request.id,identity:request.identity,domain:request.domain,capacity,capabilities:[...new Set(request.capabilities)],roles:t.roles.slice(),state:"joining",fresh:false});p.revision++;return true
