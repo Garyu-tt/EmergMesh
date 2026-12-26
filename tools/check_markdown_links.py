@@ -23,6 +23,10 @@ def mask_fenced_code(text: str) -> str:
             opening = FENCE_OPEN.match(line)
             if opening:
                 marker = opening.group(1)
+                info = line[opening.end(1):].rstrip("\\r\\n")
+                if marker[0] == "`" and "`" in info:
+                    output.append(line)
+                    continue
                 fence_char, fence_size = marker[0], len(marker)
                 output.append("".join("\n" if char == "\n" else " " for char in line))
             else:
