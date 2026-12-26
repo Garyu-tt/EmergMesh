@@ -12,13 +12,21 @@ function canonical(value, seen = new Set()) {
   seen.add(value);
   let result;
   if (Array.isArray(value)) {
+    // Read the array length from its own data descriptor; never consult a Proxy
+    // get trap while deciding how many elements belong to the canonical value.
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    if (!lengthDescriptor || !Object.hasOwn(lengthDescriptor, 'value') ||
+        !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0)
+      throw new TypeError('invalid array length descriptor');
+    const length = lengthDescriptor.value;
     const keys = Reflect.ownKeys(value);
-    if (keys.some(key => typeof key === 'symbol' || (key !== 'length' && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length))))
+    if (keys.some(key => typeof key === 'symbol' || (key !== 'length' && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= length))))
       throw new TypeError('array has non-index properties');
     const items = [];
-    for (let index = 0; index < value.length; index++) {
+    for (let index = 0; index < length; index++) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-      if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('sparse or accessor array');
+      if (!descriptor || !Object.hasOwn(descriptor, 'value') || !descriptor.enumerable)
+        throw new TypeError('sparse or accessor array');
       items.push(canonical(descriptor.value, seen));
     }
     result = '[' + items.join(',') + ']';
@@ -169,6 +177,11 @@ function runWorkUnitTests() {
   }});
   const changingSnapshot=snapshotWorkUnit(changingProxy);
   check('proxy descriptors observed once and bound to snapshot digest',changingSnapshot.ok&&tenantDescriptorReads===1&&changingSnapshot.envelope.tenant_id==='tenant-a'&&changingSnapshot.digest===createHash('sha256').update(canonical(changingSnapshot.envelope),'utf8').digest('hex'));
+  const arrayTarget=[1,2];
+  let arrayLengthGets=0;
+  const arrayProxy=new Proxy(arrayTarget,{get(target,key,receiver){if(key==='length'){arrayLengthGets++;return 1;}return Reflect.get(target,key,receiver);}});
+  const arraySnapshot=snapshotWorkUnit({...JSON.parse(JSON.stringify(envelope)),capability_requests:[{...envelope.capability_requests[0],arguments:{items:arrayProxy}}]});
+  check('proxy array length get trap cannot truncate the detached snapshot',arraySnapshot.ok&&arraySnapshot.envelope.capability_requests[0].arguments.items.length===2&&arraySnapshot.envelope.capability_requests[0].arguments.items[1]===2&&arrayLengthGets===0);
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
