@@ -58,6 +58,9 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       throw new RangeError('clock must return a non-negative safe integer');
     return now;
   }
+  function boundedExpiry(now, deadline) {
+    return now + Math.min(leaseMs, deadline - now);
+  }
   const records = new Map();
   let leaseSequence = 0;
 
@@ -120,7 +123,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     r.fencingToken++;
     r.leaseId = 'lease-' + (++leaseSequence);
     r.holderId = holderId;
-    r.expiresAt = Math.min(now + leaseMs, r.deadline);
+    r.expiresAt = boundedExpiry(now, r.deadline);
     r.state = 'leased';
     r.stateRevision++;
     return {ok:true, lease:snapshot(r), token:token(r)};
@@ -148,7 +151,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (now>=r.expiresAt || now>=r.deadline || r.expiresAt!==expectedExpiry)
       return {ok:false,reason:'lease_expired_or_stale'};
     if (!authorized(r,'renew')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
-    r.expiresAt=Math.min(now+leaseMs,r.deadline);
+    r.expiresAt=boundedExpiry(now, r.deadline);
     r.stateRevision++;
     return {ok:true,lease:snapshot(r),token:token(r)};
   }
@@ -340,6 +343,12 @@ export function runTaskLeaseTests() {
   store.enqueue({...base,workUnitId:'wu-3'});
   const third=store.acquire('wu-3','worker-c',0);
   tests.push(['deadline caps lease expiry',third.ok&&third.lease.expiresAt===120]);
+  const nearLimit=Number.MAX_SAFE_INTEGER-5;
+  const boundedStore=createTaskLeaseStore({clock:()=>nearLimit,leaseMs:10});
+  boundedStore.enqueue({...base,workUnitId:'wu-safe-expiry',deadline:Number.MAX_SAFE_INTEGER});
+  const bounded=boundedStore.acquire('wu-safe-expiry','worker-safe',0);
+  tests.push(['lease expiry arithmetic remains within safe integer deadline',
+    bounded.ok&&bounded.lease.expiresAt===Number.MAX_SAFE_INTEGER&&Number.isSafeInteger(bounded.lease.expiresAt)]);
   now=120;
   const uncertain = store.expire('wu-3');
   tests.push(['exact lease deadline expires',uncertain.ok&&uncertain.lease.state==='expired']);
