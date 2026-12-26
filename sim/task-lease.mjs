@@ -28,6 +28,30 @@ function sameTuple(record, token) {
   }
 }
 
+function ownStringArray(input) {
+  if (!Array.isArray(input)) return null;
+  try {
+    const prototype = Object.getPrototypeOf(input);
+    if (prototype !== Array.prototype) return null;
+    const descriptors = Object.getOwnPropertyDescriptors(input);
+    const length = descriptors.length?.value;
+    if (!Number.isSafeInteger(length) || length < 0 || length > 4096) return null;
+    const keys = Reflect.ownKeys(descriptors);
+    if (keys.length !== length + 1 || !keys.includes('length')) return null;
+    const result = [];
+    for (let index = 0; index < length; index++) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor || descriptor.enumerable !== true ||
+          !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
+          typeof descriptor.value !== 'string' || !descriptor.value.trim()) return null;
+      result.push(descriptor.value);
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 function ownDataInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   try {
@@ -165,15 +189,14 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    const required = ownStringArray(requiredCapabilityRequestIds);
+    if (!required) return {ok:false,reason:'invalid_required_effects'};
     const now = clock();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
-    if (!Array.isArray(requiredCapabilityRequestIds) ||
-        requiredCapabilityRequestIds.some(x=>typeof x!=='string' || !x.trim()))
-      return {ok:false,reason:'invalid_required_effects'};
     if (!authorized(r,'complete')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const committed=new Set(r.receipts.map(x=>x.key));
-    if (requiredCapabilityRequestIds.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
+    if (required.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
       return {ok:false,reason:'missing_verified_receipt'};
     r.state='succeeded'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
@@ -370,6 +393,15 @@ export function runTaskLeaseTests() {
   const fifthStart=store.start('wu-5',fifth.token);
   tests.push(['completion requires every effect receipt',!store.complete('wu-5',fifthStart.token,['cap-5']).ok]);
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
+  const hostileRequired = new Proxy(['cap-5'], { ownKeys(){ throw new Error('required effects ownKeys trap executed'); }});
+  const hostileRequiredResult = store.complete('wu-5', fifthEffect.token, hostileRequired);
+  tests.push(['completion rejects throwing Proxy required-effects reflection',
+    !hostileRequiredResult.ok && hostileRequiredResult.reason==='invalid_required_effects']);
+  const accessorRequired = ['cap-5'];
+  Object.defineProperty(accessorRequired, '0', {enumerable:true, configurable:true, get(){throw new Error('required effect getter executed');}});
+  const accessorRequiredResult = store.complete('wu-5', fifthEffect.token, accessorRequired);
+  tests.push(['completion rejects accessor-backed required-effects list',
+    !accessorRequiredResult.ok && accessorRequiredResult.reason==='invalid_required_effects']);
   const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
   tests.push(['running task succeeds after verified receipts',fifthDone.ok&&fifthDone.lease.state==='succeeded']);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
