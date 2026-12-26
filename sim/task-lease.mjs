@@ -29,8 +29,8 @@ function sameTuple(record, token) {
 }
 
 function ownStringArray(input) {
-  if (!Array.isArray(input)) return null;
   try {
+    if (!Array.isArray(input)) return null;
     const prototype = Object.getPrototypeOf(input);
     if (prototype !== Array.prototype) return null;
     const descriptors = Object.getOwnPropertyDescriptors(input);
@@ -393,6 +393,11 @@ export function runTaskLeaseTests() {
   const fifthStart=store.start('wu-5',fifth.token);
   tests.push(['completion requires every effect receipt',!store.complete('wu-5',fifthStart.token,['cap-5']).ok]);
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
+  const revokedRequired = Proxy.revocable(['cap-5'], {});
+  revokedRequired.revoke();
+  const revokedRequiredResult = store.complete('wu-5', fifthEffect.token, revokedRequired.proxy);
+  tests.push(['completion rejects revoked Proxy required-effects list without throwing',
+    !revokedRequiredResult.ok && revokedRequiredResult.reason==='invalid_required_effects']);
   const hostileRequired = new Proxy(['cap-5'], { ownKeys(){ throw new Error('required effects ownKeys trap executed'); }});
   const hostileRequiredResult = store.complete('wu-5', fifthEffect.token, hostileRequired);
   tests.push(['completion rejects throwing Proxy required-effects reflection',
