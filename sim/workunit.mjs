@@ -24,17 +24,19 @@ function canonical(value, seen = new Set()) {
     result = '[' + items.join(',') + ']';
   }
   else {
-    if (Reflect.ownKeys(value).some(key => typeof key === 'symbol')) throw new TypeError('symbol property');
-    const keys = Object.keys(value).sort();
-    if (Object.getOwnPropertyNames(value).length !== keys.length) throw new TypeError('non-enumerable property');
-    for (const key of keys) {
+    // Observe each own key and descriptor once: repeated proxy traps can return
+    // inconsistent values and split the validated digest from the detached snapshot.
+    const entries = [];
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key === 'symbol') throw new TypeError('symbol property');
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('accessor property');
+      if (!descriptor.enumerable) throw new TypeError('non-enumerable property');
+      entries.push([key, descriptor.value]);
     }
-    result = '{' + keys.map(key => {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      return JSON.stringify(key) + ':' + canonical(descriptor.value, seen);
-    }).join(',') + '}';
+    entries.sort((left, right) => left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0);
+    result = '{' + entries.map(([key, item]) =>
+      JSON.stringify(key) + ':' + canonical(item, seen)).join(',') + '}';
   }
   seen.delete(value);
   return result;
@@ -48,7 +50,7 @@ function freezeDeep(value) {
   return value;
 }
 
-function validateWorkUnit(input) {
+function inspectWorkUnit(input) {
   let serialized;
   try {
     if (!object(input)) return {ok:false, reason:'envelope_not_object'};
@@ -90,13 +92,17 @@ function validateWorkUnit(input) {
   for (const ref of input.context_refs)
     if (!object(ref) || !nonEmpty(ref.ref_id) || ref.tenant_id !== input.tenant_id ||
         !nonEmpty(ref.owner) || !nonEmpty(ref.scope)) return {ok:false, reason:'invalid_context_ref'};
-  return {ok:true, digest:createHash('sha256').update(serialized, 'utf8').digest('hex')};
+  return {ok:true, serialized, digest:createHash('sha256').update(serialized, 'utf8').digest('hex')};
 }
 
+function validateWorkUnit(input) {
+  const checked = inspectWorkUnit(input);
+  return checked.ok ? {ok:true, digest:checked.digest} : checked;
+}
 function snapshotWorkUnit(input) {
-  const checked = validateWorkUnit(input);
+  const checked = inspectWorkUnit(input);
   if (!checked.ok) return checked;
-  return {ok:true, envelope:freezeDeep(JSON.parse(canonical(input))), digest:checked.digest};
+  return {ok:true, envelope:freezeDeep(JSON.parse(checked.serialized)), digest:checked.digest};
 }
 function attenuateDelegation(parent, child) {
   if (!object(parent) || !object(child) || !Array.isArray(parent.capabilities) ||
@@ -154,6 +160,15 @@ function runWorkUnitTests() {
   const proxyEnvelope=new Proxy(proxyTarget,{get(target,key,receiver){if(key==='purpose')return 'proxy-substituted';if(key==='tenant_id')return 'tenant-b';return Reflect.get(target,key,receiver);}});
   const proxySnapshot=snapshotWorkUnit(proxyEnvelope);
   check('proxy get traps cannot substitute validated snapshot data',proxySnapshot.ok&&proxySnapshot.envelope.purpose==='prepare draft'&&proxySnapshot.envelope.tenant_id==='tenant-a');
+  const changingTarget=JSON.parse(JSON.stringify(envelope));
+  let tenantDescriptorReads=0;
+  const changingProxy=new Proxy(changingTarget,{getOwnPropertyDescriptor(target,key){
+    const descriptor=Reflect.getOwnPropertyDescriptor(target,key);
+    if(key==='tenant_id'&&descriptor){tenantDescriptorReads++;return {...descriptor,value:tenantDescriptorReads===1?'tenant-a':'tenant-b'};}
+    return descriptor;
+  }});
+  const changingSnapshot=snapshotWorkUnit(changingProxy);
+  check('proxy descriptors observed once and bound to snapshot digest',changingSnapshot.ok&&tenantDescriptorReads===1&&changingSnapshot.envelope.tenant_id==='tenant-a'&&changingSnapshot.digest===createHash('sha256').update(canonical(changingSnapshot.envelope),'utf8').digest('hex'));
   return tests;
 }
 export {validateWorkUnit,snapshotWorkUnit,attenuateDelegation,bindApproval,approvalMatches,runWorkUnitTests};
