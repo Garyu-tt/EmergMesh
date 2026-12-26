@@ -98,7 +98,8 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function transition(id, supplied, from, to, phase) {
     const r = current(id);
     if (!sameTuple(r, supplied)) return {ok:false,reason:'stale_fence'};
-    if (clock() >= r.expiresAt || clock() >= r.deadline) return {ok:false,reason:'lease_expired'};
+    const now = clock();
+    if (now >= r.expiresAt || now >= r.deadline) return {ok:false,reason:'lease_expired'};
     if (r.state !== from) return {ok:false,reason:'invalid_state'};
     if (!authorized(r, phase)) { r.state='denied'; r.stateRevision++; return {ok:false,reason:'denied'}; }
     r.state=to;
@@ -124,7 +125,8 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function commitReceipt(id, supplied, capabilityRequestId, receiptId) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
-    if (r.state!=='running' || clock()>=r.expiresAt || clock()>=r.deadline)
+    const now = clock();
+    if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
     if (!authorized(r,'effect')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const key=stableIdempotencyKey(r.workUnitId,capabilityRequestId);
@@ -138,7 +140,8 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
-    if (r.state!=='running' || clock()>=r.expiresAt || clock()>=r.deadline)
+    const now = clock();
+    if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
     if (!Array.isArray(requiredCapabilityRequestIds) ||
         requiredCapabilityRequestIds.some(x=>typeof x!=='string' || !x.trim()))
@@ -228,6 +231,21 @@ export function runTaskLeaseTests() {
   tests.push(['throwing ownKeys trap fails closed',!store.start('wu-1',ownKeysTrapToken).ok]);
   const descriptorTrapToken=new Proxy(first.token,{getOwnPropertyDescriptor(){throw new Error('descriptor trap executed');}});
   tests.push(['throwing descriptor trap fails closed',!store.start('wu-1',descriptorTrapToken).ok]);
+  let sampledNow=200;
+  let clockReads=0;
+  const clockStore=createTaskLeaseStore({clock:()=>{clockReads++;return sampledNow;},leaseMs:10});
+  clockStore.enqueue({...base,workUnitId:'wu-clock',deadline:500});
+  const clockLease=clockStore.acquire('wu-clock','worker-clock',0);
+  const readsBeforeStart=clockReads;
+  const clockStart=clockStore.start('wu-clock',clockLease.token);
+  tests.push(['transition samples injected clock exactly once',clockStart.ok&&clockReads-readsBeforeStart===1]);
+  const readsBeforeReceipt=clockReads;
+  const clockEffect=clockStore.commitReceipt('wu-clock',clockStart.token,'cap-clock','receipt-clock');
+  tests.push(['receipt commit samples injected clock exactly once',clockEffect.ok&&clockReads-readsBeforeReceipt===1]);
+  const readsBeforeComplete=clockReads;
+  const clockComplete=clockStore.complete('wu-clock',clockEffect.token,['cap-clock']);
+  tests.push(['completion samples injected clock exactly once',clockComplete.ok&&clockReads-readsBeforeComplete===1]);
+
   const oldToken=first.token;
   now=110;
   const expired=store.expire('wu-1');
