@@ -506,6 +506,28 @@ export function runTaskLeaseTests() {
     afterClockInput.stateRevision===beforeClockInput.stateRevision &&
     afterClockInput.receipts.length===beforeClockInput.receipts.length]);
 
+  for (const [label, capabilityRequestId, receiptId] of [
+    ['blank capability request id', '   ', 'receipt'],
+    ['blank receipt id', 'capability', '  '],
+    ['non-string capability request id', {}, 'receipt'],
+    ['non-string receipt id', 'capability', {}]
+  ]) {
+    let invalidIdentityClockCalls=0;
+    const invalidIdentityStore=createTaskLeaseStore({clock:()=>{invalidIdentityClockCalls++;return 100;},leaseMs:10});
+    invalidIdentityStore.enqueue({...base,workUnitId:'wu-invalid-receipt-'+label.replaceAll(' ','-')});
+    const invalidIdentityLease=invalidIdentityStore.acquire('wu-invalid-receipt-'+label.replaceAll(' ','-'),'worker-invalid',0);
+    const invalidIdentityStarted=invalidIdentityStore.start('wu-invalid-receipt-'+label.replaceAll(' ','-'),invalidIdentityLease.token);
+    invalidIdentityClockCalls=0;
+    const invalidIdentityBefore=invalidIdentityStore.inspect('wu-invalid-receipt-'+label.replaceAll(' ','-'));
+    const invalidIdentityResult=invalidIdentityStore.commitReceipt('wu-invalid-receipt-'+label.replaceAll(' ','-'),invalidIdentityStarted.token,capabilityRequestId,receiptId);
+    const invalidIdentityAfter=invalidIdentityStore.inspect('wu-invalid-receipt-'+label.replaceAll(' ','-'));
+    tests.push(['commitReceipt rejects '+label+' before reading clock',
+      invalidIdentityResult.reason==='invalid_receipt' && invalidIdentityClockCalls===0 &&
+      invalidIdentityAfter.state===invalidIdentityBefore.state &&
+      invalidIdentityAfter.stateRevision===invalidIdentityBefore.stateRevision &&
+      invalidIdentityAfter.receipts.length===invalidIdentityBefore.receipts.length]);
+  }
+
   let malformedReceiptClockCalls=0;
   const malformedReceiptStore=createTaskLeaseStore({clock:()=>{malformedReceiptClockCalls++;return 100;},leaseMs:10});
   malformedReceiptStore.enqueue({...base,workUnitId:'wu-malformed-receipt'});
