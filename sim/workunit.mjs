@@ -281,6 +281,11 @@ function runWorkUnitTests() {
   check('strict JSON parser rejects a literal control character', parseWorkUnitJson('{"x":"a\n' + 'b"}').reason === 'invalid_json');
   check('strict JSON parser rejects trailing object comma', parseWorkUnitJson('{"x":1,}').reason === 'invalid_json');
   check('strict JSON parser rejects trailing array comma', parseWorkUnitJson('{"x":[1,]}').reason === 'invalid_json');
+  check('strict JSON parser rejects non-string input', parseWorkUnitJson(null).reason === 'json_not_string');
+  check('strict JSON parser rejects an empty document', parseWorkUnitJson('').reason === 'invalid_json');
+  check('strict JSON parser rejects a UTF-8 BOM character', parseWorkUnitJson('\\uFEFF' + JSON.stringify(snap.envelope)).reason === 'invalid_json');
+  check('strict JSON parser rejects non-finite parsed numbers', parseWorkUnitJson(JSON.stringify(snap.envelope).replace('"expires_at":500','"expires_at":1e400')).reason === 'invalid_json');
+  check('strict JSON parser rejects whitespace-only oversized input before scanning', parseWorkUnitJson(' '.repeat(MAX_WORKUNIT_JSON_CHARS + 1)).reason === 'json_too_large');
   check('strict JSON parser rejects leading-zero numbers', parseWorkUnitJson(JSON.stringify(snap.envelope).replace('"schema_version":1','"schema_version":01')).reason === 'invalid_json');
   check('strict JSON parser enforces byte-independent input cap', parseWorkUnitJson(' '.repeat(MAX_WORKUNIT_JSON_CHARS + 1)).reason === 'json_too_large');
   return tests;
