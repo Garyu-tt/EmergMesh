@@ -33,9 +33,9 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "```python\\n[missing](not-a-real-file.md)\\n```\\n"
-                "~~~text\\n[also missing](also-not-real.md)\\n~~~~\\n"
-                "[real](real.md)\\n",
+                "```python\n[missing](not-a-real-file.md)\n```\n"
+                "~~~text\n[also missing](also-not-real.md)\n~~~~\n"
+                "[real](real.md)\n",
                 encoding="utf-8",
             )
             (root / "real.md").write_text("ok", encoding="utf-8")
@@ -45,7 +45,7 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "before\\n[missing](absent.md)\\n```\\n[example](ignored.md)\\n",
+                "before\n[missing](absent.md)\n```\n[example](ignored.md)\n",
                 encoding="utf-8",
             )
             errors = local_link_errors(root)
