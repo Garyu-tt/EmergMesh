@@ -123,7 +123,8 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function transition(id, supplied, from, to, phase) {
     const r = current(id);
     if (!sameTuple(r, supplied)) return {ok:false,reason:'stale_fence'};
-    if (clock() >= r.expiresAt || clock() >= r.deadline) return {ok:false,reason:'lease_expired'};
+    const now = clock();
+    if (now >= r.expiresAt || now >= r.deadline) return {ok:false,reason:'lease_expired'};
     if (r.state !== from) return {ok:false,reason:'invalid_state'};
     if (!authorized(r, phase)) { r.state='denied'; r.stateRevision++; return {ok:false,reason:'denied'}; }
     r.state=to;
@@ -254,6 +255,13 @@ export function runTaskLeaseTests() {
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
+  const transitionTimes=[100,100,109,111];
+  let transitionClockCalls=0;
+  const transitionClockStore=createTaskLeaseStore({clock:()=>transitionTimes[transitionClockCalls++] ?? 111,leaseMs:10});
+  transitionClockStore.enqueue({...base,workUnitId:'wu-clock-transition'});
+  const transitionLease=transitionClockStore.acquire('wu-clock-transition','worker-clock',0);
+  const transitionStarted=transitionClockStore.start('wu-clock-transition',transitionLease.token);
+  tests.push(['transition samples clock once at lease boundary',transitionStarted.ok&&transitionClockCalls===3]);
   const raced=store.acquire('wu-1','worker-b',0);
   tests.push(['second acquire loses CAS race',!raced.ok&&raced.reason==='stale_revision']);
   let tokenGetterCalled=false;
