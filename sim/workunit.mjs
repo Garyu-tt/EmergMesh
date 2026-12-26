@@ -60,6 +60,12 @@ function validateWorkUnit(input) {
     return {ok:false, reason:'invalid_agent'};
   if (!Array.isArray(input.capability_requests) || input.capability_requests.length < 1 || input.capability_requests.length > 32)
     return {ok:false, reason:'invalid_capability_requests'};
+  const grant = input.delegation;
+  if (!object(grant) || !nonEmpty(grant.grant_id) || !Array.isArray(grant.capabilities) ||
+      !Array.isArray(grant.resources) || !grant.capabilities.every(nonEmpty) ||
+      !grant.resources.every(nonEmpty) || !Number.isSafeInteger(grant.policy_revision) ||
+      grant.policy_revision < 1 || !Number.isFinite(grant.expires_at))
+    return {ok:false, reason:'invalid_delegation'};
   const targets = new Set();
   for (const request of input.capability_requests) {
     if (!object(request) || !nonEmpty(request.capability_id) || !Number.isSafeInteger(request.version) ||
@@ -67,14 +73,12 @@ function validateWorkUnit(input) {
       return {ok:false, reason:'invalid_capability_request'};
     const key = request.capability_id + '\0' + request.resource_id;
     if (targets.has(key)) return {ok:false, reason:'duplicate_capability_target'};
+    if (!grant.capabilities.includes(request.capability_id) || !grant.resources.includes(request.resource_id))
+      return {ok:false, reason:'request_outside_delegation'};
     targets.add(key);
   }
-  const grant = input.delegation;
-  if (!object(grant) || !nonEmpty(grant.grant_id) || !Array.isArray(grant.capabilities) ||
-      !Array.isArray(grant.resources) || !Number.isSafeInteger(grant.policy_revision) ||
-      grant.policy_revision < 1 || !Number.isFinite(grant.expires_at))
-    return {ok:false, reason:'invalid_delegation'};
-  if (!Number.isFinite(input.deadline) || !Array.isArray(input.context_refs) || input.context_refs.length > 64)
+  if (!Number.isFinite(input.deadline) || input.deadline > grant.expires_at ||
+      !Array.isArray(input.context_refs) || input.context_refs.length > 64)
     return {ok:false, reason:'invalid_deadline_or_context'};
   for (const ref of input.context_refs)
     if (!object(ref) || !nonEmpty(ref.ref_id) || ref.tenant_id !== input.tenant_id ||
@@ -119,6 +123,9 @@ function runWorkUnitTests() {
   check('unknown authority field rejected',validateWorkUnit({...envelope,is_admin:true}).reason==='unknown_field');
   check('duplicate capability target rejected',validateWorkUnit({...envelope,capability_requests:[...envelope.capability_requests,envelope.capability_requests[0]]}).reason==='duplicate_capability_target');
   check('cross-tenant context rejected',validateWorkUnit({...envelope,context_refs:[{...envelope.context_refs[0],tenant_id:'tenant-b'}]}).reason==='invalid_context_ref');
+  check('capability outside delegation rejected',validateWorkUnit({...envelope,capability_requests:[{...envelope.capability_requests[0],capability_id:'ticket.send'}]}).reason==='request_outside_delegation');
+  check('resource outside delegation rejected',validateWorkUnit({...envelope,capability_requests:[{...envelope.capability_requests[0],resource_id:'ticket-8'}]}).reason==='request_outside_delegation');
+  check('deadline beyond grant expiry rejected',validateWorkUnit({...envelope,deadline:501}).reason==='invalid_deadline_or_context');
   const snap=snapshotWorkUnit(envelope);
   envelope.capability_requests[0].arguments.include_notes=true;
   check('snapshot detached from caller mutation',snap.envelope.capability_requests[0].arguments.include_notes===false);
