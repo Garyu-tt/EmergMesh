@@ -460,6 +460,18 @@ export function runTaskLeaseTests() {
     completionAfterHostileInput.stateRevision===completionBeforeHostileInput.stateRevision &&
     completionAfterHostileInput.receipts.length===completionBeforeHostileInput.receipts.length]);
 
+  const extraRequiredIds=['cap-5'];
+  Object.defineProperty(extraRequiredIds,'unexpected',{enumerable:true,value:'extra'});
+  const extraPropertyResult=store.complete('wu-5',fifthStart.token,extraRequiredIds);
+  const symbolRequiredIds=['cap-5'];
+  Object.defineProperty(symbolRequiredIds,Symbol('unexpected'),{enumerable:true,value:'extra'});
+  const symbolPropertyResult=store.complete('wu-5',fifthStart.token,symbolRequiredIds);
+  tests.push(['complete rejects required-effect arrays with extra string or symbol properties',
+    extraPropertyResult.reason==='invalid_required_effects' &&
+    symbolPropertyResult.reason==='invalid_required_effects' &&
+    store.inspect('wu-5').state===completionBeforeHostileInput.state &&
+    store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision]);
+
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
   const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
   tests.push(['running task succeeds after verified receipts',fifthDone.ok&&fifthDone.lease.state==='succeeded']);
