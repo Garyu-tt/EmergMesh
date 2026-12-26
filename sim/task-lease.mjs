@@ -54,8 +54,8 @@ function ownStringArray(input) {
 
 
 function ownReconciliationReceipt(input) {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   try {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
     const prototype = Object.getPrototypeOf(input);
     if (prototype !== Object.prototype && prototype !== null) return null;
     const descriptors = Object.getOwnPropertyDescriptors(input);
@@ -404,6 +404,10 @@ export function runTaskLeaseTests() {
   const hostileReceipt=new Proxy({capabilityRequestId:'cap-7',receiptId:'provider-7'},{ownKeys(){throw new Error('receipt ownKeys trap executed');}});
   const hostileReceiptResult=store.reconcileRetry('wu-7',seventhExpired.lease.stateRevision,'effect_confirmed',false,hostileReceipt);
   tests.push(['reconciliation rejects throwing Proxy receipt without leaking exception',!hostileReceiptResult.ok&&hostileReceiptResult.reason==='verified_receipt_required']);
+  const revokedReceipt=Proxy.revocable({capabilityRequestId:'cap-7',receiptId:'provider-7'},{});
+  revokedReceipt.revoke();
+  const revokedReceiptResult=store.reconcileRetry('wu-7',seventhExpired.lease.stateRevision,'effect_confirmed',false,revokedReceipt.proxy);
+  tests.push(['reconciliation rejects revoked Proxy receipt without leaking exception',!revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required']);
   store.enqueue({...base,workUnitId:'wu-6'});
   const sixth=store.acquire('wu-6','worker-f',0);
   const sixthStart=store.start('wu-6',sixth.token);
