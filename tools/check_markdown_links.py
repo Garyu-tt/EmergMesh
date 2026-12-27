@@ -36,8 +36,13 @@ def _without_code(text: str) -> str:
             in_indented_code = False
         output.append(line)
         previous_blank = not line.strip()
-    inline_code = re.compile(r"(?<!\\)((?:\\\\)*)(\x60+)(?!\x60)[\s\S]*?(?<!\\)((?:\\\\)*)(?<!\x60)\2(?!\x60)")
-    return inline_code.sub(lambda match: match.group(1) + match.group(3), "".join(output))
+    inline_code = re.compile(r"(?<!\\)((?:\\\\)*(\x60+))(?!\x60)[\s\S]*?(?<!\\)((?:\\\\)*)(?<!\x60)\2(?!\x60)")
+    without_inline_code = inline_code.sub(lambda match: match.group(1) + match.group(3), "".join(output))
+    html_comment = re.compile(r"<!--[\s\S]*?(?:-->|$)")
+    return html_comment.sub(
+        lambda match: "".join("\n" if char == "\n" else " " for char in match.group()),
+        without_inline_code,
+    )
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors = []
