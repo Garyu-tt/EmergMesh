@@ -14,7 +14,7 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_reports_missing_and_repository_escape(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "README.md").write_text("[missing](absent.md) [escape](../outside.md)\n", encoding="utf-8")
+            (root / "README.md").write_text("[missing](absent.md) [escape](../outside.txt)\n", encoding="utf-8")
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 2)
             self.assertIn("missing local target", errors[0])
@@ -169,7 +169,7 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_symlink_target_cannot_escape_repository(self):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
             root = Path(tmp)
-            external = Path(outside) / "outside.md"
+            external = Path(outside) / "outside.txt"
             external.write_text("external content", encoding="utf-8")
             (root / "docs").mkdir()
             try:
@@ -177,7 +177,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             except (NotImplementedError, OSError) as error:
                 self.skipTest(f"symlink creation unavailable: {error}")
             (root / "README.md").write_text(
-                "[escape](docs/escape.md)\n", encoding="utf-8"
+                "[escape](docs/escape.txt)\n", encoding="utf-8"
             )
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
