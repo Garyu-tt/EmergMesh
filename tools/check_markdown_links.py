@@ -124,6 +124,11 @@ def local_link_errors(root: Path) -> list[str]:
             target = match.group(1) or match.group(2)
             try:
                 parsed = urlsplit(target)
+                if parsed.netloc:
+                    # urlsplit validates bracketed hosts while parsing, but
+                    # validates port syntax and range only when .port is read.
+                    _ = parsed.hostname
+                    _ = parsed.port
             except ValueError as error:
                 errors.append(
                     f"{source.relative_to(root)}: invalid link target: {target} ({error})"
