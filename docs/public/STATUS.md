@@ -1,12 +1,12 @@
 # Status and evidence
 
-Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
+Snapshot: 27 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
 
 ## Source ledger
 
 | Scope | Exact revision at audit | What it establishes |
 | --- | --- | --- |
-| Default branch `main` | [`d187d56b63a7de0ce175f09f823c956796c05e2d`](https://github.com/Garyu-tt/EmergMesh/commit/d187d56b63a7de0ce175f09f823c956796c05e2d) | Project definition and development philosophy; implementation is not present in this main snapshot |
+| Default branch `main` | [`fa2a9beb9f31db342fbba3d0215296619a323f91`](https://github.com/Garyu-tt/EmergMesh/commit/fa2a9beb9f31db342fbba3d0215296619a323f91) | Project definition and development philosophy; implementation is not present in this main snapshot |
 | `architecture/r03-simulator` | [`2e2bbc8b0c1253c52c75f2c3449fa9ee581d569d`](https://github.com/Garyu-tt/EmergMesh/tree/2e2bbc8b0c1253c52c75f2c3449fa9ee581d569d) | R03 simulation, R04 SQLite store, R05 in-process gateway, R06 outbox/receipt model and offline checks |
 | Native 0.4.0, #1573 | [`c5191fabb9ac7c5959fbd38d16b6f1777541ff59`](https://github.com/Garyu-tt/EmergMesh/pull/1573) | Native baseline; earlier visual treatment superseded by 0.5.0 |
 | Native 0.5.0, Draft #1576 | [`4be6f012ab45310113a9019e81b32fd0b968196f`](https://github.com/Garyu-tt/EmergMesh/pull/1576) | ExoUI-based native candidate; stacked on #1573 |
@@ -14,6 +14,19 @@ Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidate
 | Distributed voice, Draft #1571 | [`343fe82326c7855b59086853906d63e895ffc9f8`](https://github.com/Garyu-tt/EmergMesh/pull/1571) | Separate consent-scoped R02 experiment; not a shipped subsystem |
 
 Open review branches continue moving. These pins identify the material inspected, not a promise that a branch has stopped receiving changes.
+
+## TaskLease identity review workstream — 27 December 2026
+
+The following simulator changes are an active, stacked review workstream; they are **not part of the default-branch implementation** and do not establish production persistence, distributed ownership or exactly-once effects.
+
+| PR | Exact head | Scope | Review state at snapshot |
+| --- | --- | --- | --- |
+| [#1800](https://github.com/Garyu-tt/EmergMesh/pull/1800) | `2a9db162d19962aa300f42bf124bc602750c416a` | Reject Unicode format controls in reconciliation receipt IDs; based on #1799 | Draft; exact-head Ubuntu and Windows acceptance required |
+| [#1801](https://github.com/Garyu-tt/EmergMesh/pull/1801) | `ec48b505aeeb3e80aa0b0a7291200536ae7c7b3f` | Reuse the shared canonical receipt-ID predicate in direct receipt commits; based on #1800 | Draft; exact-head Ubuntu and Windows acceptance required |
+| [#1802](https://github.com/Garyu-tt/EmergMesh/pull/1802) | `9ea8e3c938e60a725805cff53cf342116b227c0f` | Require NFC-normalized receipt identities; based on #1801 | Draft; exact-head Ubuntu and Windows acceptance required |
+| [#1805](https://github.com/Garyu-tt/EmergMesh/pull/1805) | `f29a9e7b253031db0ea38f94ecb1fe795190f6e2` | Reject unpaired UTF-16 surrogates while preserving valid supplementary Unicode scalars; based on #1802 | Draft; focused Node 26.1 tests pass; pinned Node 22.16 offline acceptance required |
+
+The ancestry continues through #1805 → #1802 → #1801 → #1800 → #1799 → #1798 → #1797 → #1795 → #1793. A green check on an ancestor is not evidence for a descendant SHA. The reviewed PR metadata currently reports no independent review submissions for #1795, #1800, #1801 or #1802. No merge or production-readiness claim is implied by this ledger.
 
 ## Laboratory boundaries
 
