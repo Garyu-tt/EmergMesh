@@ -2,48 +2,49 @@
 # SPDX-License-Identifier: MIT
 """Check repository-local Markdown links without accessing the network."""
 from __future__ import annotations
-
-import re
-import sys
+import re, sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
-
 LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
-
-
 def _without_code(text: str) -> str:
-    """Blank fenced and inline code so examples are not treated as live links."""
-    output: list[str] = []
+    """Blank fenced and indented code, preserving indented paragraph continuations."""
+    output = []
     fence_char = ""
     fence_size = 0
+    previous_blank = True
+    in_indented_code = False
     for line in text.splitlines(keepends=True):
-        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        marker = re.match(r"^ {0,3}([\x60]{3,}|~{3,})", line)
         if not fence_char and marker:
-            fence_char = marker.group(1)[0]
-            fence_size = len(marker.group(1))
+            fence_char, fence_size = marker.group(1)[0], len(marker.group(1))
             output.append("\n" if line.endswith("\n") else "")
+            previous_blank, in_indented_code = True, False
             continue
         if fence_char:
             closing = re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \t]*\n?$", line)
             output.append("\n" if line.endswith("\n") else "")
             if closing:
-                fence_char = ""
-                fence_size = 0
+                fence_char, fence_size = "", 0
+            previous_blank = True
             continue
-        # CommonMark code spans may use any matching backtick-run length.
-        line = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "", line)
+        indented = line.startswith("    ") or line.startswith("\t")
+        if indented and (in_indented_code or previous_blank):
+            output.append("\n" if line.endswith("\n") else "")
+            in_indented_code, previous_blank = True, False
+            continue
+        if not indented:
+            in_indented_code = False
+        line = re.sub(r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)", "", line)
         output.append(line)
+        previous_blank = not line.strip()
     return "".join(output)
-
-
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
-    errors: list[str] = []
+    errors = []
     for source in sorted(root.rglob("*.md")):
         if ".git" in source.parts:
             continue
-        text = _without_code(source.read_text(encoding="utf-8"))
-        for match in LINK.finditer(text):
+        for match in LINK.finditer(_without_code(source.read_text(encoding="utf-8"))):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
@@ -57,8 +58,6 @@ def local_link_errors(root: Path) -> list[str]:
             if not path.exists():
                 errors.append(f"{source.relative_to(root)}: missing local target: {target}")
     return errors
-
-
 def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
     errors = local_link_errors(root)
@@ -67,7 +66,5 @@ def main() -> int:
         return 1
     print(f"Local Markdown links OK: {root}")
     return 0
-
-
 if __name__ == "__main__":
     raise SystemExit(main())
