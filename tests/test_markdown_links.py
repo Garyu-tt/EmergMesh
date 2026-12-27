@@ -50,6 +50,15 @@ class MarkdownLinkCheck(unittest.TestCase):
             sample = r"Double slash \\`[hidden](missing.md)` remains a code span." + "\\n"
             (root / "README.md").write_text(sample, encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
+    def test_inline_code_span_may_cross_line_boundaries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick = chr(96)
+            sample = "A code span starts here " + tick + "\\n[hidden](missing.md)\\n" + tick + " and ends here.\\n[visible](also-missing.md)\\n"
+            (root / "README.md").write_text(sample, encoding="utf-8")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("also-missing.md", errors[0])
     def test_indented_code_requires_block_context(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
