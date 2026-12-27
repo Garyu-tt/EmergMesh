@@ -183,5 +183,21 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("link escapes repository", errors[0])
 
+
+    def test_rejects_symlinked_markdown_sources(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            root = Path(tmp)
+            secret = Path(outside) / "private.md"
+            secret.write_text("[leak](secret-target.md)\\n", encoding="utf-8")
+            link = root / "linked.md"
+            try:
+                link.symlink_to(secret)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"symlink creation unavailable: {error}")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("symlinked Markdown source", errors[0])
+            self.assertNotIn("secret-target.md", "\\n".join(errors))
+
 if __name__ == "__main__":
     unittest.main()
