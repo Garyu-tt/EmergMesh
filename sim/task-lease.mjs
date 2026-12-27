@@ -29,6 +29,11 @@ function sameTuple(record, token) {
   }
 }
 
+function canonicalReceiptId(value) {
+  return typeof value === 'string' && value.length > 0 &&
+    value === value.trim() && !/[\\u0000-\\u001f\\u007f-\\u009f]/u.test(value);
+}
+
 function ownReconciliationReceipt(input) {
   if (!input || typeof input !== 'object') return null;
   try {
@@ -44,7 +49,7 @@ function ownReconciliationReceipt(input) {
       const descriptor = descriptors[key];
       if (!descriptor || descriptor.enumerable !== true ||
           !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
-          typeof descriptor.value !== 'string' || !descriptor.value.trim()) return null;
+          !canonicalReceiptId(descriptor.value)) return null;
       result[key] = descriptor.value;
     }
     return result;
@@ -636,5 +641,17 @@ export function runTaskLeaseTests() {
   tests.push(['revoked reconciliation receipt Proxy fails closed without mutation',
     !revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required'&&
     store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
+  for (const invalidId of [' cap-control', 'cap-control ', 'cap\\u0085control', 'cap\\u009fcontrol', 'cap\\u0007control']) {
+    const invalidReceipt = {capabilityRequestId:invalidId,receiptId:'receipt-valid'};
+    const beforeInvalidIdentity = store.inspect('wu-reconcile-accessor');
+    const invalidIdentityResult = store.reconcileRetry('wu-reconcile-accessor',
+      beforeInvalidIdentity.stateRevision,'effect_confirmed',false,invalidReceipt);
+    const afterInvalidIdentity = store.inspect('wu-reconcile-accessor');
+    tests.push(['reconciliation rejects non-canonical receipt identity '+JSON.stringify(invalidId),
+      !invalidIdentityResult.ok && invalidIdentityResult.reason==='verified_receipt_required' &&
+      afterInvalidIdentity.state===beforeInvalidIdentity.state &&
+      afterInvalidIdentity.stateRevision===beforeInvalidIdentity.stateRevision &&
+      afterInvalidIdentity.receipts.length===beforeInvalidIdentity.receipts.length]);
+  }
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
