@@ -35,6 +35,14 @@ class MarkdownHtmlCommentLinks(unittest.TestCase):
             )
             self.assertEqual(local_link_errors(root), [])
 
+    def test_comment_mask_preserves_crlf_line_endings(self):
+        from tools.check_markdown_links import _without_code
+
+        source = "<!-- hidden\r\n[link](missing.md)\r\n-->\r\n[live](missing.md)\r\n"
+        masked = _without_code(source)
+        self.assertEqual(masked.count("\r\n"), source.count("\r\n"))
+        self.assertIn("[live](missing.md)", masked)
+
     def test_comment_delimiter_inside_inline_code_is_not_a_comment(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
