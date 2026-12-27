@@ -116,6 +116,10 @@ def local_link_errors(root: Path) -> list[str]:
     for source in sorted(root.rglob("*.md")):
         if ".git" in source.parts:
             continue
+        relative_source = source.relative_to(root)
+        if source.is_symlink():
+            errors.append(f"{relative_source}: symlinked Markdown source is not scanned")
+            continue
         for match in LINK.finditer(_without_code(_read_markdown(source))):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
