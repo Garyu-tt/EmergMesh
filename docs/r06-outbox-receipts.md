@@ -46,3 +46,15 @@ Persisted control state and replay results must also decode to finite JSON numbe
 The open-time finite-number scan uses an explicit work stack after ordinary JSON parsing, rather than a recursive reviver. This avoids rejecting deeply nested finite persisted values solely because of the reviver's stack limit; it does not remove depth limits in the canonical writer or other operations.
 
 Reopen validation also reads the original SQLite TEXT bytes for control state, replay results, operation identities and receipt claimants. It strictly decodes using the database's declared UTF-8 or UTF-16 encoding before validating the values. Invalid sequences must not silently become replacement characters or different identifiers in Node's SQLite binding; genuine Unicode replacement characters, BOM characters in identities and astral characters remain valid. Refusal occurs before migration or WAL setup and does not repair or authenticate historical data. This adds decoding work to the existing open-time scans; performance impact has not been measured.
+
+
+## Consumer identity and reconciliation
+
+The consumer value is a stable logical consumer identity, not a per-process
+worker name. Multiple replicas may reserve or inspect the same pending event:
+a second reservation returns reconcile rather than creating another claim.
+That result does not transfer ownership. Only the consumer identity recorded
+in the durable claim may finish the delivery; a different identity is refused.
+Deployments that restart or replace workers must preserve the logical consumer
+identity for the same delivery stream. Use a new identity only for a distinct
+consumer stream, not merely for a new process instance.

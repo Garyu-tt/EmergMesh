@@ -106,3 +106,29 @@ test('receipt transaction rolls back on deferred constraint failure at commit',(
   try{db?.close()}finally{rmSync(dir,{recursive:true,force:true})}
  }
 });
+
+
+test('delivery reservation is fenced to its original consumer across connections',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'emergmesh-delivery-consumer-'));
+ const path=join(dir,'fixture.sqlite');
+ let first,second;
+ try{
+  first=open(path);
+  assert.equal(first.prepare('PRAGMA journal_mode=WAL').get().journal_mode,'wal');
+  first.exec('CREATE TABLE outbox (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, kind TEXT NOT NULL, revision INTEGER NOT NULL UNIQUE, delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered IN (0,1)))');
+  first.exec(deliverySql);
+  first.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(event.id,event.tenant,event.kind,event.revision);
+  second=open(path);
+  second.exec('PRAGMA busy_timeout=5000');
+  assert.deepEqual(reserveDelivery(first,verify,event,consumer),{ok:true,state:'reserved'});
+  assert.deepEqual(reserveDelivery(second,verify,event,consumer),{ok:true,state:'reconcile'});
+  assert.deepEqual(reserveDelivery(second,verify,event,'replacement-worker'),{ok:true,state:'reconcile'});
+  assert.deepEqual(finishDelivery(second,verify,event,'replacement-worker',digest),{ok:false,reason:'rejected'});
+  assert.deepEqual(finishDelivery(second,verify,event,consumer,digest),{ok:true,replayed:false});
+  assert.deepEqual(rows(second),[consumer,digest,1]);
+ }finally{
+  try{second?.close()}finally{
+   try{first?.close()}finally{rmSync(dir,{recursive:true,force:true})}
+  }
+ }
+});
