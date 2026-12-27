@@ -55,7 +55,7 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_odd_backslash_run_escapes_inline_code_delimiter(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sample = "Use " + chr(92) * 3 + "` literally; [live](missing.md) remains active.\\n"
+            sample = "Use " + chr(92) * 3 + "` literal; [live](missing.md) " + "` remains active.\n"
             (root / "README.md").write_text(sample, encoding="utf-8")
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
