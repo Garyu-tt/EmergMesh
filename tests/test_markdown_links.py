@@ -117,5 +117,14 @@ class MarkdownLinkCheck(unittest.TestCase):
             )
             self.assertEqual(local_link_errors(root), [])
 
+    def test_carriage_return_line_endings_survive_html_comment_masking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sample = "<!-- [hidden](inside.md) -->" + chr(13) + "[live](missing.md)" + chr(13)
+            (root / "README.md").write_text(sample, encoding="utf-8", newline="")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing.md", errors[0])
+
 if __name__ == "__main__":
     unittest.main()
