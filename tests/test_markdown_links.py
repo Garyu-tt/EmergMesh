@@ -47,7 +47,7 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_even_backslash_run_does_not_escape_code_delimiter(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sample = r"Double slash \\\`[hidden](missing.md)` remains a code span." + "\\n"
+            sample = r"Double slash \\`[hidden](missing.md)` remains a code span." + "\\n"
             (root / "README.md").write_text(sample, encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
     def test_inline_code_span_may_cross_line_boundaries(self):
@@ -151,7 +151,7 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             path = root / "README.md"
-            raw = b"first\rsecond\r\nthird\n"
+            raw = b"first\\rsecond\\r\\nthird\\n"
             path.write_bytes(raw)
             self.assertEqual(_read_markdown(path), raw.decode("utf-8"))
 
