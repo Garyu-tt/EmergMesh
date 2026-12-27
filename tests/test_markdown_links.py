@@ -227,5 +227,20 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("cannot resolve local target: loop.txt", errors[0])
 
+
+    def test_malformed_authority_variants_do_not_stop_link_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "[bad-ipv6](http://[::1) "
+                "[bad-nfkc](http://example\uff0f.invalid/path) "
+                "[still-missing](after.md)" + chr(10),
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 3)
+            self.assertEqual(sum("invalid link target" in item for item in errors), 2)
+            self.assertIn("missing local target: after.md", errors[-1])
+
 if __name__ == "__main__":
     unittest.main()
