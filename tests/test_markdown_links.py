@@ -165,5 +165,55 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("missing local target: missing.md", errors[0])
 
+
+    def test_symlink_target_cannot_escape_repository(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            root = Path(tmp)
+            external = Path(outside) / "outside.txt"
+            external.write_text("external content", encoding="utf-8")
+            (root / "docs").mkdir()
+            try:
+                (root / "docs" / "escape.txt").symlink_to(external)
+            except (NotImplementedError, OSError) as error:
+                self.skipTest(f"symlink creation unavailable: {error}")
+            (root / "README.md").write_text(
+                "[escape](docs/escape.txt)\n", encoding="utf-8"
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("link escapes repository", errors[0])
+
+
+    def test_rejects_symlinked_markdown_sources(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
+            root = Path(tmp)
+            secret = Path(outside) / "private.md"
+            secret.write_text("[leak](secret-target.md)\\n", encoding="utf-8")
+            link = root / "linked.md"
+            try:
+                link.symlink_to(secret)
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"symlink creation unavailable: {error}")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("symlinked Markdown source", errors[0])
+            self.assertNotIn("secret-target.md", "\\n".join(errors))
+
+
+    def test_symlink_loop_target_is_reported_without_crashing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loop = root / "loop.txt"
+            try:
+                loop.symlink_to(loop)
+            except (NotImplementedError, OSError) as error:
+                self.skipTest(f"symlink creation unavailable: {error}")
+            (root / "README.md").write_text(
+                "[loop](loop.txt)\\n", encoding="utf-8"
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("cannot resolve local target: loop.txt", errors[0])
+
 if __name__ == "__main__":
     unittest.main()

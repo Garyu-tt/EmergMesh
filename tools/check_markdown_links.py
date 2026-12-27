@@ -116,12 +116,22 @@ def local_link_errors(root: Path) -> list[str]:
     for source in sorted(root.rglob("*.md")):
         if ".git" in source.parts:
             continue
+        relative_source = source.relative_to(root)
+        if source.is_symlink():
+            errors.append(f"{relative_source}: symlinked Markdown source is not scanned")
+            continue
         for match in LINK.finditer(_without_code(_read_markdown(source))):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
                 continue
-            path = (source.parent / unquote(parsed.path)).resolve()
+            try:
+                path = (source.parent / unquote(parsed.path)).resolve()
+            except (OSError, RuntimeError) as error:
+                errors.append(
+                    f"{source.relative_to(root)}: cannot resolve local target: {target} ({error})"
+                )
+                continue
             try:
                 path.relative_to(root)
             except ValueError:
