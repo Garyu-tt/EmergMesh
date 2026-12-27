@@ -34,10 +34,10 @@ def _without_code(text: str) -> str:
             continue
         if not indented:
             in_indented_code = False
-        line = re.sub(r"(?<!\\)((?:\\\\)*)(\x60+)(?!\x60).*?(?<!\\)((?:\\\\)*)(?<!\x60)\2(?!\x60)", lambda match: match.group(1) + match.group(3), line)
         output.append(line)
         previous_blank = not line.strip()
-    return "".join(output)
+    inline_code = re.compile(r"(?<!\\)((?:\\\\)*)(\x60+)(?!\x60)[\s\S]*?(?<!\\)((?:\\\\)*)(?<!\x60)\2(?!\x60)")
+    return inline_code.sub(lambda match: match.group(1) + match.group(3), "".join(output))
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors = []
