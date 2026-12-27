@@ -6,7 +6,7 @@ Snapshot: 27 December 2026. **Design, offline laboratory and native UI candidate
 
 | Scope | Exact revision at audit | What it establishes |
 | --- | --- | --- |
-| Default branch `main` | [`d187d56b63a7de0ce175f09f823c956796c05e2d`](https://github.com/Garyu-tt/EmergMesh/commit/d187d56b63a7de0ce175f09f823c956796c05e2d) | Project definition and development philosophy; implementation is not present in this main snapshot |
+| Default branch `main` | [`fa2a9beb9f31db342fbba3d0215296619a323f91`](https://github.com/Garyu-tt/EmergMesh/commit/fa2a9beb9f31db342fbba3d0215296619a323f91) | Project definition and development philosophy; implementation is not present in this main snapshot |
 | `architecture/r03-simulator` | [`2e2bbc8b0c1253c52c75f2c3449fa9ee581d569d`](https://github.com/Garyu-tt/EmergMesh/tree/2e2bbc8b0c1253c52c75f2c3449fa9ee581d569d) | R03 simulation, R04 SQLite store, R05 in-process gateway, R06 outbox/receipt model and offline checks |
 | Native 0.4.0, #1573 | [`c5191fabb9ac7c5959fbd38d16b6f1777541ff59`](https://github.com/Garyu-tt/EmergMesh/pull/1573) | Native baseline; earlier visual treatment superseded by 0.5.0 |
 | Native 0.5.0, Draft #1576 | [`4be6f012ab45310113a9019e81b32fd0b968196f`](https://github.com/Garyu-tt/EmergMesh/pull/1576) | ExoUI-based native candidate; stacked on #1573 |
