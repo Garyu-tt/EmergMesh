@@ -39,6 +39,17 @@ class MarkdownLinkCheck(unittest.TestCase):
             )
             self.assertIn("missing local target: after.md", errors[-1])
 
+    def test_valid_external_url_port_boundaries_are_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "[zero](https://example.test:0/path) "
+                "[https](https://example.test:443/path) "
+                "[max](https://example.test:65535/path)" + chr(10),
+                encoding="utf-8",
+            )
+            self.assertEqual(local_link_errors(root), [])
+
     def test_reports_missing_and_repository_escape(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
