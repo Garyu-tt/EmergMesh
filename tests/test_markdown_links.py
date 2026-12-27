@@ -177,7 +177,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             except (NotImplementedError, OSError) as error:
                 self.skipTest(f"symlink creation unavailable: {error}")
             (root / "README.md").write_text(
-                "[escape](docs/escape.md)\\n", encoding="utf-8"
+                "[escape](docs/escape.md)\n", encoding="utf-8"
             )
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
