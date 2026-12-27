@@ -44,6 +44,12 @@ class MarkdownLinkCheck(unittest.TestCase):
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
             self.assertIn("missing.md", errors[0])
+    def test_even_backslash_run_does_not_escape_code_delimiter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sample = r"Double slash \\`[hidden](missing.md)` remains a code span." + "\\n"
+            (root / "README.md").write_text(sample, encoding="utf-8")
+            self.assertEqual(local_link_errors(root), [])
     def test_indented_code_requires_block_context(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
