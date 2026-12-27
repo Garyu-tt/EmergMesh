@@ -2,7 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from tools.check_markdown_links import _without_html_comments, local_link_errors
+from tools.check_markdown_links import _without_code, _without_html_comments, local_link_errors
 
 class MarkdownLinkCheck(unittest.TestCase):
     def test_resolves_relative_and_percent_encoded_targets(self):
@@ -125,6 +125,14 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(masked.count(chr(13)), 2)
             self.assertIn("[live](missing.md)", masked)
             self.assertNotIn("[hidden](inside.md)", masked)
+
+
+    def test_cr_only_line_endings_survive_full_code_masking(self):
+        root_text = "Example:" + chr(13) + chr(13) + "    [hidden](inside.md)" + chr(13) + chr(13) + "[live](missing.md)" + chr(13)
+        masked = _without_code(root_text)
+        self.assertEqual(masked.count(chr(13)), root_text.count(chr(13)))
+        self.assertNotIn("[hidden](inside.md)", masked)
+        self.assertIn("[live](missing.md)", masked)
 
 if __name__ == "__main__":
     unittest.main()
