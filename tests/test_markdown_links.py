@@ -59,6 +59,16 @@ class MarkdownLinkCheck(unittest.TestCase):
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
             self.assertIn("also-missing.md", errors[0])
+    def test_unmatched_inline_code_delimiter_does_not_hide_following_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick = chr(96)
+            sample = "An unmatched delimiter " + tick + " is literal; [live](missing.md) stays active.\\n"
+            (root / "README.md").write_text(sample, encoding="utf-8")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing.md", errors[0])
+
     def test_indented_code_requires_block_context(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
