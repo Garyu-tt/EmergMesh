@@ -195,9 +195,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function commitReceipt(id, supplied, capabilityRequestId, receiptId) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
-    const canonicalId = value => typeof value === 'string' && value.length > 0 &&
-      value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
-    if (!canonicalId(capabilityRequestId) || !canonicalId(receiptId))
+    if (!canonicalReceiptId(capabilityRequestId) || !canonicalReceiptId(receiptId))
       return {ok:false,reason:'invalid_receipt'};
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
@@ -428,7 +426,9 @@ export function runTaskLeaseTests() {
     [' cap-padded','receipt-valid'],
     ['cap-valid','receipt-padded '],
     ['cap-\u0085-id','receipt-valid'],
-    ['cap-valid','receipt-\u007f-id']
+    ['cap-valid','receipt-\u007f-id'],
+    ['cap-\u200b-id','receipt-valid'],
+    ['cap-valid','receipt-\u202e-id']
   ]) {
     const rejected=invalidReceiptStore.commitReceipt('wu-invalid-receipt-identity',
       invalidReceiptStarted.token,capabilityId,receiptId);
