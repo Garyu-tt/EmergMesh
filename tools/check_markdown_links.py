@@ -36,9 +36,52 @@ def _without_code(text: str) -> str:
             in_indented_code = False
         output.append(line)
         previous_blank = not line.strip()
-    inline_code = re.compile(r"(?<!\\)((?:\\\\)*(\x60+))(?!\x60)[\s\S]*?(?<!\\)((?:\\\\)*)(?<!\x60)\2(?!\x60)")
-    without_inline_code = inline_code.sub(lambda match: match.group(1) + match.group(3), "".join(output))
+    without_inline_code = _without_inline_code_spans("".join(output))
     return _without_html_comments(without_inline_code)
+
+
+def _without_inline_code_spans(text: str) -> str:
+    """Blank matched CommonMark backtick spans without letting unmatched runs consume later spans."""
+    chars = list(text)
+    index = 0
+    while index < len(text):
+        if text[index] != "`":
+            index += 1
+            continue
+        slash_count = 0
+        cursor = index - 1
+        while cursor >= 0 and text[cursor] == "\\\\":
+            slash_count += 1
+            cursor -= 1
+        if slash_count % 2:
+            index += 1
+            continue
+        run_end = index + 1
+        while run_end < len(text) and text[run_end] == "`":
+            run_end += 1
+        run_size = run_end - index
+        search = run_end
+        closing_start = -1
+        closing_end = -1
+        while search < len(text):
+            candidate = text.find("`", search)
+            if candidate < 0:
+                break
+            candidate_end = candidate + 1
+            while candidate_end < len(text) and text[candidate_end] == "`":
+                candidate_end += 1
+            if candidate_end - candidate == run_size:
+                closing_start, closing_end = candidate, candidate_end
+                break
+            search = candidate_end
+        if closing_start < 0:
+            index = run_end
+            continue
+        for position in range(index, closing_end):
+            if chars[position] not in "\\r\\n":
+                chars[position] = " "
+        index = closing_end
+    return "".join(chars)
 def _without_html_comments(text: str) -> str:
     """Blank unescaped HTML comments while preserving physical newlines."""
     output = []
