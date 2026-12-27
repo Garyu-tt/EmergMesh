@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Garyu-tt/EmergMesh/blob/main/docs/motes-evidence-record.schema.json",
+  "title": "Motes authority inventory evidence record",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "component",
+    "owner",
+    "source_revision",
+    "authority",
+    "read_interface",
+    "write_effect_interface",
+    "receipt_evidence",
+    "revocation",
+    "failure_behavior",
+    "test_evidence",
+    "reviewer",
+    "status"
+  ],
+  "properties": {
+    "component": {
+      "type": "string",
+      "minLength": 1
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_revision": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[A-Za-z0-9._-]+@[0-9a-f]{40})$"
+    },
+    "authority": {
+      "type": "string",
+      "minLength": 1
+    },
+    "read_interface": {
+      "type": "string",
+      "minLength": 1
+    },
+    "write_effect_interface": {
+      "type": "string",
+      "minLength": 1
+    },
+    "receipt_evidence": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revocation": {
+      "type": "string",
+      "minLength": 1
+    },
+    "failure_behavior": {
+      "type": "string",
+      "minLength": 1
+    },
+    "test_evidence": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reviewer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "verified",
+        "partial",
+        "blocked",
+        "not-started"
+      ]
+    }
+  }
+}
