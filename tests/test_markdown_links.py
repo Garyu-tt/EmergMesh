@@ -199,5 +199,21 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertIn("symlinked Markdown source", errors[0])
             self.assertNotIn("secret-target.md", "\\n".join(errors))
 
+
+    def test_symlink_loop_target_is_reported_without_crashing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            loop = root / "loop.txt"
+            try:
+                loop.symlink_to(loop)
+            except (NotImplementedError, OSError) as error:
+                self.skipTest(f"symlink creation unavailable: {error}")
+            (root / "README.md").write_text(
+                "[loop](loop.txt)\\n", encoding="utf-8"
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("cannot resolve local target: loop.txt", errors[0])
+
 if __name__ == "__main__":
     unittest.main()
