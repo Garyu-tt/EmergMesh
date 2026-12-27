@@ -17,19 +17,19 @@ def _without_code(text: str) -> str:
         marker = re.match(r"^ {0,3}([\x60]{3,}|~{3,})", line)
         if not fence_char and marker:
             fence_char, fence_size = marker.group(1)[0], len(marker.group(1))
-            output.append("\n" if line.endswith("\n") else "")
+            output.append("".join(char for char in line if char in "\r\n"))
             previous_blank, in_indented_code = True, False
             continue
         if fence_char:
             closing = re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \t]*\n?$", line)
-            output.append("\n" if line.endswith("\n") else "")
+            output.append("".join(char for char in line if char in "\r\n"))
             if closing:
                 fence_char, fence_size = "", 0
             previous_blank = True
             continue
         indented = line.startswith("    ") or line.startswith("\t")
         if indented and (in_indented_code or previous_blank):
-            output.append("\n" if line.endswith("\n") else "")
+            output.append("".join(char for char in line if char in "\r\n"))
             in_indented_code, previous_blank = True, False
             continue
         if not indented:
