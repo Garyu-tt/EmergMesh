@@ -520,6 +520,8 @@ export function runTaskLeaseTests() {
   tests.push(['stale pre-retry revision cannot cancel replacement worker',
     !staleCancel.ok && staleCancel.reason==='stale_revision' &&
     cancelAfter.state==='running' && cancelAfter.stateRevision===cancelBefore.stateRevision &&
+    cancelAfter.expiresAt===cancelBefore.expiresAt &&
+    cancelAfter.receipts.length===cancelBefore.receipts.length &&
     cancelAfter.fencingToken===cancelBefore.fencingToken]);
   const effect=store.commitReceipt('wu-1',secondStart.token,'cap-1','receipt-1');
   tests.push(['effect receipt commits with stable key',effect.ok&&effect.idempotencyKey==='["wu-1","cap-1"]']);
