@@ -375,7 +375,7 @@ export function runTaskLeaseTests() {
     authorize:()=>{identityClockCalls.authorize++;return true;}
   });
   for (const field of ['workUnitId','tenantId','agentPassportId','grantId']) {
-    const invalidIdentity={...base,[field]:'Cafe\\u0301'};
+    const invalidIdentity={...base,[field]:'Cafe\u0301'};
     let rejected=false;
     try { identityStore.enqueue(invalidIdentity); } catch (error) { rejected=error instanceof TypeError; }
     tests.push(['enqueue rejects non-NFC '+field+' before side effects',
