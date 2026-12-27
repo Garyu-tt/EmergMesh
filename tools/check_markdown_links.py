@@ -50,7 +50,7 @@ def _without_inline_code_spans(text: str) -> str:
             continue
         slash_count = 0
         cursor = index - 1
-        while cursor >= 0 and text[cursor] == "\\\\":
+        while cursor >= 0 and text[cursor] == "\\":
             slash_count += 1
             cursor -= 1
         if slash_count % 2:
@@ -78,7 +78,7 @@ def _without_inline_code_spans(text: str) -> str:
             index = run_end
             continue
         for position in range(index, closing_end):
-            if chars[position] not in "\\r\\n":
+            if chars[position] not in "\r\n":
                 chars[position] = " "
         index = closing_end
     return "".join(chars)
