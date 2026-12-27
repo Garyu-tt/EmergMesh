@@ -537,6 +537,17 @@ export function runTaskLeaseTests() {
   const confirmed=store.reconcileRetry('wu-4',fourthExpired.lease.stateRevision,'effect_confirmed',false,
     {capabilityRequestId:'cap-4',receiptId:'provider-receipt-4'});
   tests.push(['reconciled effect succeeds only with durable receipt',confirmed.ok&&confirmed.lease.state==='succeeded'&&confirmed.lease.receipts.length===1]);
+  store.enqueue({...base,workUnitId:'wu-supplementary-reconciliation'});
+  const supplementaryLease=store.acquire('wu-supplementary-reconciliation','worker-unicode',0);
+  store.start('wu-supplementary-reconciliation',supplementaryLease.token);
+  now=180;
+  const supplementaryExpired=store.expire('wu-supplementary-reconciliation');
+  const supplementaryReconciled=store.reconcileRetry('wu-supplementary-reconciliation',
+    supplementaryExpired.lease.stateRevision,'effect_confirmed',false,
+    {capabilityRequestId:'cap-💡',receiptId:'provider-💡'});
+  tests.push(['reconciliation accepts valid supplementary Unicode scalar receipt identities',
+    supplementaryReconciled.ok&&supplementaryReconciled.lease.state==='succeeded'&&
+    supplementaryReconciled.lease.receipts[0]?.receiptId==='provider-💡']);
   store.enqueue({...base,workUnitId:'wu-6'});
   const sixth=store.acquire('wu-6','worker-f',0);
   const sixthStart=store.start('wu-6',sixth.token);
