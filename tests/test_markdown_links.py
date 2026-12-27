@@ -2,7 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from tools.check_markdown_links import _without_code, _without_html_comments, local_link_errors
+from tools.check_markdown_links import _read_markdown, _without_code, _without_html_comments, local_link_errors
 
 class MarkdownLinkCheck(unittest.TestCase):
     def test_resolves_relative_and_percent_encoded_targets(self):
@@ -146,6 +146,14 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(masked.count(chr(13)), 1)
             self.assertNotIn("[hidden](inside.md)", masked)
             self.assertIn("[live](missing.md)", masked)
+
+    def test_read_markdown_preserves_physical_newlines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "README.md"
+            raw = b"first\\rsecond\\r\\nthird\\n"
+            path.write_bytes(raw)
+            self.assertEqual(_read_markdown(path), raw.decode("utf-8"))
 
 if __name__ == "__main__":
     unittest.main()
