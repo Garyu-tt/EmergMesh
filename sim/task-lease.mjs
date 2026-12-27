@@ -505,6 +505,15 @@ export function runTaskLeaseTests() {
     completionAfter.state==='running' && completionAfter.receipts.length===0 &&
     completionAfter.stateRevision===completionBefore.stateRevision &&
     completionAfter.fencingToken===completionBefore.fencingToken]);
+  const renewalBefore=store.inspect('wu-1');
+  const staleRenewal=store.renew('wu-1',oldToken,first.lease.expiresAt);
+  const renewalAfter=store.inspect('wu-1');
+  tests.push(['stale worker cannot renew after retry',
+    !staleRenewal.ok && staleRenewal.reason==='stale_fence' &&
+    renewalAfter.state==='running' &&
+    renewalAfter.stateRevision===renewalBefore.stateRevision &&
+    renewalAfter.expiresAt===renewalBefore.expiresAt &&
+    renewalAfter.fencingToken===renewalBefore.fencingToken]);
   const effect=store.commitReceipt('wu-1',secondStart.token,'cap-1','receipt-1');
   tests.push(['effect receipt commits with stable key',effect.ok&&effect.idempotencyKey==='["wu-1","cap-1"]']);
   let receiptMutationRejected=false;
