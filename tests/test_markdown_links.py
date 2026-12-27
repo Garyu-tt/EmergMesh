@@ -134,5 +134,29 @@ class MarkdownLinkCheck(unittest.TestCase):
         self.assertNotIn("[hidden](inside.md)", masked)
         self.assertIn("[live](missing.md)", masked)
 
+    def test_escaped_backtick_run_does_not_open_code_span(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick = chr(96)
+            sample = "Escaped run " + chr(92) + tick + tick + " [live](missing.md) " + tick + tick + chr(10)
+            (root / "README.md").write_text(sample, encoding="utf-8")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing.md", errors[0])
+
+    def test_escaped_backtick_run_cannot_close_code_span(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick = chr(96)
+            sample = (
+                "Start " + tick + "[hidden](inside.md) "
+                + chr(92) + tick + " still hidden " + tick
+                + " [live](missing.md)" + chr(10)
+            )
+            (root / "README.md").write_text(sample, encoding="utf-8")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing.md", errors[0])
+
 if __name__ == "__main__":
     unittest.main()
