@@ -104,13 +104,19 @@ def _without_html_comments(text: str) -> str:
     return "".join(output)
 
 
+def _read_markdown(path: Path) -> str:
+    """Read Markdown without universal-newline translation."""
+    with path.open("r", encoding="utf-8", newline="") as stream:
+        return stream.read()
+
+
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors = []
     for source in sorted(root.rglob("*.md")):
         if ".git" in source.parts:
             continue
-        for match in LINK.finditer(_without_code(source.read_text(encoding="utf-8"))):
+        for match in LINK.finditer(_without_code(_read_markdown(source))):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
