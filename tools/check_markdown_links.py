@@ -5,7 +5,7 @@ from __future__ import annotations
 import re, sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
-LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
+LINK = re.compile(r"!?\\[[^\\]]*\\]\\((?:<([^>]+)>|([^\\s)]+))(?:\\s+[^)]*)?\\)")
 def _without_code(text: str) -> str:
     """Blank fenced and indented code, preserving indented paragraph continuations."""
     output = []
@@ -14,29 +14,29 @@ def _without_code(text: str) -> str:
     previous_blank = True
     in_indented_code = False
     for line in text.splitlines(keepends=True):
-        marker = re.match(r"^ {0,3}([\x60]{3,}|~{3,})", line)
+        marker = re.match(r"^ {0,3}([\\x60]{3,}|~{3,})", line)
         if not fence_char and marker:
             fence_char, fence_size = marker.group(1)[0], len(marker.group(1))
-            output.append("".join(char for char in line if char in "\r\n"))
+            output.append("".join(char for char in line if char in "\\r\\n"))
             previous_blank, in_indented_code = True, False
             continue
         if fence_char:
-            closing = re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \t]*(?:\r\n|\r|\n)?$", line)
-            output.append("".join(char for char in line if char in "\r\n"))
+            closing = re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \\t]*(?:\\r\\n|\\r|\\n)?$", line)
+            output.append("".join(char for char in line if char in "\\r\\n"))
             if closing:
                 fence_char, fence_size = "", 0
             previous_blank = True
             continue
-        indented = line.startswith("    ") or line.startswith("\t")
+        indented = line.startswith("    ") or line.startswith("\\t")
         if indented and (in_indented_code or previous_blank):
-            output.append("".join(char for char in line if char in "\r\n"))
+            output.append("".join(char for char in line if char in "\\r\\n"))
             in_indented_code, previous_blank = True, False
             continue
         if not indented:
             in_indented_code = False
         output.append(line)
         previous_blank = not line.strip()
-    inline_code = re.compile(r"(?<!\\)((?:\\\\)*(\x60+))(?!\x60)[\s\S]*?(?<!\\)((?:\\\\)*)(?<!\x60)\2(?!\x60)")
+    inline_code = re.compile(r"(?<!\\x60)(?<!\\\\)((?:\\\\\\\\)*(\\x60+))(?!\\x60)[\\s\\S]*?(?<!\\\\)((?:\\\\\\\\)*)(?<!\\x60)\\2(?!\\x60)")
     without_inline_code = inline_code.sub(lambda match: match.group(1) + match.group(3), "".join(output))
     return _without_html_comments(without_inline_code)
 def _without_html_comments(text: str) -> str:
@@ -85,7 +85,7 @@ def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
     errors = local_link_errors(root)
     if errors:
-        print("\n".join(errors), file=sys.stderr)
+        print("\\n".join(errors), file=sys.stderr)
         return 1
     print(f"Local Markdown links OK: {root}")
     return 0
