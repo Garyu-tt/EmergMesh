@@ -29,7 +29,7 @@ function sameTuple(record, token) {
   }
 }
 
-function canonicalReceiptId(value) {
+function canonicalIdentity(value) {
   return typeof value === 'string' && value.length > 0 &&
     value === value.trim() && value.normalize('NFC') === value &&
     !/[\u0000-\u001f\u007f-\u009f\p{Cf}]/u.test(value);
@@ -50,7 +50,7 @@ function ownReconciliationReceipt(input) {
       const descriptor = descriptors[key];
       if (!descriptor || descriptor.enumerable !== true ||
           !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
-          !canonicalReceiptId(descriptor.value)) return null;
+          !canonicalIdentity(descriptor.value)) return null;
       result[key] = descriptor.value;
     }
     return result;
@@ -146,7 +146,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function acquire(id, holderId, expectedRevision) {
     const r = current(id);
-    if (typeof holderId !== 'string' || !holderId.trim() || holderId !== holderId.trim() || /[\u0000-\u001f\u007f-\u009f]/u.test(holderId))
+    if (!canonicalIdentity(holderId))
       return {ok:false,reason:'invalid_holder'};
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
       return {ok:false,reason:'stale_revision'};
@@ -196,7 +196,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function commitReceipt(id, supplied, capabilityRequestId, receiptId) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
-    if (!canonicalReceiptId(capabilityRequestId) || !canonicalReceiptId(receiptId))
+    if (!canonicalIdentity(capabilityRequestId) || !canonicalIdentity(receiptId))
       return {ok:false,reason:'invalid_receipt'};
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
@@ -363,12 +363,14 @@ export function runTaskLeaseTests() {
   tests.push(['acquire rejects invalid expected revision before clock or authorization',
     invalidRevisionResult.reason==='stale_revision' &&
     acquireInputClockCalls.clock===0 && acquireInputClockCalls.authorize===0]);
-  for (const invalidHolder of [' worker-padded ', 'worker-\u0085-id', 'worker-\u007f-id']) {
+  for (const invalidHolder of [' worker-padded ', 'worker-\u0085-id', 'worker-\u007f-id', 'worker-\u200b-id', 'worker-e\u0301']) {
     const result=acquireInputStore.acquire('wu-invalid-acquire-input',invalidHolder,0);
     tests.push(['acquire rejects non-canonical holder identity without side effects: '+JSON.stringify(invalidHolder),
       result.reason==='invalid_holder' && acquireInputClockCalls.clock===0 && acquireInputClockCalls.authorize===0 &&
       acquireInputStore.inspect('wu-invalid-acquire-input').stateRevision===acquireInputBefore.stateRevision]);
   }
+  const composedHolderResult=acquireInputStore.acquire('wu-invalid-acquire-input','worker-\u00e9',0);
+  tests.push(['acquire accepts canonical precomposed Unicode holder identity',composedHolderResult.ok===true]);
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
