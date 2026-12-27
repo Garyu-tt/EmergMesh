@@ -31,7 +31,7 @@ function sameTuple(record, token) {
 
 function canonicalReceiptId(value) {
   return typeof value === 'string' && value.length > 0 &&
-    value === value.trim() && !/[\\u0000-\\u001f\\u007f-\\u009f]/u.test(value);
+    value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
 }
 
 function ownReconciliationReceipt(input) {
@@ -641,13 +641,24 @@ export function runTaskLeaseTests() {
   tests.push(['revoked reconciliation receipt Proxy fails closed without mutation',
     !revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required'&&
     store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
-  for (const invalidId of [' cap-control', 'cap-control ', 'cap\\u0085control', 'cap\\u009fcontrol', 'cap\\u0007control']) {
-    const invalidReceipt = {capabilityRequestId:invalidId,receiptId:'receipt-valid'};
+  const invalidReceiptIdentities = [
+    ['capabilityRequestId',' cap-control'], ['capabilityRequestId','cap-control '],
+    ['capabilityRequestId','cap-'+String.fromCharCode(0x85)+'control'],
+    ['capabilityRequestId','cap-'+String.fromCharCode(0x9f)+'control'],
+    ['capabilityRequestId','cap-'+String.fromCharCode(0x07)+'control'],
+    ['receiptId',' receipt-control'], ['receiptId','receipt-control '],
+    ['receiptId','receipt-'+String.fromCharCode(0x85)+'control'],
+    ['receiptId','receipt-'+String.fromCharCode(0x9f)+'control'],
+    ['receiptId','receipt-'+String.fromCharCode(0x07)+'control']
+  ];
+  for (const [field,invalidId] of invalidReceiptIdentities) {
+    const invalidReceipt = {capabilityRequestId:'cap-valid',receiptId:'receipt-valid'};
+    invalidReceipt[field]=invalidId;
     const beforeInvalidIdentity = store.inspect('wu-reconcile-accessor');
     const invalidIdentityResult = store.reconcileRetry('wu-reconcile-accessor',
       beforeInvalidIdentity.stateRevision,'effect_confirmed',false,invalidReceipt);
     const afterInvalidIdentity = store.inspect('wu-reconcile-accessor');
-    tests.push(['reconciliation rejects non-canonical receipt identity '+JSON.stringify(invalidId),
+    tests.push(['reconciliation rejects non-canonical '+field+' before mutation',
       !invalidIdentityResult.ok && invalidIdentityResult.reason==='verified_receipt_required' &&
       afterInvalidIdentity.state===beforeInvalidIdentity.state &&
       afterInvalidIdentity.stateRevision===beforeInvalidIdentity.stateRevision &&
