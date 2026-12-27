@@ -155,5 +155,15 @@ class MarkdownLinkCheck(unittest.TestCase):
             path.write_bytes(raw)
             self.assertEqual(_read_markdown(path), raw.decode("utf-8"))
 
+    def test_local_link_errors_reads_cr_only_markdown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_bytes(
+                b"# title\\r[missing](missing.md)\\r"
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing local target: missing.md", errors[0])
+
 if __name__ == "__main__":
     unittest.main()
