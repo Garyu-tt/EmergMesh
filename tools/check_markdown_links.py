@@ -125,7 +125,13 @@ def local_link_errors(root: Path) -> list[str]:
             parsed = urlsplit(target)
             if parsed.scheme or parsed.netloc or not parsed.path:
                 continue
-            path = (source.parent / unquote(parsed.path)).resolve()
+            try:
+                path = (source.parent / unquote(parsed.path)).resolve()
+            except (OSError, RuntimeError) as error:
+                errors.append(
+                    f"{source.relative_to(root)}: cannot resolve local target: {target} ({error})"
+                )
+                continue
             try:
                 path.relative_to(root)
             except ValueError:
