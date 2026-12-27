@@ -21,7 +21,7 @@ def _without_code(text: str) -> str:
             previous_blank, in_indented_code = True, False
             continue
         if fence_char:
-            closing = re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \t]*\n?$", line)
+            closing = re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \t]*(?:\r\n|\r|\n)?$", line)
             output.append("".join(char for char in line if char in "\r\n"))
             if closing:
                 fence_char, fence_size = "", 0
