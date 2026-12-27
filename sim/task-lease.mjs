@@ -31,7 +31,8 @@ function sameTuple(record, token) {
 
 function canonicalReceiptId(value) {
   return typeof value === 'string' && value.length > 0 &&
-    value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\p{Cf}]/u.test(value);
+    value === value.trim() && value.normalize('NFC') === value &&
+    !/[\u0000-\u001f\u007f-\u009f\p{Cf}]/u.test(value);
 }
 
 function ownReconciliationReceipt(input) {
@@ -423,6 +424,8 @@ export function runTaskLeaseTests() {
   const callsBeforeInvalidReceipt=invalidReceiptClockCalls;
   const authorizationBeforeInvalidReceipt=invalidReceiptAuthorizationCalls;
   for (const [capabilityId, receiptId] of [
+    ['cap-e\u0301','receipt-valid'],
+    ['cap-valid','receipt-e\u0301'],
     [' cap-padded','receipt-valid'],
     ['cap-valid','receipt-padded '],
     ['cap-\u0085-id','receipt-valid'],
