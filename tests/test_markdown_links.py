@@ -134,6 +134,33 @@ class MarkdownLinkCheck(unittest.TestCase):
         self.assertNotIn("[hidden](inside.md)", masked)
         self.assertIn("[live](missing.md)", masked)
 
+    def test_escaped_inline_closer_does_not_end_code_span(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick = chr(96)
+            sample = (
+                "Code " + tick + "[hidden](inside.md)\\\\"
+                + tick + " still hidden" + tick
+                + " then [live](missing.md)." + chr(10)
+            )
+            (root / "README.md").write_text(sample, encoding="utf-8")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing.md", errors[0])
+
+    def test_even_backslash_run_allows_inline_closer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick = chr(96)
+            sample = (
+                "Code " + tick + "[hidden](inside.md)\\\\\\\\"
+                + tick + " then [live](missing.md)." + chr(10)
+            )
+            (root / "README.md").write_text(sample, encoding="utf-8")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing.md", errors[0])
+
     def test_inline_code_matching_preserves_cr_only_lines_and_exact_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
