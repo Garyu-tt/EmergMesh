@@ -97,5 +97,25 @@ class MarkdownLinkCheck(unittest.TestCase):
             (root / "README.md").write_text("Example:\n\n    [not-a-link](missing.md)\n\t[also-not-a-link](absent.md)\n\n[real-link](present.md)\n", encoding="utf-8")
             (root / "present.md").write_text("ok", encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
+    def test_escaped_html_comment_opener_stays_literal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                chr(92) + "<!-- [live](missing.md) -->" + chr(10),
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing.md", errors[0])
+
+    def test_even_backslash_run_still_opens_html_comment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                chr(92) * 2 + "<!-- [hidden](missing.md) -->" + chr(10),
+                encoding="utf-8",
+            )
+            self.assertEqual(local_link_errors(root), [])
+
 if __name__ == "__main__":
     unittest.main()
