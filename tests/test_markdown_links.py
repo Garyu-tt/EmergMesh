@@ -69,6 +69,21 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("missing.md", errors[0])
 
+    def test_unmatched_long_delimiter_does_not_consume_short_code_span(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick = chr(96)
+            sample = (
+                "Unmatched long delimiter " + tick * 2 + " stays literal; "
+                + tick + "[hidden](inside.md)" + tick
+                + " remains code, while [live](missing.md) remains active."
+                + chr(10)
+            )
+            (root / "README.md").write_text(sample, encoding="utf-8")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing.md", errors[0])
+
     def test_indented_code_requires_block_context(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
