@@ -31,7 +31,7 @@ function sameTuple(record, token) {
 
 function canonicalReceiptId(value) {
   return typeof value === 'string' && value.length > 0 &&
-    value === value.trim() && !/[\\u0000-\\u001f\\u007f-\\u009f]/u.test(value);
+    value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
 }
 
 function ownReconciliationReceipt(input) {
