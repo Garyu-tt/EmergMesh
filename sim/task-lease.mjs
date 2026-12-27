@@ -103,8 +103,8 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function enqueue(input) {
     const data = ownDataInput(input);
     if (!data ||
-        !['workUnitId','digest','tenantId','agentPassportId','grantId'].every(k =>
-          typeof data[k] === 'string' && data[k].trim()) ||
+        !['workUnitId','tenantId','agentPassportId','grantId'].every(k => canonicalReceiptId(data[k])) ||
+        typeof data.digest !== 'string' || !data.digest.trim() ||
         !Number.isSafeInteger(data.deadline) ||
         !Number.isSafeInteger(data.maxAttempts) || data.maxAttempts < 1 ||
         !Number.isSafeInteger(data.passportRevision) || data.passportRevision < 0 ||
@@ -146,7 +146,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function acquire(id, holderId, expectedRevision) {
     const r = current(id);
-    if (typeof holderId !== 'string' || !holderId.trim() || holderId !== holderId.trim() || /[\u0000-\u001f\u007f-\u009f]/u.test(holderId))
+    if (!canonicalReceiptId(holderId))
       return {ok:false,reason:'invalid_holder'};
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
       return {ok:false,reason:'stale_revision'};
@@ -368,6 +368,18 @@ export function runTaskLeaseTests() {
     tests.push(['acquire rejects non-canonical holder identity without side effects: '+JSON.stringify(invalidHolder),
       result.reason==='invalid_holder' && acquireInputClockCalls.clock===0 && acquireInputClockCalls.authorize===0 &&
       acquireInputStore.inspect('wu-invalid-acquire-input').stateRevision===acquireInputBefore.stateRevision]);
+  }
+  const identityClockCalls={clock:0,authorize:0};
+  const identityStore=createTaskLeaseStore({
+    clock:()=>{identityClockCalls.clock++;return now;},
+    authorize:()=>{identityClockCalls.authorize++;return true;}
+  });
+  for (const field of ['workUnitId','tenantId','agentPassportId','grantId']) {
+    const invalidIdentity={...base,[field]:'Cafe\u0301'};
+    let rejected=false;
+    try { identityStore.enqueue(invalidIdentity); } catch (error) { rejected=error instanceof TypeError; }
+    tests.push(['enqueue rejects non-NFC '+field+' before side effects',
+      rejected && identityClockCalls.clock===0 && identityClockCalls.authorize===0]);
   }
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
