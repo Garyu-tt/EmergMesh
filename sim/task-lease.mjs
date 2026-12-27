@@ -32,7 +32,7 @@ function sameTuple(record, token) {
 function canonicalReceiptId(value) {
   return typeof value === 'string' && value.length > 0 &&
     value === value.trim() && value.normalize('NFC') === value &&
-    !/[\u0000-\u001f\u007f-\u009f\p{Cf}]/u.test(value);
+    !/[\u0000-\u001f\u007f-\u009f\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);
 }
 
 function ownReconciliationReceipt(input) {
@@ -375,11 +375,14 @@ export function runTaskLeaseTests() {
     authorize:()=>{identityClockCalls.authorize++;return true;}
   });
   for (const field of ['workUnitId','tenantId','agentPassportId','grantId']) {
-    const invalidIdentity={...base,[field]:'Cafe\u0301'};
-    let rejected=false;
-    try { identityStore.enqueue(invalidIdentity); } catch (error) { rejected=error instanceof TypeError; }
-    tests.push(['enqueue rejects non-NFC '+field+' before side effects',
-      rejected && identityClockCalls.clock===0 && identityClockCalls.authorize===0]);
+    for (const invalidId of ['Cafe\u0301','line\u2028separator','paragraph\u2029separator',
+                             'format\u200bcontrol','surrogate\ud800']) {
+      const invalidIdentity={...base,[field]:invalidId};
+      let rejected=false;
+      try { identityStore.enqueue(invalidIdentity); } catch (error) { rejected=error instanceof TypeError; }
+      tests.push(['enqueue rejects non-canonical '+field+' '+JSON.stringify(invalidId)+' before side effects',
+        rejected && identityClockCalls.clock===0 && identityClockCalls.authorize===0]);
+    }
   }
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
