@@ -39,22 +39,23 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_escaped_backtick_does_not_open_code_span(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sample = r"An escaped delimiter \` is literal; [live](missing.md) remains active." + "\n"
+            sample = "An escaped delimiter " + chr(92) + "` is literal; [live](missing.md) remains active.\\n"
             (root / "README.md").write_text(sample, encoding="utf-8")
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
             self.assertIn("missing.md", errors[0])
+
     def test_even_backslash_run_allows_inline_code_delimiters(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sample = "Use " + "\\\\" + "`[hidden](missing.md)" + "\\\\" + "` as literal code.\\n"
+            sample = "Use " + chr(92) * 2 + "`[hidden](missing.md)" + chr(92) * 2 + "` as literal code.\\n"
             (root / "README.md").write_text(sample, encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
 
     def test_odd_backslash_run_escapes_inline_code_delimiter(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sample = "Use " + "\\\\\\" + "` literally; [live](missing.md) remains active.\\n"
+            sample = "Use " + chr(92) * 3 + "` literally; [live](missing.md) remains active.\\n"
             (root / "README.md").write_text(sample, encoding="utf-8")
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
