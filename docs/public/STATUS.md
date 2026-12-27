@@ -15,6 +15,18 @@ Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidate
 
 Open review branches continue moving. These pins identify the material inspected, not a promise that a branch has stopped receiving changes.
 
+## TaskLease identity review workstream — 27 December 2026
+
+The following simulator changes are an active, stacked review workstream; they are **not part of the default-branch implementation** and do not establish production persistence, distributed ownership or exactly-once effects.
+
+| PR | Exact head | Scope | Review state at snapshot |
+| --- | --- | --- | --- |
+| [#1800](https://github.com/Garyu-tt/EmergMesh/pull/1800) | `2a9db162d19962aa300f42bf124bc602750c416a` | Reject Unicode format controls in reconciliation receipt IDs; based on #1799 | Draft; exact-head Ubuntu and Windows acceptance required |
+| [#1801](https://github.com/Garyu-tt/EmergMesh/pull/1801) | `ec48b505aeeb3e80aa0b0a7291200536ae7c7b3f` | Reuse the shared canonical receipt-ID predicate in direct receipt commits; based on #1800 | Draft; exact-head Ubuntu and Windows acceptance required |
+| [#1802](https://github.com/Garyu-tt/EmergMesh/pull/1802) | `9ea8e3c938e60a725805cff53cf342116b227c0f` | Require NFC-normalized receipt identities; based on #1801 | Draft; exact-head Ubuntu and Windows acceptance required |
+
+The ancestry continues through #1799 → #1798 → #1797 → #1795 → #1793. A green check on an ancestor is not evidence for a descendant SHA. The reviewed PR metadata currently reports no independent review submissions for #1795, #1800, #1801 or #1802. No merge or production-readiness claim is implied by this ledger.
+
 ## Laboratory boundaries
 
 The [R03 architecture](https://github.com/Garyu-tt/EmergMesh/blob/2e2bbc8b0c1253c52c75f2c3449fa9ee581d569d/docs/architecture-r03.md) describes the wider system and synthetic models. Injected fencing or membership evidence is test input, not a production security mechanism.
