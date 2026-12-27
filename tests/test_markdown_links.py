@@ -209,7 +209,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
             self.assertIn("symlinked Markdown source", errors[0])
-            self.assertNotIn("secret-target.md", "" + chr(10) + "".join(errors))
+            self.assertNotIn("secret-target.md", chr(10).join(errors))
 
 
     def test_symlink_loop_target_is_reported_without_crashing(self):
