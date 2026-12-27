@@ -47,6 +47,17 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("missing.md", errors[0])
 
+    def test_escaped_backtick_does_not_open_code_span(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                r"An escaped delimiter \` is literal; [live](missing.md) remains active.\n",
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("missing.md", errors[0])
+
     def test_indented_code_requires_block_context(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
