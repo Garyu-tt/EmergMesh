@@ -134,5 +134,18 @@ class MarkdownLinkCheck(unittest.TestCase):
         self.assertNotIn("[hidden](inside.md)", masked)
         self.assertIn("[live](missing.md)", masked)
 
+    def test_inline_code_matching_preserves_cr_only_lines_and_exact_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tick = chr(96)
+            sample = (
+                "Unmatched " + tick * 2 + " then " + tick + "[hidden](inside.md)" + tick
+                + " and [live](missing.md)." + chr(13)
+            )
+            masked = _without_code(sample)
+            self.assertEqual(masked.count(chr(13)), 1)
+            self.assertNotIn("[hidden](inside.md)", masked)
+            self.assertIn("[live](missing.md)", masked)
+
 if __name__ == "__main__":
     unittest.main()
