@@ -54,7 +54,7 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tick = chr(96)
-            sample = "A code span starts here " + tick + "\\n[hidden](missing.md)\\n" + tick + " and ends here.\\n[visible](also-missing.md)\\n"
+            sample = "A code span starts here " + tick + "\n[hidden](missing.md)\n" + tick + " and ends here.\n[visible](also-missing.md)\n"
             (root / "README.md").write_text(sample, encoding="utf-8")
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
