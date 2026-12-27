@@ -489,6 +489,17 @@ export function runTaskLeaseTests() {
   tests.push(['effect receipt commits with stable key',effect.ok&&effect.idempotencyKey==='[\"wu-1\",\"cap-1\"]']);
   tests.push(['idempotency tuple encoding prevents delimiter collisions',
     stableIdempotencyKey('wu:1','cap-1')!==stableIdempotencyKey('wu','1:cap-1')]);
+  const tupleBoundaryPairs = [
+    [['wu:1','cap-1'],['wu','1:cap-1']],
+    [['wu"1','cap-1'],['wu','1"cap-1']],
+    [['wu\\1','cap-1'],['wu','1\\cap-1']],
+    [['雪🧪','cap-1'],['雪','🧪cap-1']]
+  ];
+  for (let i=0;i<tupleBoundaryPairs.length;i++) {
+    const [[leftWork,leftCapability],[rightWork,rightCapability]]=tupleBoundaryPairs[i];
+    tests.push([`idempotency tuple encoding preserves component boundaries ${i+1}`,
+      stableIdempotencyKey(leftWork,leftCapability)!==stableIdempotencyKey(rightWork,rightCapability)]);
+  }
   let receiptMutationRejected=false;
   try { effect.lease.receipts.push({key:'forged',receiptId:'forged'}); } catch { receiptMutationRejected=true; }
   tests.push(['lease snapshot receipts cannot mutate authority state',receiptMutationRejected&&store.inspect('wu-1').receipts.length===1]);
