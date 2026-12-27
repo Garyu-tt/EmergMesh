@@ -35,6 +35,24 @@ class MarkdownLinkCheck(unittest.TestCase):
             (root / "README.md").write_text("[section](#heading)\n", encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
 
+    def test_ignores_links_in_fenced_code_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "Example:\n\n```markdown\n[not-a-link](missing.md)\n```\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(local_link_errors(root), [])
+
+    def test_ignores_links_in_inline_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "Use `[example](missing.md)` in documentation.\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(local_link_errors(root), [])
+
 
 if __name__ == "__main__":
     unittest.main()
