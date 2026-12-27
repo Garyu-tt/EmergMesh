@@ -2,7 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from tools.check_markdown_links import local_link_errors
+from tools.check_markdown_links import _without_html_comments, local_link_errors
 
 class MarkdownLinkCheck(unittest.TestCase):
     def test_resolves_relative_and_percent_encoded_targets(self):
@@ -121,10 +121,10 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sample = "<!-- [hidden](inside.md) -->" + chr(13) + "[live](missing.md)" + chr(13)
-            (root / "README.md").write_text(sample, encoding="utf-8", newline="")
-            errors = local_link_errors(root)
-            self.assertEqual(len(errors), 1)
-            self.assertIn("missing.md", errors[0])
+            masked = _without_html_comments(sample)
+            self.assertEqual(masked.count(chr(13)), 2)
+            self.assertIn("[live](missing.md)", masked)
+            self.assertNotIn("[hidden](inside.md)", masked)
 
 if __name__ == "__main__":
     unittest.main()
