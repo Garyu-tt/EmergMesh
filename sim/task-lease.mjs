@@ -2,7 +2,7 @@ function stableIdempotencyKey(workUnitId, capabilityRequestId) {
   if (typeof workUnitId !== 'string' || !workUnitId.trim() ||
       typeof capabilityRequestId !== 'string' || !capabilityRequestId.trim())
     throw new TypeError('invalid effect identity');
-  return workUnitId + ':' + capabilityRequestId;
+  return JSON.stringify([workUnitId, capabilityRequestId]);
 }
 
 function sameTuple(record, token) {
@@ -495,12 +495,18 @@ export function runTaskLeaseTests() {
   const secondStart=store.start('wu-1',second.token);
   tests.push(['new worker starts',secondStart.ok]);
   const effect=store.commitReceipt('wu-1',secondStart.token,'cap-1','receipt-1');
-  tests.push(['effect receipt commits with stable key',effect.ok&&effect.idempotencyKey==='wu-1:cap-1']);
+  tests.push(['effect receipt commits with stable key',effect.ok&&effect.idempotencyKey==='["wu-1","cap-1"]']);
   let receiptMutationRejected=false;
   try { effect.lease.receipts.push({key:'forged',receiptId:'forged'}); } catch { receiptMutationRejected=true; }
   tests.push(['lease snapshot receipts cannot mutate authority state',receiptMutationRejected&&store.inspect('wu-1').receipts.length===1]);
   tests.push(['duplicate effect receipt rejected',!store.commitReceipt('wu-1',effect.token,'cap-1','receipt-2').ok]);
-  tests.push(['same capability key independent of attempt',stableIdempotencyKey('wu-1','cap-1')==='wu-1:cap-1']);
+  tests.push(['same capability key independent of attempt',stableIdempotencyKey('wu-1','cap-1')==='["wu-1","cap-1"]']);
+  const collisionLeft=stableIdempotencyKey('wu:a','b');
+  const collisionRight=stableIdempotencyKey('wu','a:b');
+  tests.push(['idempotency tuple prevents delimiter collision',collisionLeft!==collisionRight]);
+  const escapedParts=JSON.parse(stableIdempotencyKey('wu"\\\\snow','cap:\\\\'));
+  tests.push(['idempotency tuple preserves escaped components',
+    escapedParts[0]==='wu"\\\\snow' && escapedParts[1]==='cap:\\\\']);
   const cancel=store.cancel('wu-1',effect.lease.stateRevision,true);
   tests.push(['authorized cancellation is terminal',cancel.ok&&cancel.lease.state==='cancelled']);
   tests.push(['terminal state cannot be reopened',!store.acquire('wu-1','worker-c',cancel.lease.stateRevision).ok]);
