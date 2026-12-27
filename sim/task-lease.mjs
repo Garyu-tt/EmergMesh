@@ -558,6 +558,14 @@ export function runTaskLeaseTests() {
     afterRepeatedCancel.stateRevision===terminalRevision &&
     afterRepeatedCancel.fencingToken===terminalToken &&
     afterRepeatedCancel.receipts.length===cancel.lease.receipts.length]);
+  const staleTerminalCancel=store.cancel('wu-1',terminalRevision-1,true);
+  const afterStaleTerminalCancel=store.inspect('wu-1');
+  tests.push(['stale revision cannot rewrite terminal cancellation',
+    !staleTerminalCancel.ok && staleTerminalCancel.reason==='stale_revision' &&
+    afterStaleTerminalCancel.state==='cancelled' &&
+    afterStaleTerminalCancel.stateRevision===terminalRevision &&
+    afterStaleTerminalCancel.fencingToken===terminalToken &&
+    afterStaleTerminalCancel.receipts.length===cancel.lease.receipts.length]);
   tests.push(['terminal state cannot be reopened',!store.acquire('wu-1','worker-c',cancel.lease.stateRevision).ok]);
   store.enqueue({...base,workUnitId:'wu-2',tenantId:'tenant-b'});
   allowed=false;
