@@ -122,7 +122,13 @@ def local_link_errors(root: Path) -> list[str]:
             continue
         for match in LINK.finditer(_without_code(_read_markdown(source))):
             target = match.group(1) or match.group(2)
-            parsed = urlsplit(target)
+            try:
+                parsed = urlsplit(target)
+            except ValueError as error:
+                errors.append(
+                    f"{source.relative_to(root)}: invalid link target: {target} ({error})"
+                )
+                continue
             if parsed.scheme or parsed.netloc or not parsed.path:
                 continue
             try:
