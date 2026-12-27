@@ -11,6 +11,18 @@ class MarkdownLinkCheck(unittest.TestCase):
             (root / "docs" / "a b.md").write_text("ok", encoding="utf-8")
             (root / "README.md").write_text("[relative](docs/a%20b.md) [external](https://example.test/x)\n", encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
+    def test_malformed_url_is_reported_without_stopping_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "[malformed](http://[::1) [missing](absent.md)\\n",
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 2)
+            self.assertIn("invalid link target", errors[0])
+            self.assertIn("missing local target: absent.md", errors[1])
+
     def test_reports_missing_and_repository_escape(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
