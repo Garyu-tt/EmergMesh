@@ -51,13 +51,13 @@ def _without_html_comments(text: str) -> str:
         if text.startswith("<!--", index):
             backslashes = 0
             cursor = index - 1
-            while cursor >= 0 and text[cursor] == "\\\\":
+            while cursor >= 0 and ord(text[cursor]) == 92:
                 backslashes += 1
                 cursor -= 1
             if backslashes % 2 == 0:
-                end = text.find("-->", index + 4)
-                end = len(text) if end < 0 else end + 3
-                output.append("".join("\\n" if char == "\\n" else " " for char in text[index:end]))
+                closing = text.find("-->", index + 4)
+                end = len(text) if closing < 0 else closing + 3
+                output.append("".join(chr(10) if ord(char) == 10 else " " for char in text[index:end]))
                 index = end
                 continue
         output.append(text[index])
