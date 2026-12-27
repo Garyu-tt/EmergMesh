@@ -43,6 +43,28 @@ def _without_code(text: str) -> str:
         lambda match: "".join("\n" if char == "\n" else " " for char in match.group()),
         without_inline_code,
     )
+def _without_html_comments(text: str) -> str:
+    """Blank unescaped HTML comments while preserving physical newlines."""
+    output = []
+    index = 0
+    while index < len(text):
+        if text.startswith("<!--", index):
+            backslashes = 0
+            cursor = index - 1
+            while cursor >= 0 and text[cursor] == "\\\\":
+                backslashes += 1
+                cursor -= 1
+            if backslashes % 2 == 0:
+                end = text.find("-->", index + 4)
+                end = len(text) if end < 0 else end + 3
+                output.append("".join("\\n" if char == "\\n" else " " for char in text[index:end]))
+                index = end
+                continue
+        output.append(text[index])
+        index += 1
+    return "".join(output)
+
+
 def local_link_errors(root: Path) -> list[str]:
     root = root.resolve()
     errors = []
