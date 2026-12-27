@@ -108,7 +108,14 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("missing.md", errors[0])
 
-    def test_html_comment_masking_preserves_crlf(self):\n        from tools.check_markdown_links import _without_html_comments\n        sample = "<!-- hidden\\r\\n[not-a-link](missing.md)\\r\\n-->\\r\\n[visible](missing.md)\\r\\n"\n        masked = _without_html_comments(sample)\n        self.assertEqual(masked.count("\\r\\n"), sample.count("\\r\\n"))\n        self.assertEqual(masked.split("\\r\\n")[-2], "[visible](missing.md)")\n\n    def test_even_backslash_run_still_opens_html_comment(self):
+    def test_html_comment_masking_preserves_crlf(self):
+        from tools.check_markdown_links import _without_html_comments
+        sample = "<!-- hidden\r\n[not-a-link](missing.md)\r\n-->\r\n[visible](missing.md)\r\n"
+        masked = _without_html_comments(sample)
+        self.assertEqual(masked.count("\r\n"), sample.count("\r\n"))
+        self.assertEqual(masked.split("\r\n")[-2], "[visible](missing.md)")
+
+    def test_even_backslash_run_still_opens_html_comment(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
