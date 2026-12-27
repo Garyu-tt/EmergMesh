@@ -39,7 +39,7 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_escaped_backtick_does_not_open_code_span(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sample = "An escaped delimiter " + chr(92) + "` is literal; [live](missing.md) remains active.\\n"
+            sample = "An escaped delimiter " + chr(92) + "` is literal; [live](missing.md) remains active.\n"
             (root / "README.md").write_text(sample, encoding="utf-8")
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
@@ -48,7 +48,7 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_even_backslash_run_allows_inline_code_delimiters(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sample = "Use " + chr(92) * 2 + "`[hidden](missing.md)" + chr(92) * 2 + "` as literal code.\\n"
+            sample = "Use " + chr(92) * 2 + "`[hidden](missing.md)" + chr(92) * 2 + "` as literal code.\n"
             (root / "README.md").write_text(sample, encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
 
@@ -60,6 +60,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
             self.assertIn("missing.md", errors[0])
+
     def test_indented_code_requires_block_context(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
