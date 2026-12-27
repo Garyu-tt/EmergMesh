@@ -31,8 +31,8 @@ def _without_code(text: str) -> str:
                 fence_size = 0
             continue
         # CommonMark indented code blocks (four spaces or one tab) are not prose.
-        if line.startswith("    ") or line.startswith("\\t"):
-            output.append("\\n" if line.endswith("\\n") else "")
+        if line.startswith("    ") or line.startswith("\t"):
+            output.append("\n" if line.endswith("\n") else "")
             continue
         # CommonMark code spans may use any matching backtick-run length.
         line = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "", line)
