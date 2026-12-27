@@ -36,7 +36,7 @@ def _without_code(text: str) -> str:
             continue
         if not indented:
             in_indented_code = False
-        line = re.sub(r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\\1(?!\x60)", "", line)
+        line = re.sub(r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)", "", line)
         output.append(line)
         previous_blank = not line.strip()
     return "".join(output)
