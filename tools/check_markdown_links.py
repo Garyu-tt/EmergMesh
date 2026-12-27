@@ -129,6 +129,16 @@ def local_link_errors(root: Path) -> list[str]:
                     f"{source.relative_to(root)}: invalid link target: {target} ({error})"
                 )
                 continue
+            if parsed.netloc:
+                try:
+                    # urllib.parse validates the port lazily; force that check
+                    # so malformed external authorities are not silently ignored.
+                    parsed.port
+                except ValueError as error:
+                    errors.append(
+                        f"{source.relative_to(root)}: invalid link target: {target} ({error})"
+                    )
+                    continue
             if parsed.scheme or parsed.netloc or not parsed.path:
                 continue
             try:
