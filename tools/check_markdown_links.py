@@ -40,7 +40,7 @@ def _without_code(text: str) -> str:
     without_inline_code = inline_code.sub(lambda match: match.group(1) + match.group(3), "".join(output))
     html_comment = re.compile(r"<!--[\s\S]*?(?:-->|$)")
     return html_comment.sub(
-        lambda match: "".join("\n" if char == "\n" else " " for char in match.group()),
+        lambda match: "".join(char if char in "\r\n" else " " for char in match.group()),
         without_inline_code,
     )
 def local_link_errors(root: Path) -> list[str]:
