@@ -494,9 +494,14 @@ export function runTaskLeaseTests() {
   tests.push(['stale worker cannot start',!store.start('wu-1',oldToken).ok]);
   const secondStart=store.start('wu-1',second.token);
   tests.push(['new worker starts',secondStart.ok]);
+  const staleBefore=store.inspect('wu-1');
   const staleEffect=store.commitReceipt('wu-1',oldToken,'cap-stale','receipt-stale');
+  const staleAfter=store.inspect('wu-1');
   tests.push(['stale worker cannot commit an effect after retry',
-    !staleEffect.ok && staleEffect.reason==='stale_fence' && store.inspect('wu-1').receipts.length===0]);
+    !staleEffect.ok && staleEffect.reason==='stale_fence' &&
+    staleAfter.receipts.length===0 && staleAfter.state==='running' &&
+    staleAfter.stateRevision===staleBefore.stateRevision &&
+    staleAfter.fencingToken===secondStart.lease.fencingToken]);
   const effect=store.commitReceipt('wu-1',secondStart.token,'cap-1','receipt-1');
   tests.push(['effect receipt commits with stable key',effect.ok&&effect.idempotencyKey==='["wu-1","cap-1"]']);
   let receiptMutationRejected=false;
