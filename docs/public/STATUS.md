@@ -1,6 +1,6 @@
 # Status and evidence
 
-Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
+Snapshot: 27 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
 
 ## Source ledger
 
