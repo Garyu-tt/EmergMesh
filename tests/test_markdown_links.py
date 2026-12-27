@@ -15,7 +15,7 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "[malformed](http://[::1) [missing](absent.md)\\n",
+                "[malformed](http://[::1) [missing](absent.md)" + chr(10) + "",
                 encoding="utf-8",
             )
             errors = local_link_errors(root)
@@ -200,7 +200,7 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as outside:
             root = Path(tmp)
             secret = Path(outside) / "private.md"
-            secret.write_text("[leak](secret-target.md)\\n", encoding="utf-8")
+            secret.write_text("[leak](secret-target.md)" + chr(10) + "", encoding="utf-8")
             link = root / "linked.md"
             try:
                 link.symlink_to(secret)
@@ -209,7 +209,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
             self.assertIn("symlinked Markdown source", errors[0])
-            self.assertNotIn("secret-target.md", "\\n".join(errors))
+            self.assertNotIn("secret-target.md", chr(10).join(errors))
 
 
     def test_symlink_loop_target_is_reported_without_crashing(self):
@@ -221,7 +221,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             except (NotImplementedError, OSError) as error:
                 self.skipTest(f"symlink creation unavailable: {error}")
             (root / "README.md").write_text(
-                "[loop](loop.txt)\\n", encoding="utf-8"
+                "[loop](loop.txt)" + chr(10) + "", encoding="utf-8"
             )
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
