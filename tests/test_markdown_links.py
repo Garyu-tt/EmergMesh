@@ -63,7 +63,7 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tick = chr(96)
-            sample = "An unmatched delimiter " + tick + " is literal; [live](missing.md) stays active.\\n"
+            sample = "An unmatched delimiter " + tick + " is literal; [live](missing.md) stays active." + chr(10)
             (root / "README.md").write_text(sample, encoding="utf-8")
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 1)
