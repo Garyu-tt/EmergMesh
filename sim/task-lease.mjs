@@ -32,7 +32,7 @@ function sameTuple(record, token) {
 function canonicalReceiptId(value) {
   return typeof value === 'string' && value.length > 0 &&
     value === value.trim() && value.normalize('NFC') === value &&
-    !/[\u0000-\u001f\u007f-\u009f\p{Cf}]/u.test(value);
+    !/[\u0000-\u001f\u007f-\u009f\p{Cf}\p{Cs}]/u.test(value);
 }
 
 function ownReconciliationReceipt(input) {
@@ -431,7 +431,9 @@ export function runTaskLeaseTests() {
     ['cap-\u0085-id','receipt-valid'],
     ['cap-valid','receipt-\u007f-id'],
     ['cap-\u200b-id','receipt-valid'],
-    ['cap-valid','receipt-\u202e-id']
+    ['cap-valid','receipt-\u202e-id'],
+    ['cap-\uD800-id','receipt-valid'],
+    ['cap-valid','receipt-\uDC00-id']
   ]) {
     const rejected=invalidReceiptStore.commitReceipt('wu-invalid-receipt-identity',
       invalidReceiptStarted.token,capabilityId,receiptId);
@@ -441,6 +443,10 @@ export function runTaskLeaseTests() {
       invalidReceiptAuthorizationCalls===authorizationBeforeInvalidReceipt &&
       invalidReceiptStore.inspect('wu-invalid-receipt-identity').receipts.length===0]);
   }
+  const supplementaryReceipt=invalidReceiptStore.commitReceipt('wu-invalid-receipt-identity',
+    invalidReceiptStarted.token,'cap-💡','receipt-💡');
+  tests.push(['canonical receipt IDs accept valid supplementary Unicode scalars',
+    supplementaryReceipt.ok && invalidReceiptStore.inspect('wu-invalid-receipt-identity').receipts.length===1]);
   const completionTimes=[100,100,100,100,109,111];
   let completionClockCalls=0;
   const completionClockStore=createTaskLeaseStore({clock:()=>completionTimes[completionClockCalls++] ?? 111,leaseMs:10});
@@ -644,7 +650,7 @@ export function runTaskLeaseTests() {
   tests.push(['revoked reconciliation receipt Proxy fails closed without mutation',
     !revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required'&&
     store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
-  for (const invalidId of [' cap-control', 'cap-control ', 'cap\u0085control', 'cap\u009fcontrol', 'cap\u0007control', 'cap\u200bcontrol', 'cap\u202econtrol']) {
+  for (const invalidId of [' cap-control', 'cap-control ', 'cap\u0085control', 'cap\u009fcontrol', 'cap\u0007control', 'cap\u200bcontrol', 'cap\u202econtrol', 'cap\uD800control', 'cap\uDC00control']) {
     for (const field of ['capabilityRequestId', 'receiptId']) {
       const invalidReceipt = {capabilityRequestId:'cap-valid',receiptId:'receipt-valid'};
       invalidReceipt[field] = invalidId;
