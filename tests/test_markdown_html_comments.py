@@ -26,6 +26,15 @@ class MarkdownHtmlCommentLinks(unittest.TestCase):
             self.assertEqual(len(errors), 1)
             self.assertIn("missing.md", errors[0])
 
+    def test_unterminated_comment_masks_through_end_of_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "<!-- open comment\\n[hidden](inside.md)\\n[live-looking](missing.md)",
+                encoding="utf-8",
+            )
+            self.assertEqual(local_link_errors(root), [])
+
     def test_comment_delimiter_inside_inline_code_is_not_a_comment(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
