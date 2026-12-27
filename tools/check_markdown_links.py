@@ -12,31 +12,42 @@ LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
 
 
 def _without_code(text: str) -> str:
-    """Blank fenced and inline code so examples are not treated as live links."""
+    """Blank fenced, indented, and inline code so examples are not treated as links."""
     output: list[str] = []
     fence_char = ""
     fence_size = 0
+    previous_blank = True
+    in_indented_code = False
     for line in text.splitlines(keepends=True):
         marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
         if not fence_char and marker:
             fence_char = marker.group(1)[0]
             fence_size = len(marker.group(1))
-            output.append("\n" if line.endswith("\n") else "")
+            output.append("\\n" if line.endswith("\\n") else "")
+            previous_blank = True
+            in_indented_code = False
             continue
         if fence_char:
-            closing = re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \t]*\n?$", line)
-            output.append("\n" if line.endswith("\n") else "")
+            closing = re.match(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_size},}}[ \\t]*\\n?$", line)
+            output.append("\\n" if line.endswith("\\n") else "")
             if closing:
                 fence_char = ""
                 fence_size = 0
+            previous_blank = True
             continue
-        # CommonMark indented code blocks (four spaces or one tab) are not prose.
-        if line.startswith("    ") or line.startswith("\t"):
-            output.append("\n" if line.endswith("\n") else "")
+        # CommonMark indented code starts after a blank line (or at document start).
+        # Four-space continuation lines in an existing paragraph remain prose.
+        indented = line.startswith("    ") or line.startswith("\\t")
+        if indented and (in_indented_code or previous_blank):
+            output.append("\\n" if line.endswith("\\n") else "")
+            in_indented_code = True
+            previous_blank = False
             continue
-        # CommonMark code spans may use any matching backtick-run length.
-        line = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)", "", line)
+        if not indented:
+            in_indented_code = False
+        line = re.sub(r"(?<!`)(`+)(?!`).*?(?<!`)\\1(?!`)", "", line)
         output.append(line)
+        previous_blank = not line.strip()
     return "".join(output)
 
 
@@ -67,7 +78,7 @@ def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
     errors = local_link_errors(root)
     if errors:
-        print("\n".join(errors), file=sys.stderr)
+        print("\\n".join(errors), file=sys.stderr)
         return 1
     print(f"Local Markdown links OK: {root}")
     return 0
