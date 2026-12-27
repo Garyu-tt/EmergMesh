@@ -30,7 +30,7 @@ class MarkdownHtmlCommentLinks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "<!-- open comment\\n[hidden](inside.md)\\n[live-looking](missing.md)",
+                "<!-- open comment\n[hidden](inside.md)\n[live-looking](missing.md)",
                 encoding="utf-8",
             )
             self.assertEqual(local_link_errors(root), [])
