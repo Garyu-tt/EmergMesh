@@ -200,6 +200,19 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertNotIn("secret-target.md", "\\n".join(errors))
 
 
+    def test_dangling_markdown_source_symlink_is_rejected_without_reading(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            link = root / "dangling.md"
+            try:
+                link.symlink_to(root / "missing-target.md")
+            except (OSError, NotImplementedError) as error:
+                self.skipTest(f"symlink creation unavailable: {error}")
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("symlinked Markdown source", errors[0])
+            self.assertNotIn("missing local target", errors[0])
+
     def test_symlink_loop_target_is_reported_without_crashing(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
