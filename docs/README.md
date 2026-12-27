@@ -26,6 +26,10 @@ The audited default branch contained the project introduction. These links inten
 | Outbox / receipts | [R06 contract](https://github.com/Garyu-tt/EmergMesh/blob/2e2bbc8b0c1253c52c75f2c3449fa9ee581d569d/docs/r06-outbox-receipts.md) |
 | Native Companion 0.5.0 | [Build, launch and demo boundaries](https://github.com/Garyu-tt/EmergMesh/blob/4be6f012ab45310113a9019e81b32fd0b968196f/companion/native/README.md), [native architecture](https://github.com/Garyu-tt/EmergMesh/blob/4be6f012ab45310113a9019e81b32fd0b968196f/companion/native/docs/architecture.md) |
 
+## Motes and delegated execution
+
+[TaskLease acceptance matrix](motes-tasklease-acceptance.md) defines offline authority, fencing, receipts, cancellation and recovery evidence. It is a proposed test contract, not production acceptance.
+
 ## Graphic sources and history
 
 [Brand assets](assets/brand) provide light/dark SVG and social images. [Screenshot sources](assets/screenshots) retain actual pixels and the provenance manifest. [Generation source and fonts](../design/public-identity) remain editable in the repository.
