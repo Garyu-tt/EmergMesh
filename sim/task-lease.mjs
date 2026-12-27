@@ -523,6 +523,16 @@ export function runTaskLeaseTests() {
     cancelAfter.expiresAt===cancelBefore.expiresAt &&
     cancelAfter.receipts.length===cancelBefore.receipts.length &&
     cancelAfter.fencingToken===cancelBefore.fencingToken]);
+  const cancelDeniedBefore=store.inspect('wu-1');
+  const deniedCancel=store.cancel('wu-1',cancelDeniedBefore.stateRevision,false);
+  const cancelDeniedAfter=store.inspect('wu-1');
+  tests.push(['unauthorized cancellation preserves active lease state',
+    !deniedCancel.ok && deniedCancel.reason==='denied' &&
+    cancelDeniedAfter.state===cancelDeniedBefore.state &&
+    cancelDeniedAfter.stateRevision===cancelDeniedBefore.stateRevision &&
+    cancelDeniedAfter.expiresAt===cancelDeniedBefore.expiresAt &&
+    cancelDeniedAfter.fencingToken===cancelDeniedBefore.fencingToken &&
+    cancelDeniedAfter.receipts.length===cancelDeniedBefore.receipts.length]);
   const effect=store.commitReceipt('wu-1',secondStart.token,'cap-1','receipt-1');
   tests.push(['effect receipt commits with stable key',effect.ok&&effect.idempotencyKey==='["wu-1","cap-1"]']);
   let receiptMutationRejected=false;
