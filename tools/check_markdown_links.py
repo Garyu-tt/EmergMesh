@@ -53,7 +53,7 @@ def _without_html_comments(text: str) -> str:
             if backslashes % 2 == 0:
                 closing = text.find("-->", index + 4)
                 end = len(text) if closing < 0 else closing + 3
-                output.append("".join(chr(10) if ord(char) == 10 else " " for char in text[index:end]))
+                output.append("".join(char if ord(char) in (10, 13) else " " for char in text[index:end]))
                 index = end
                 continue
         output.append(text[index])
