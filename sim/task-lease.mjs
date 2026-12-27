@@ -548,6 +548,16 @@ export function runTaskLeaseTests() {
     escapedParts[0]==='wu"\\\\snow' && escapedParts[1]==='cap:\\\\']);
   const cancel=store.cancel('wu-1',effect.lease.stateRevision,true);
   tests.push(['authorized cancellation is terminal',cancel.ok&&cancel.lease.state==='cancelled']);
+  const terminalRevision=cancel.lease.stateRevision;
+  const terminalToken=cancel.lease.fencingToken;
+  const repeatedCancel=store.cancel('wu-1',terminalRevision,true);
+  const afterRepeatedCancel=store.inspect('wu-1');
+  tests.push(['repeated cancellation is terminal and side-effect free',
+    !repeatedCancel.ok && repeatedCancel.reason==='terminal' &&
+    afterRepeatedCancel.state==='cancelled' &&
+    afterRepeatedCancel.stateRevision===terminalRevision &&
+    afterRepeatedCancel.fencingToken===terminalToken &&
+    afterRepeatedCancel.receipts.length===cancel.lease.receipts.length]);
   tests.push(['terminal state cannot be reopened',!store.acquire('wu-1','worker-c',cancel.lease.stateRevision).ok]);
   store.enqueue({...base,workUnitId:'wu-2',tenantId:'tenant-b'});
   allowed=false;
