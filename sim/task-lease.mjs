@@ -1459,12 +1459,14 @@ export function runTaskLeaseTests() {
     nullPrototypeBefore.stateRevision,'effect_confirmed',false,nullPrototypeReceipt);
   // Keep a validated snapshot; later caller mutation must not rewrite the committed receipt.
   nullPrototypeReceipt.receiptId='receipt-mutated-after-commit';
+  nullPrototypeReceipt.capabilityRequestId='cap-mutated-after-commit';
   const nullPrototypeAfter=nullPrototypeStore.inspect('wu-null-prototype-receipt');
   tests.push(['confirmed reconciliation accepts safe null-prototype data receipt',
     nullPrototypeResult.ok && nullPrototypeAfter.state==='succeeded' &&
     nullPrototypeAfter.stateRevision===nullPrototypeBefore.stateRevision+1 &&
     nullPrototypeAfter.receipts.length===1 &&
     nullPrototypeAfter.receipts[0].receiptId==='receipt-null-prototype' &&
+    nullPrototypeAfter.receipts[0].key===JSON.stringify(['wu-null-prototype-receipt','cap-null-prototype']) &&
     nullPrototypeClockCalls===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
