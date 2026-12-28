@@ -122,6 +122,18 @@ def local_link_errors(root: Path) -> list[str]:
             continue
         for match in LINK.finditer(_without_code(_read_markdown(source))):
             target = match.group(1) or match.group(2)
+            raw_authority = re.match(
+                r"^[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)", target
+            )
+            if raw_authority and any(
+                char.isspace() or ord(char) < 0x21 or ord(char) == 0x7f
+                for char in raw_authority.group(1)
+            ):
+                errors.append(
+                    f"{source.relative_to(root)}: invalid link target: {target} "
+                    "(whitespace or control character in authority)"
+                )
+                continue
             try:
                 parsed = urlsplit(target)
             except ValueError as error:
