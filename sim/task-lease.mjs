@@ -1316,11 +1316,19 @@ export function runTaskLeaseTests() {
     hostileReceiptAfter.stateRevision===hostileReceiptBefore.stateRevision &&
     hostileReceiptAfter.receipts.length===0 && hostileReceiptClockCalls===0]);
 
-  const hostilePrototypeStore=createTaskLeaseStore({clock:()=>{throw new Error('retry clock must not run');},leaseMs:10});
+  let hostilePrototypeClockCalls=0;
+  let hostilePrototypeClockBlocked=false;
+  const hostilePrototypeStore=createTaskLeaseStore({clock:()=>{
+    hostilePrototypeClockCalls++;
+    if(hostilePrototypeClockBlocked) throw new Error('retry clock must not run');
+    return 900;
+  },leaseMs:10});
   hostilePrototypeStore.enqueue({...base,workUnitId:'wu-hostile-receipt-prototype',deadline:1200});
   const hostilePrototypeLease=hostilePrototypeStore.acquire('wu-hostile-receipt-prototype','worker-hostile-prototype',0);
   hostilePrototypeStore.start('wu-hostile-receipt-prototype',hostilePrototypeLease.token);
   hostilePrototypeStore.expire('wu-hostile-receipt-prototype');
+  hostilePrototypeClockCalls=0;
+  hostilePrototypeClockBlocked=true;
   const hostilePrototypeBefore=hostilePrototypeStore.inspect('wu-hostile-receipt-prototype');
   const hostilePrototypeReceipt=new Proxy({capabilityRequestId:'cap-prototype',receiptId:'receipt-prototype'},{
     getPrototypeOf(){throw new Error('receipt getPrototypeOf trap executed');}
@@ -1339,7 +1347,7 @@ export function runTaskLeaseTests() {
     hostilePrototypeResult.reason==='verified_receipt_required' &&
     hostilePrototypeAfter.state==='expired' &&
     hostilePrototypeAfter.stateRevision===hostilePrototypeBefore.stateRevision &&
-    hostilePrototypeAfter.receipts.length===0]);
+    hostilePrototypeAfter.receipts.length===0 && hostilePrototypeClockCalls===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
