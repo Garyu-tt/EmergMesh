@@ -211,7 +211,9 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
     if (!canonicalReceiptId(capabilityRequestId) || !canonicalReceiptId(receiptId))
       return {ok:false,reason:'invalid_receipt'};
+    const clockRevision = r.stateRevision;
     const now = readNow();
+    if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
     const authorizationRevision = r.stateRevision;
@@ -956,5 +958,28 @@ export function runTaskLeaseTests() {
     !clockReentrantRenew.ok && clockReentrantRenew.reason==='stale_fence' &&
     clockReentrantAfter.state==='expired' &&
     clockReentrantAfter.stateRevision===clockReentrantStart.lease.stateRevision+1]);
+
+  let effectClockStore;
+  let reenterEffectClock=false;
+  let effectClockToken;
+  effectClockStore=createTaskLeaseStore({clock:()=>{
+    if(reenterEffectClock){
+      reenterEffectClock=false;
+      const nested=effectClockStore.commitReceipt('wu-clock-effect',effectClockToken,'nested-cap','nested-receipt');
+      if(!nested.ok) throw new Error('nested clock receipt failed');
+    }
+    return 100;
+  },leaseMs:10});
+  effectClockStore.enqueue({...base,workUnitId:'wu-clock-effect'});
+  const effectClockLease=effectClockStore.acquire('wu-clock-effect','worker-clock-effect',0);
+  const effectClockStart=effectClockStore.start('wu-clock-effect',effectClockLease.token);
+  effectClockToken=effectClockStart.token;
+  reenterEffectClock=true;
+  const outerClockReceipt=effectClockStore.commitReceipt('wu-clock-effect',effectClockToken,'outer-cap','outer-receipt');
+  const effectClockAfter=effectClockStore.inspect('wu-clock-effect');
+  tests.push(['clock reentrancy fences outer receipt commit',
+    !outerClockReceipt.ok && outerClockReceipt.reason==='stale_fence' &&
+    effectClockAfter.receipts.length===1 && effectClockAfter.receipts[0].receiptId==='nested-receipt']);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
