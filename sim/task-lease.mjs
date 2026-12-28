@@ -1442,5 +1442,35 @@ export function runTaskLeaseTests() {
     hostileAccessorAfter.stateRevision===hostileAccessorBefore.stateRevision &&
     hostileAccessorAfter.receipts.length===0 && hostileAccessorClockCalls===0]);
 
+
+  let duplicateReceiptKeysClockCalls=0;
+  let duplicateReceiptKeysNow=900;
+  const duplicateReceiptKeysStore=createTaskLeaseStore({clock:()=>{duplicateReceiptKeysClockCalls++;return duplicateReceiptKeysNow;},leaseMs:10});
+  duplicateReceiptKeysStore.enqueue({...base,workUnitId:'wu-duplicate-receipt-keys',deadline:1200});
+  const duplicateReceiptKeysLease=duplicateReceiptKeysStore.acquire('wu-duplicate-receipt-keys','worker-duplicate-keys',0);
+  const duplicateReceiptKeysStart=duplicateReceiptKeysStore.start('wu-duplicate-receipt-keys',duplicateReceiptKeysLease.token);
+  duplicateReceiptKeysNow=duplicateReceiptKeysStart.lease.expiresAt;
+  duplicateReceiptKeysStore.expire('wu-duplicate-receipt-keys');
+  duplicateReceiptKeysClockCalls=0;
+  const duplicateReceiptKeysBefore=duplicateReceiptKeysStore.inspect('wu-duplicate-receipt-keys');
+  const duplicateReceiptKeysReceipt=new Proxy({}, {
+    ownKeys(){return ['capabilityRequestId','capabilityRequestId','receiptId'];}
+  });
+  let duplicateReceiptKeysThrew=false;
+  let duplicateReceiptKeysResult;
+  try {
+    duplicateReceiptKeysResult=duplicateReceiptKeysStore.reconcileRetry('wu-duplicate-receipt-keys',
+      duplicateReceiptKeysBefore.stateRevision,'effect_confirmed',false,duplicateReceiptKeysReceipt);
+  } catch {
+    duplicateReceiptKeysThrew=true;
+  }
+  const duplicateReceiptKeysAfter=duplicateReceiptKeysStore.inspect('wu-duplicate-receipt-keys');
+  tests.push(['confirmed reconciliation rejects duplicate receipt proxy keys without leaking or mutating',
+    !duplicateReceiptKeysThrew && !duplicateReceiptKeysResult.ok &&
+    duplicateReceiptKeysResult.reason==='verified_receipt_required' &&
+    duplicateReceiptKeysAfter.state==='expired' &&
+    duplicateReceiptKeysAfter.stateRevision===duplicateReceiptKeysBefore.stateRevision &&
+    duplicateReceiptKeysAfter.receipts.length===0 && duplicateReceiptKeysClockCalls===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
