@@ -1457,7 +1457,9 @@ export function runTaskLeaseTests() {
   });
   const nullPrototypeResult=nullPrototypeStore.reconcileRetry('wu-null-prototype-receipt',
     nullPrototypeBefore.stateRevision,'effect_confirmed',false,nullPrototypeReceipt);
-  // Keep a validated snapshot; later caller mutation must not rewrite the committed receipt.\n  nullPrototypeReceipt.receiptId='receipt-mutated-after-commit';\n  const nullPrototypeAfter=nullPrototypeStore.inspect('wu-null-prototype-receipt');
+  // Keep a validated snapshot; later caller mutation must not rewrite the committed receipt.
+  nullPrototypeReceipt.receiptId='receipt-mutated-after-commit';
+  const nullPrototypeAfter=nullPrototypeStore.inspect('wu-null-prototype-receipt');
   tests.push(['confirmed reconciliation accepts safe null-prototype data receipt',
     nullPrototypeResult.ok && nullPrototypeAfter.state==='succeeded' &&
     nullPrototypeAfter.stateRevision===nullPrototypeBefore.stateRevision+1 &&
