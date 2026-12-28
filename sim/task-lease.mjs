@@ -1016,5 +1016,33 @@ export function runTaskLeaseTests() {
     !receiptClockCommit.ok && receiptClockCommit.reason==='stale_fence' &&
     receiptClockAfter.state==='expired' && receiptClockAfter.receipts.length===0 &&
     receiptClockAfter.stateRevision===receiptClockStart.lease.stateRevision+1]);
+  let completionClockNow=3000;
+  let completionClockStore;
+  let expireFromCompletionClock=false;
+  completionClockStore=createTaskLeaseStore({
+    clock:()=>{
+      if (expireFromCompletionClock) {
+        expireFromCompletionClock=false;
+        completionClockNow=3010;
+        const nested=completionClockStore.expire('wu-clock-reentrant-complete');
+        if (!nested.ok) throw new Error('clock reentrant completion expiry failed');
+      }
+      return completionClockNow;
+    },
+    leaseMs:10
+  });
+  completionClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-complete',deadline:3200});
+  const completionClockLease=completionClockStore.acquire(
+    'wu-clock-reentrant-complete','worker-completion-clock',0);
+  const completionClockStart=completionClockStore.start(
+    'wu-clock-reentrant-complete',completionClockLease.token);
+  expireFromCompletionClock=true;
+  const completionClockResult=completionClockStore.complete(
+    'wu-clock-reentrant-complete',completionClockStart.token,[]);
+  const completionClockAfter=completionClockStore.inspect('wu-clock-reentrant-complete');
+  tests.push(['reentrant clock expiry fences outer completion', 
+    !completionClockResult.ok && completionClockResult.reason==='stale_fence' &&
+    completionClockAfter.state==='expired' &&
+    completionClockAfter.stateRevision===completionClockStart.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
