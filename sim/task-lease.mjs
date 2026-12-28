@@ -1286,15 +1286,18 @@ export function runTaskLeaseTests() {
     Object.isFrozen(confirmedResult.lease.receipts[0]) && confirmedClockCalls===0]);
 
   let confirmedDuplicateClockCalls=0;
+  let confirmedDuplicateNow=600;
   const confirmedDuplicateStore=createTaskLeaseStore({
-    clock:()=>{confirmedDuplicateClockCalls++;return 600;},leaseMs:10
+    clock:()=>{confirmedDuplicateClockCalls++;return confirmedDuplicateNow;},leaseMs:10
   });
   confirmedDuplicateStore.enqueue({...base,workUnitId:'wu-confirmed-duplicate',deadline:800});
   const confirmedDuplicateLease=confirmedDuplicateStore.acquire(
     'wu-confirmed-duplicate','worker-confirmed-duplicate',0);
   const confirmedDuplicateStart=confirmedDuplicateStore.start(
     'wu-confirmed-duplicate',confirmedDuplicateLease.token);
-  confirmedDuplicateStore.expire('wu-confirmed-duplicate');
+  confirmedDuplicateNow=confirmedDuplicateStart.lease.expiresAt;
+  const confirmedDuplicateExpiry=confirmedDuplicateStore.expire('wu-confirmed-duplicate');
+  if (!confirmedDuplicateExpiry.ok) throw new Error('confirmed duplicate expiry setup failed');
   const confirmedDuplicateBefore=confirmedDuplicateStore.inspect('wu-confirmed-duplicate');
   const confirmedDuplicateResult=confirmedDuplicateStore.reconcileRetry(
     'wu-confirmed-duplicate',confirmedDuplicateBefore.stateRevision,'effect_confirmed',true,
