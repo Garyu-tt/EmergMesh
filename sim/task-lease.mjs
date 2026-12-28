@@ -753,6 +753,35 @@ export function runTaskLeaseTests() {
         afterInvalidIdentity.receipts.length===beforeInvalidIdentity.receipts.length]);
     }
   }
+  let renewalReentrantNow=500;
+  let renewalReentrantStore;
+  let renewalReentrantCalls=0;
+  renewalReentrantStore=createTaskLeaseStore({
+    clock:()=>renewalReentrantNow, leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='cancel' && renewalReentrantCalls++===0) {
+        const before=renewalReentrantStore.inspect('wu-reentrant-renew');
+        const renewed=renewalReentrantStore.renew(
+          'wu-reentrant-renew', renewalReentrantToken, before.expiresAt);
+        if (!renewed.ok) throw new Error('reentrant renewal failed');
+      }
+      return true;
+    }
+  });
+  renewalReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-renew',deadline:700});
+  const renewalReentrantLease=renewalReentrantStore.acquire(
+    'wu-reentrant-renew','worker-renew',0);
+  const renewalReentrantStarted=renewalReentrantStore.start(
+    'wu-reentrant-renew',renewalReentrantLease.token);
+  const renewalReentrantToken=renewalReentrantStarted.token;
+  const renewalReentrantCancel=renewalReentrantStore.cancel(
+    'wu-reentrant-renew',renewalReentrantStarted.lease.stateRevision);
+  const renewalReentrantAfter=renewalReentrantStore.inspect('wu-reentrant-renew');
+  tests.push(['reentrant renewal cannot be overwritten by an outer cancellation decision',
+    !renewalReentrantCancel.ok && renewalReentrantCancel.reason==='stale_revision' &&
+    renewalReentrantAfter.state==='running' &&
+    renewalReentrantAfter.stateRevision===renewalReentrantStarted.lease.stateRevision+1 &&
+    renewalReentrantAfter.expiresAt>renewalReentrantStarted.lease.expiresAt]);
   let reentrantNow=200;
   let reentrantStore;
   reentrantStore=createTaskLeaseStore({
