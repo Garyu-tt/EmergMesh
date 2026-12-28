@@ -1025,6 +1025,7 @@ export function runTaskLeaseTests() {
     clock:()=>{
       if (completeClockReenter) {
         completeClockReenter=false;
+        completeClockNow=3050;
         const renewed=completeClockStore.renew(
           'wu-clock-reentrant-complete',completeClockToken,completeClockExpiry);
         if (!renewed.ok) throw new Error('clock reentrant completion renewal failed');
