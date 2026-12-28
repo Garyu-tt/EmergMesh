@@ -742,7 +742,7 @@ export function runTaskLeaseTests() {
     afterOversizedRequiredIds.stateRevision===beforeOversizedRequiredIds.stateRevision &&
     afterOversizedRequiredIds.receipts.length===beforeOversizedRequiredIds.receipts.length]);
   completionInputClockCalls=0;
-  const maximumRequiredIds=Array(4096).fill('cap-valid');
+  const maximumRequiredIds=Array.from({length:4096},(_,index)=>'cap-'+index);
   const beforeMaximumRequiredIds=completionInputClockStore.inspect('wu-completion-input-clock');
   const maximumRequiredIdsResult=completionInputClockStore.complete(
     'wu-completion-input-clock',completionInputClockStarted.token,maximumRequiredIds);
