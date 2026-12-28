@@ -1189,5 +1189,36 @@ export function runTaskLeaseTests() {
       retryClockCalls===0 && afterNoClock.state==='failed' &&
       afterNoClock.stateRevision===beforeNoClock.stateRevision+1]);
   }
+
+  let retryDeadlineNow=10000;
+  let retryDeadlineClockCalls=0;
+  const retryDeadlineStore=createTaskLeaseStore({
+    clock:()=>{retryDeadlineClockCalls++;return retryDeadlineNow;},
+    leaseMs:10
+  });
+  retryDeadlineStore.enqueue({...base,workUnitId:'wu-retry-deadline-boundary',
+    deadline:10100,maxAttempts:3});
+  const retryDeadlineLease=retryDeadlineStore.acquire(
+    'wu-retry-deadline-boundary','worker-retry-deadline',0);
+  const retryDeadlineStarted=retryDeadlineStore.start(
+    'wu-retry-deadline-boundary',retryDeadlineLease.token);
+  retryDeadlineNow=retryDeadlineStarted.lease.expiresAt;
+  const retryDeadlineExpired=retryDeadlineStore.expire('wu-retry-deadline-boundary');
+  if (!retryDeadlineExpired.ok) throw new Error('retry deadline expiry setup failed');
+  retryDeadlineNow=10100;
+  retryDeadlineClockCalls=0;
+  const retryDeadlineBefore=retryDeadlineStore.inspect('wu-retry-deadline-boundary');
+  const retryDeadlineResult=retryDeadlineStore.reconcileRetry(
+    'wu-retry-deadline-boundary',retryDeadlineBefore.stateRevision,'no_effect',true);
+  const retryDeadlineAfter=retryDeadlineStore.inspect('wu-retry-deadline-boundary');
+  const retryDeadlineStale=retryDeadlineStore.reconcileRetry(
+    'wu-retry-deadline-boundary',retryDeadlineBefore.stateRevision,'no_effect',true);
+  tests.push(['retry deadline equality fails exactly once and stale retry skips clock',
+    !retryDeadlineResult.ok && retryDeadlineResult.reason==='retry_not_permitted' &&
+    retryDeadlineClockCalls===1 && retryDeadlineAfter.state==='failed' &&
+    retryDeadlineAfter.stateRevision===retryDeadlineBefore.stateRevision+1 &&
+    !retryDeadlineStale.ok && retryDeadlineStale.reason==='stale_or_not_expired' &&
+    retryDeadlineClockCalls===1]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
