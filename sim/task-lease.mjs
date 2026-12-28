@@ -1578,5 +1578,30 @@ export function runTaskLeaseTests() {
     nullPrototypeAfter.receipts[0].receiptId==='receipt-null-prototype' &&
     nullPrototypeClockCalls===0]);
 
+  let reentrantNow=100;
+  let reentrantStore;
+  let reentrantCancelResult=null;
+  reentrantStore=createTaskLeaseStore({
+    clock:()=>reentrantNow,
+    leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='complete')
+        reentrantCancelResult=reentrantStore.cancel(record.workUnitId,record.stateRevision);
+      return true;
+    }
+  });
+  reentrantStore.enqueue({...base,workUnitId:'wu-reentrant-complete',deadline:1200});
+  const reentrantLease=reentrantStore.acquire('wu-reentrant-complete','worker-reentrant',0);
+  const reentrantStart=reentrantStore.start('wu-reentrant-complete',reentrantLease.token);
+  const reentrantBefore=reentrantStore.inspect('wu-reentrant-complete');
+  const reentrantComplete=reentrantStore.complete('wu-reentrant-complete',reentrantStart.token,[]);
+  const reentrantAfter=reentrantStore.inspect('wu-reentrant-complete');
+  tests.push(['complete does not overwrite reentrant authorization transition',
+    reentrantCancelResult?.ok===true &&
+    reentrantComplete.ok===false && reentrantComplete.reason==='stale_fence' &&
+    reentrantAfter.state==='cancelled' &&
+    reentrantAfter.stateRevision===reentrantBefore.stateRevision+1 &&
+    reentrantAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
