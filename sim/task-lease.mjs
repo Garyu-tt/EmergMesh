@@ -1285,5 +1285,18 @@ export function runTaskLeaseTests() {
     confirmedResult.lease.receipts[0].key===confirmedAfter.receipts[0].key &&
     Object.isFrozen(confirmedResult.lease.receipts[0]) && confirmedClockCalls===0]);
 
+  const confirmedReplayRevision=confirmedAfter.stateRevision;
+  const confirmedReplay=confirmedStore.reconcileRetry('wu-confirmed-reconciliation',
+    confirmedExpiry.lease.stateRevision,'effect_confirmed',false,
+    {capabilityRequestId:'cap-confirmed',receiptId:'receipt-confirmed'});
+  const confirmedReplayAfter=confirmedStore.inspect('wu-confirmed-reconciliation');
+  tests.push(['confirmed reconciliation replay is rejected without duplicating receipt',
+    !confirmedReplay.ok && confirmedReplay.reason==='stale_or_not_expired' &&
+    confirmedReplayAfter.state==='succeeded' &&
+    confirmedReplayAfter.stateRevision===confirmedReplayRevision &&
+    confirmedReplayAfter.receipts.length===1 &&
+    confirmedReplayAfter.receipts[0].receiptId==='receipt-confirmed' &&
+    confirmedClockCalls===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
