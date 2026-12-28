@@ -1383,31 +1383,31 @@ export function runTaskLeaseTests() {
     hostileDescriptorAfter.receipts.length===0 && hostileDescriptorClockCalls===0]);
 
 
-  let revokedReceiptClockCalls=0;
-  let revokedReceiptNow=900;
-  const revokedReceiptStore=createTaskLeaseStore({clock:()=>{revokedReceiptClockCalls++;return revokedReceiptNow;},leaseMs:10});
-  revokedReceiptStore.enqueue({...base,workUnitId:'wu-revoked-receipt',deadline:1200});
-  const revokedReceiptLease=revokedReceiptStore.acquire('wu-revoked-receipt','worker-revoked',0);
-  const revokedReceiptStart=revokedReceiptStore.start('wu-revoked-receipt',revokedReceiptLease.token);
-  revokedReceiptNow=revokedReceiptStart.lease.expiresAt;
-  revokedReceiptStore.expire('wu-revoked-receipt');
-  revokedReceiptClockCalls=0;
-  const revokedReceiptBefore=revokedReceiptStore.inspect('wu-revoked-receipt');
+  let revocableReceiptCaseClockCalls=0;
+  let revocableReceiptCaseNow=900;
+  const revocableReceiptCaseStore=createTaskLeaseStore({clock:()=>{revocableReceiptCaseClockCalls++;return revocableReceiptCaseNow;},leaseMs:10});
+  revocableReceiptCaseStore.enqueue({...base,workUnitId:'wu-revoked-receipt',deadline:1200});
+  const revocableReceiptCaseLease=revocableReceiptCaseStore.acquire('wu-revoked-receipt','worker-revoked',0);
+  const revocableReceiptCaseStart=revocableReceiptCaseStore.start('wu-revoked-receipt',revocableReceiptCaseLease.token);
+  revocableReceiptCaseNow=revocableReceiptCaseStart.lease.expiresAt;
+  revocableReceiptCaseStore.expire('wu-revoked-receipt');
+  revocableReceiptCaseClockCalls=0;
+  const revocableReceiptCaseBefore=revocableReceiptCaseStore.inspect('wu-revoked-receipt');
   const revocableReceipt=Proxy.revocable({capabilityRequestId:'cap-revoked',receiptId:'receipt-revoked'},{});
   revocableReceipt.revoke();
-  let revokedReceiptThrew=false;
-  let revokedReceiptResult;
+  let revocableReceiptCaseThrew=false;
+  let revocableReceiptCaseResult;
   try {
-    revokedReceiptResult=revokedReceiptStore.reconcileRetry('wu-revoked-receipt',
-      revokedReceiptBefore.stateRevision,'effect_confirmed',false,revocableReceipt.proxy);
-  } catch { revokedReceiptThrew=true; }
-  const revokedReceiptAfter=revokedReceiptStore.inspect('wu-revoked-receipt');
+    revocableReceiptCaseResult=revocableReceiptCaseStore.reconcileRetry('wu-revoked-receipt',
+      revocableReceiptCaseBefore.stateRevision,'effect_confirmed',false,revocableReceipt.proxy);
+  } catch { revocableReceiptCaseThrew=true; }
+  const revocableReceiptCaseAfter=revocableReceiptCaseStore.inspect('wu-revoked-receipt');
   tests.push(['confirmed reconciliation rejects revoked receipt proxy without leaking or mutating',
-    !revokedReceiptThrew && !revokedReceiptResult.ok &&
-    revokedReceiptResult.reason==='verified_receipt_required' &&
-    revokedReceiptAfter.state==='expired' &&
-    revokedReceiptAfter.stateRevision===revokedReceiptBefore.stateRevision &&
-    revokedReceiptAfter.receipts.length===0 && revokedReceiptClockCalls===0]);
+    !revocableReceiptCaseThrew && !revocableReceiptCaseResult.ok &&
+    revocableReceiptCaseResult.reason==='verified_receipt_required' &&
+    revocableReceiptCaseAfter.state==='expired' &&
+    revocableReceiptCaseAfter.stateRevision===revocableReceiptCaseBefore.stateRevision &&
+    revocableReceiptCaseAfter.receipts.length===0 && revocableReceiptCaseClockCalls===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
