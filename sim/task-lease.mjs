@@ -1383,33 +1383,33 @@ export function runTaskLeaseTests() {
     hostileDescriptorAfter.receipts.length===0 && hostileDescriptorClockCalls===0]);
 
 
-  let revokedReceiptClockCalls=0;
-  let revokedReceiptNow=900;
-  const revokedReceiptStore=createTaskLeaseStore({clock:()=>{revokedReceiptClockCalls++;return revokedReceiptNow;},leaseMs:10});
-  revokedReceiptStore.enqueue({...base,workUnitId:'wu-revoked-receipt-proxy',deadline:1200});
-  const revokedReceiptLease=revokedReceiptStore.acquire('wu-revoked-receipt-proxy','worker-revoked-proxy',0);
-  const revokedReceiptStart=revokedReceiptStore.start('wu-revoked-receipt-proxy',revokedReceiptLease.token);
-  revokedReceiptNow=revokedReceiptStart.lease.expiresAt;
-  revokedReceiptStore.expire('wu-revoked-receipt-proxy');
-  revokedReceiptClockCalls=0;
-  const revokedReceiptBefore=revokedReceiptStore.inspect('wu-revoked-receipt-proxy');
+  let revokedProxyReceiptClockCalls=0;
+  let revokedProxyReceiptNow=900;
+  const revokedProxyReceiptStore=createTaskLeaseStore({clock:()=>{revokedProxyReceiptClockCalls++;return revokedProxyReceiptNow;},leaseMs:10});
+  revokedProxyReceiptStore.enqueue({...base,workUnitId:'wu-revoked-receipt-proxy',deadline:1200});
+  const revokedProxyReceiptLease=revokedProxyReceiptStore.acquire('wu-revoked-receipt-proxy','worker-revoked-proxy',0);
+  const revokedProxyReceiptStart=revokedProxyReceiptStore.start('wu-revoked-receipt-proxy',revokedProxyReceiptLease.token);
+  revokedProxyReceiptNow=revokedProxyReceiptStart.lease.expiresAt;
+  revokedProxyReceiptStore.expire('wu-revoked-receipt-proxy');
+  revokedProxyReceiptClockCalls=0;
+  const revokedProxyReceiptBefore=revokedProxyReceiptStore.inspect('wu-revoked-receipt-proxy');
   const revocableReceipt=Proxy.revocable({capabilityRequestId:'cap-revoked',receiptId:'receipt-revoked'},{});
   revocableReceipt.revoke();
-  let revokedReceiptThrew=false;
-  let revokedReceiptResult;
+  let revokedProxyReceiptThrew=false;
+  let revokedProxyReceiptResult;
   try {
-    revokedReceiptResult=revokedReceiptStore.reconcileRetry('wu-revoked-receipt-proxy',
-      revokedReceiptBefore.stateRevision,'effect_confirmed',false,revocableReceipt.proxy);
+    revokedProxyReceiptResult=revokedProxyReceiptStore.reconcileRetry('wu-revoked-receipt-proxy',
+      revokedProxyReceiptBefore.stateRevision,'effect_confirmed',false,revocableReceipt.proxy);
   } catch {
-    revokedReceiptThrew=true;
+    revokedProxyReceiptThrew=true;
   }
-  const revokedReceiptAfter=revokedReceiptStore.inspect('wu-revoked-receipt-proxy');
+  const revokedProxyReceiptAfter=revokedProxyReceiptStore.inspect('wu-revoked-receipt-proxy');
   tests.push(['confirmed reconciliation rejects revoked receipt proxies without leaking or mutating',
-    !revokedReceiptThrew && !revokedReceiptResult.ok &&
-    revokedReceiptResult.reason==='verified_receipt_required' &&
-    revokedReceiptAfter.state==='expired' &&
-    revokedReceiptAfter.stateRevision===revokedReceiptBefore.stateRevision &&
-    revokedReceiptAfter.receipts.length===0 && revokedReceiptClockCalls===0]);
+    !revokedProxyReceiptThrew && !revokedProxyReceiptResult.ok &&
+    revokedProxyReceiptResult.reason==='verified_receipt_required' &&
+    revokedProxyReceiptAfter.state==='expired' &&
+    revokedProxyReceiptAfter.stateRevision===revokedProxyReceiptBefore.stateRevision &&
+    revokedProxyReceiptAfter.receipts.length===0 && revokedProxyReceiptClockCalls===0]);
 
   let hostileAccessorClockCalls=0;
   let hostileAccessorNow=900;
