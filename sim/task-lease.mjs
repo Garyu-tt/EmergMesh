@@ -782,6 +782,28 @@ export function runTaskLeaseTests() {
     store.inspect('wu-5').state===completionBeforeHostileInput.state &&
     store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision]);
 
+  let inheritedSecondIndexGetterCalled=false;
+  const previousSecondArrayIndexDescriptor=Object.getOwnPropertyDescriptor(Array.prototype,'1');
+  Object.defineProperty(Array.prototype,'1',{
+    configurable:true,
+    get(){ inheritedSecondIndexGetterCalled=true; throw new Error('inherited second required-effect getter executed'); }
+  });
+  let inheritedSecondIndexResult;
+  try {
+    inheritedSecondIndexResult=store.complete('wu-5',fifthStart.token,['cap-5',,]);
+  } finally {
+    if (previousSecondArrayIndexDescriptor)
+      Object.defineProperty(Array.prototype,'1',previousSecondArrayIndexDescriptor);
+    else
+      delete Array.prototype[1];
+  }
+  tests.push(['complete rejects inherited second required-effect index without invoking getter or mutating lease',
+    inheritedSecondIndexResult?.reason==='invalid_required_effects' &&
+    !inheritedSecondIndexGetterCalled &&
+    store.inspect('wu-5').state===completionBeforeHostileInput.state &&
+    store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision &&
+    store.inspect('wu-5').receipts.length===completionBeforeHostileInput.receipts.length]);
+
   const sparseRequiredIds = new Array(1);
   const oversizedRequiredIds = new Array(4097);
   const sparseRequiredResult = store.complete('wu-5',fifthStart.token,sparseRequiredIds);
