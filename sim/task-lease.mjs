@@ -1349,5 +1349,32 @@ export function runTaskLeaseTests() {
     hostilePrototypeAfter.stateRevision===hostilePrototypeBefore.stateRevision &&
     hostilePrototypeAfter.receipts.length===0 && hostilePrototypeClockCalls===0]);
 
+  let hostileDescriptorClockCalls=0;
+  const hostileDescriptorStore=createTaskLeaseStore({clock:()=>{hostileDescriptorClockCalls++;return 900;},leaseMs:10});
+  hostileDescriptorStore.enqueue({...base,workUnitId:'wu-hostile-receipt-descriptor',deadline:1200});
+  const hostileDescriptorLease=hostileDescriptorStore.acquire('wu-hostile-receipt-descriptor','worker-hostile-descriptor',0);
+  hostileDescriptorStore.start('wu-hostile-receipt-descriptor',hostileDescriptorLease.token);
+  hostileDescriptorStore.expire('wu-hostile-receipt-descriptor');
+  hostileDescriptorClockCalls=0;
+  const hostileDescriptorBefore=hostileDescriptorStore.inspect('wu-hostile-receipt-descriptor');
+  const hostileDescriptorReceipt=new Proxy({capabilityRequestId:'cap-descriptor',receiptId:'receipt-descriptor'},{
+    getOwnPropertyDescriptor(){throw new Error('receipt descriptor trap executed');}
+  });
+  let hostileDescriptorThrew=false;
+  let hostileDescriptorResult;
+  try {
+    hostileDescriptorResult=hostileDescriptorStore.reconcileRetry('wu-hostile-receipt-descriptor',
+      hostileDescriptorBefore.stateRevision,'effect_confirmed',false,hostileDescriptorReceipt);
+  } catch {
+    hostileDescriptorThrew=true;
+  }
+  const hostileDescriptorAfter=hostileDescriptorStore.inspect('wu-hostile-receipt-descriptor');
+  tests.push(['confirmed reconciliation rejects hostile receipt descriptor trap without leaking or mutating',
+    !hostileDescriptorThrew && !hostileDescriptorResult.ok &&
+    hostileDescriptorResult.reason==='verified_receipt_required' &&
+    hostileDescriptorAfter.state==='expired' &&
+    hostileDescriptorAfter.stateRevision===hostileDescriptorBefore.stateRevision &&
+    hostileDescriptorAfter.receipts.length===0 && hostileDescriptorClockCalls===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
