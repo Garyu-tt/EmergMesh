@@ -43,7 +43,7 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "[bad-host](https://bad host.test/path) "
+                "[bad-host](<https://bad host.test/path>) "
                 "[still-missing](after.md)" + chr(10),
                 encoding="utf-8",
             )
