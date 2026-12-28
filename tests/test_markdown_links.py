@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,6 +61,21 @@ class MarkdownLinkCheck(unittest.TestCase):
             (parent / "outside.md").write_text("outside", encoding="utf-8")
             (root / "README.md").write_text(
                 "[encoded-escape](docs/%2e%2e/%2e%2e/outside.md)" + chr(10),
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("link escapes repository", errors[0])
+
+    @unittest.skipUnless(os.name == "nt", "backslash is a path separator only on Windows")
+    def test_percent_encoded_windows_separator_cannot_escape_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            root = parent / "repo"
+            (root / "docs").mkdir(parents=True)
+            (parent / "outside.md").write_text("outside", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[encoded-backslash](docs/%2e%2e%5coutside.md)" + chr(10),
                 encoding="utf-8",
             )
             errors = local_link_errors(root)
