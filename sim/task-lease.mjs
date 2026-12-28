@@ -1442,5 +1442,28 @@ export function runTaskLeaseTests() {
     hostileAccessorAfter.stateRevision===hostileAccessorBefore.stateRevision &&
     hostileAccessorAfter.receipts.length===0 && hostileAccessorClockCalls===0]);
 
+  let nullPrototypeClockCalls=0;
+  let nullPrototypeNow=900;
+  const nullPrototypeStore=createTaskLeaseStore({clock:()=>{nullPrototypeClockCalls++;return nullPrototypeNow;},leaseMs:10});
+  nullPrototypeStore.enqueue({...base,workUnitId:'wu-null-prototype-receipt',deadline:1200});
+  const nullPrototypeLease=nullPrototypeStore.acquire('wu-null-prototype-receipt','worker-null-prototype',0);
+  const nullPrototypeStart=nullPrototypeStore.start('wu-null-prototype-receipt',nullPrototypeLease.token);
+  nullPrototypeNow=nullPrototypeStart.lease.expiresAt;
+  nullPrototypeStore.expire('wu-null-prototype-receipt');
+  nullPrototypeClockCalls=0;
+  const nullPrototypeBefore=nullPrototypeStore.inspect('wu-null-prototype-receipt');
+  const nullPrototypeReceipt=Object.assign(Object.create(null),{
+    capabilityRequestId:'cap-null-prototype',receiptId:'receipt-null-prototype'
+  });
+  const nullPrototypeResult=nullPrototypeStore.reconcileRetry('wu-null-prototype-receipt',
+    nullPrototypeBefore.stateRevision,'effect_confirmed',false,nullPrototypeReceipt);
+  const nullPrototypeAfter=nullPrototypeStore.inspect('wu-null-prototype-receipt');
+  tests.push(['confirmed reconciliation accepts safe null-prototype data receipt',
+    nullPrototypeResult.ok && nullPrototypeAfter.state==='succeeded' &&
+    nullPrototypeAfter.stateRevision===nullPrototypeBefore.stateRevision+1 &&
+    nullPrototypeAfter.receipts.length===1 &&
+    nullPrototypeAfter.receipts[0].receiptId==='receipt-null-prototype' &&
+    nullPrototypeClockCalls===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
