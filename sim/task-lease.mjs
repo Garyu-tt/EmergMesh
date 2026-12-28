@@ -155,7 +155,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (!['queued','retry_wait'].includes(r.state)) return {ok:false, reason:'not_queued'};
     if (now >= r.deadline) return {ok:false, reason:'deadline_expired'};
     if (r.attempt >= r.maxAttempts) return {ok:false, reason:'attempts_exhausted'};
-    if (!authorized(r, 'acquire')) { r.state='denied'; r.stateRevision++; return {ok:false,reason:'denied'}; }
+    const authorizationRevision = r.stateRevision;
+    const permitted = authorized(r, 'acquire');
+    if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_revision'};
+    if (!permitted) { r.state='denied'; r.stateRevision++; return {ok:false,reason:'denied'}; }
     r.attempt++;
     r.fencingToken++;
     r.leaseId = 'lease-' + (++leaseSequence);
@@ -172,7 +175,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     const now = readNow();
     if (now >= r.expiresAt || now >= r.deadline) return {ok:false,reason:'lease_expired'};
     if (r.state !== from) return {ok:false,reason:'invalid_state'};
-    if (!authorized(r, phase)) { r.state='denied'; r.stateRevision++; return {ok:false,reason:'denied'}; }
+    const authorizationRevision = r.stateRevision;
+    const permitted = authorized(r, phase);
+    if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
+    if (!permitted) { r.state='denied'; r.stateRevision++; return {ok:false,reason:'denied'}; }
     r.state=to;
     r.stateRevision++;
     return {ok:true,lease:snapshot(r),token:token(r)};
@@ -187,7 +193,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (r.state!=='leased' && r.state!=='running') return {ok:false,reason:'invalid_state'};
     if (now>=r.expiresAt || now>=r.deadline || r.expiresAt!==expectedExpiry)
       return {ok:false,reason:'lease_expired_or_stale'};
-    if (!authorized(r,'renew')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
+    const authorizationRevision = r.stateRevision;
+    const permitted = authorized(r,'renew');
+    if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
+    if (!permitted) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     r.expiresAt=boundedExpiry(now, r.deadline);
     r.stateRevision++;
     return {ok:true,lease:snapshot(r),token:token(r)};
@@ -201,7 +210,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
-    if (!authorized(r,'effect')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
+    const authorizationRevision = r.stateRevision;
+    const permitted = authorized(r,'effect');
+    if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
+    if (!permitted) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const key=stableIdempotencyKey(r.workUnitId,capabilityRequestId);
     if (r.receipts.some(x=>x.key===key)) return {ok:false,reason:'duplicate_effect'};
     if (typeof receiptId!=='string' || !receiptId.trim()) return {ok:false,reason:'invalid_receipt'};
@@ -241,7 +253,10 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
-    if (!authorized(r,'complete')) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
+    const authorizationRevision = r.stateRevision;
+    const permitted = authorized(r,'complete');
+    if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
+    if (!permitted) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const committed=new Set(r.receipts.map(x=>x.key));
     if (requiredIds.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
       return {ok:false,reason:'missing_verified_receipt'};
@@ -255,10 +270,11 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     if (['succeeded','failed','cancelled','denied','expired'].includes(r.state))
       return {ok:false,reason:'terminal'};
     const authorizationRevision = r.stateRevision;
-    if (!authorized(r, 'cancel')) return {ok:false,reason:'denied'};
+    const permitted = authorized(r, 'cancel');
     // Authorization is injected code and may re-enter the store. Never apply
-    // the outer decision to a record that changed while policy was evaluated.
+    // either an allow or deny decision to a record that changed during policy evaluation.
     if (r.stateRevision!==authorizationRevision) return {ok:false,reason:'stale_revision'};
+    if (!permitted) return {ok:false,reason:'denied'};
     if (['succeeded','failed','cancelled','denied','expired'].includes(r.state))
       return {ok:false,reason:'terminal'};
     r.state='cancelled'; r.stateRevision++;
@@ -791,5 +807,118 @@ export function runTaskLeaseTests() {
     expiredPolicyCalls===callsBeforeExpiredCancel &&
     expiredStore.inspect('wu-already-expired').state==='expired' &&
     expiredStore.inspect('wu-already-expired').stateRevision===expiredStarted.lease.stateRevision+1]);
+  let acquireReentrantStore;
+  let acquireReentrantCalls=0;
+  acquireReentrantStore=createTaskLeaseStore({
+    clock:()=>550, leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='acquire' && acquireReentrantCalls++===0) {
+        const nested=acquireReentrantStore.acquire('wu-reentrant-acquire','worker-inner',0);
+        if (!nested.ok) throw new Error('reentrant acquire failed');
+        return false;
+      }
+      return true;
+    }
+  });
+  acquireReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-acquire',deadline:700});
+  const acquireReentrantOuter=acquireReentrantStore.acquire(
+    'wu-reentrant-acquire','worker-outer',0);
+  const acquireReentrantAfter=acquireReentrantStore.inspect('wu-reentrant-acquire');
+  tests.push(['reentrant acquire denial cannot overwrite an inner successful lease',
+    !acquireReentrantOuter.ok && acquireReentrantOuter.reason==='stale_revision' &&
+    acquireReentrantAfter.state==='leased' &&
+    acquireReentrantAfter.holderId==='worker-inner' &&
+    acquireReentrantAfter.attempt===1 && acquireReentrantAfter.stateRevision===1]);
+  let transitionReentrantNow=600;
+  let transitionReentrantStore;
+  transitionReentrantStore=createTaskLeaseStore({
+    clock:()=>transitionReentrantNow, leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='start') {
+        transitionReentrantNow=610;
+        transitionReentrantStore.expire('wu-reentrant-start');
+      }
+      return true;
+    }
+  });
+  transitionReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-start',deadline:800});
+  const transitionReentrantLease=transitionReentrantStore.acquire('wu-reentrant-start','worker-start',0);
+  const transitionReentrantStart=transitionReentrantStore.start('wu-reentrant-start',transitionReentrantLease.token);
+  const transitionReentrantAfter=transitionReentrantStore.inspect('wu-reentrant-start');
+  tests.push(['reentrant start authorization cannot overwrite an expiry transition',
+    !transitionReentrantStart.ok && transitionReentrantStart.reason==='stale_fence' &&
+    transitionReentrantAfter.state==='expired' &&
+    transitionReentrantAfter.stateRevision===transitionReentrantLease.lease.stateRevision+1]);
+  let effectReentrantStore;
+  let effectReentrantCalls=0;
+  effectReentrantStore=createTaskLeaseStore({
+    clock:()=>700, leaseMs:20,
+    authorize:(_record,phase)=>{
+      if (phase==='effect' && effectReentrantCalls++===0) {
+        const nested=effectReentrantStore.commitReceipt('wu-reentrant-effect',
+          effectReentrantToken,'cap-inner','receipt-inner');
+        if (!nested.ok) throw new Error('reentrant effect receipt failed');
+      }
+      return true;
+    }
+  });
+  effectReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-effect',deadline:900});
+  const effectReentrantLease=effectReentrantStore.acquire('wu-reentrant-effect','worker-effect',0);
+  const effectReentrantStart=effectReentrantStore.start('wu-reentrant-effect',effectReentrantLease.token);
+  const effectReentrantToken=effectReentrantStart.token;
+  const effectReentrantOuter=effectReentrantStore.commitReceipt('wu-reentrant-effect',
+    effectReentrantToken,'cap-outer','receipt-outer');
+  const effectReentrantAfter=effectReentrantStore.inspect('wu-reentrant-effect');
+  tests.push(['reentrant effect receipt cannot be overwritten by outer receipt authorization',
+    !effectReentrantOuter.ok && effectReentrantOuter.reason==='stale_fence' &&
+    effectReentrantAfter.state==='running' && effectReentrantAfter.receipts.length===1 &&
+    effectReentrantAfter.receipts[0].receiptId==='receipt-inner']);
+  let completeReentrantStore;
+  let completeReentrantToken;
+  completeReentrantStore=createTaskLeaseStore({
+    clock:()=>750, leaseMs:20,
+    authorize:(_record,phase)=>{
+      if (phase==='complete') {
+        const nested=completeReentrantStore.commitReceipt('wu-reentrant-complete',
+          completeReentrantToken,'cap-complete','receipt-complete');
+        if (!nested.ok) throw new Error('reentrant completion receipt failed');
+      }
+      return true;
+    }
+  });
+  completeReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-complete',deadline:950});
+  const completeReentrantLease=completeReentrantStore.acquire('wu-reentrant-complete','worker-complete',0);
+  const completeReentrantStart=completeReentrantStore.start('wu-reentrant-complete',completeReentrantLease.token);
+  completeReentrantToken=completeReentrantStart.token;
+  const completeReentrantOuter=completeReentrantStore.complete('wu-reentrant-complete',
+    completeReentrantToken,['cap-complete']);
+  const completeReentrantAfter=completeReentrantStore.inspect('wu-reentrant-complete');
+  tests.push(['reentrant completion receipt fences outer completion until caller retries',
+    !completeReentrantOuter.ok && completeReentrantOuter.reason==='stale_fence' &&
+    completeReentrantAfter.state==='running' && completeReentrantAfter.receipts.length===1 &&
+    completeReentrantAfter.receipts[0].receiptId==='receipt-complete']);
+  let renewReentrantNow=800;
+  let renewReentrantStore;
+  renewReentrantStore=createTaskLeaseStore({
+    clock:()=>renewReentrantNow, leaseMs:20,
+    authorize:(_record,phase)=>{
+      if (phase==='renew') {
+        renewReentrantNow=renewReentrantExpiry;
+        renewReentrantStore.expire('wu-reentrant-renew');
+      }
+      return true;
+    }
+  });
+  renewReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-renew',deadline:1000});
+  const renewReentrantLease=renewReentrantStore.acquire('wu-reentrant-renew','worker-renew',0);
+  const renewReentrantStart=renewReentrantStore.start('wu-reentrant-renew',renewReentrantLease.token);
+  const renewReentrantExpiry=renewReentrantStart.lease.expiresAt;
+  const renewReentrantResult=renewReentrantStore.renew(
+    'wu-reentrant-renew',renewReentrantStart.token,renewReentrantExpiry);
+  const renewReentrantAfter=renewReentrantStore.inspect('wu-reentrant-renew');
+  tests.push(['reentrant renewal authorization cannot overwrite an expiry transition',
+    !renewReentrantResult.ok && renewReentrantResult.reason==='stale_fence' &&
+    renewReentrantAfter.state==='expired' &&
+    renewReentrantAfter.stateRevision===renewReentrantStart.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
