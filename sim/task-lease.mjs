@@ -1129,6 +1129,38 @@ export function runTaskLeaseTests() {
     !retryClockResult.ok && retryClockResult.reason==='stale_or_not_expired' &&
     retryClockAfter.state==='retry_wait' &&
     retryClockAfter.stateRevision===retryClockExpired.lease.stateRevision+1]);
+  let retryThrowNow=8000;
+  let retryThrowEnabled=false;
+  const retryClockFailure=new Error('injected retry clock failure');
+  const retryThrowStore=createTaskLeaseStore({
+    clock:()=>{
+      if (retryThrowEnabled) throw retryClockFailure;
+      return retryThrowNow;
+    },
+    leaseMs:100
+  });
+  retryThrowStore.enqueue({...base,workUnitId:'wu-retry-clock-throw',deadline:8300});
+  const retryThrowLease=retryThrowStore.acquire('wu-retry-clock-throw','worker-retry-throw',0);
+  const retryThrowStarted=retryThrowStore.start('wu-retry-clock-throw',retryThrowLease.token);
+  retryThrowNow=retryThrowStarted.lease.expiresAt;
+  const retryThrowExpired=retryThrowStore.expire('wu-retry-clock-throw');
+  if (!retryThrowExpired.ok) throw new Error('initial throwing-clock expiry failed');
+  const retryThrowBefore=retryThrowStore.inspect('wu-retry-clock-throw');
+  retryThrowEnabled=true;
+  let retryClockErrorPropagated=false;
+  try {
+    retryThrowStore.reconcileRetry('wu-retry-clock-throw',
+      retryThrowBefore.stateRevision,'no_effect',true);
+  } catch (error) {
+    retryClockErrorPropagated=error===retryClockFailure;
+  }
+  const retryThrowAfter=retryThrowStore.inspect('wu-retry-clock-throw');
+  tests.push(['retry clock failure propagates without mutating expired lease',
+    retryClockErrorPropagated &&
+    retryThrowAfter.state==='expired' &&
+    retryThrowAfter.stateRevision===retryThrowBefore.stateRevision &&
+    retryThrowAfter.fencingToken===retryThrowBefore.fencingToken &&
+    retryThrowAfter.receipts.length===retryThrowBefore.receipts.length]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
