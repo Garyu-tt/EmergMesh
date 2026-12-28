@@ -1466,5 +1466,32 @@ export function runTaskLeaseTests() {
     duplicateConfirmedAfterReplay.receipts.length===1 &&
     duplicateConfirmedAfterReplay.receipts[0].receiptId==='receipt-first']);
 
+
+  let arrayReceiptNow=900;
+  let arrayReceiptClockCalls=0;
+  const arrayReceiptStore=createTaskLeaseStore({clock:()=>{arrayReceiptClockCalls++;return arrayReceiptNow;},leaseMs:10});
+  arrayReceiptStore.enqueue({...base,workUnitId:'wu-array-receipt-shape',deadline:1200});
+  const arrayReceiptLease=arrayReceiptStore.acquire('wu-array-receipt-shape','worker-array-receipt',0);
+  const arrayReceiptStarted=arrayReceiptStore.start('wu-array-receipt-shape',arrayReceiptLease.token);
+  arrayReceiptNow=arrayReceiptStarted.lease.expiresAt;
+  arrayReceiptStore.expire('wu-array-receipt-shape');
+  const arrayReceiptBefore=arrayReceiptStore.inspect('wu-array-receipt-shape');
+  let arrayReceiptGetterCalls=0;
+  const malformedArrayReceipt=['cap-array','receipt-array'];
+  Object.defineProperty(malformedArrayReceipt,'capabilityRequestId',{enumerable:true,get(){arrayReceiptGetterCalls++;throw new Error('array receipt getter executed');}});
+  let arrayReceiptThrew=false;
+  let arrayReceiptResult=null;
+  try {
+    arrayReceiptResult=arrayReceiptStore.reconcileRetry('wu-array-receipt-shape',
+      arrayReceiptBefore.stateRevision,'effect_confirmed',false,malformedArrayReceipt);
+  } catch { arrayReceiptThrew=true; }
+  const arrayReceiptAfter=arrayReceiptStore.inspect('wu-array-receipt-shape');
+  tests.push(['confirmed reconciliation rejects array-shaped receipt without invoking properties or mutating', 
+    !arrayReceiptThrew && arrayReceiptResult?.reason==='verified_receipt_required' &&
+    arrayReceiptGetterCalls===0 && arrayReceiptClockCalls===3 &&
+    arrayReceiptAfter.state==='expired' &&
+    arrayReceiptAfter.stateRevision===arrayReceiptBefore.stateRevision &&
+    arrayReceiptAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
