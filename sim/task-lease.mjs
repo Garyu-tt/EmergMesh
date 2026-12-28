@@ -1298,5 +1298,60 @@ export function runTaskLeaseTests() {
     confirmedReplayAfter.receipts[0].receiptId==='receipt-confirmed' &&
     confirmedClockCalls===0]);
 
+  let hostileReceiptClockCalls=0;
+  let hostileReceiptNow=900;
+  const hostileReceiptStore=createTaskLeaseStore({clock:()=>{hostileReceiptClockCalls++;return hostileReceiptNow;},leaseMs:10});
+  hostileReceiptStore.enqueue({...base,workUnitId:'wu-hostile-confirmed-receipt',deadline:1200});
+  const hostileReceiptLease=hostileReceiptStore.acquire('wu-hostile-confirmed-receipt','worker-hostile',0);
+  const hostileReceiptStart=hostileReceiptStore.start('wu-hostile-confirmed-receipt',hostileReceiptLease.token);
+  hostileReceiptNow=hostileReceiptStart.lease.expiresAt;
+  hostileReceiptStore.expire('wu-hostile-confirmed-receipt');
+  hostileReceiptClockCalls=0;
+  const hostileReceiptBefore=hostileReceiptStore.inspect('wu-hostile-confirmed-receipt');
+  const hostileReceipt=new Proxy({}, {ownKeys(){throw new Error('receipt ownKeys trap executed');}});
+  const hostileReceiptResult=hostileReceiptStore.reconcileRetry('wu-hostile-confirmed-receipt',
+    hostileReceiptBefore.stateRevision,'effect_confirmed',false,hostileReceipt);
+  const hostileReceiptAfter=hostileReceiptStore.inspect('wu-hostile-confirmed-receipt');
+  tests.push(['confirmed reconciliation rejects hostile receipt reflection without mutation',
+    !hostileReceiptResult.ok && hostileReceiptResult.reason==='verified_receipt_required' &&
+    hostileReceiptAfter.state==='expired' &&
+    hostileReceiptAfter.stateRevision===hostileReceiptBefore.stateRevision &&
+    hostileReceiptAfter.receipts.length===0 && hostileReceiptClockCalls===0]);
+
+  let hostilePrototypeClockCalls=0;
+  let hostilePrototypeClockBlocked=false;
+  let hostilePrototypeNow=900;
+  const hostilePrototypeStore=createTaskLeaseStore({clock:()=>{
+    hostilePrototypeClockCalls++;
+    if(hostilePrototypeClockBlocked) throw new Error('retry clock must not run');
+    return hostilePrototypeNow;
+  },leaseMs:10});
+  hostilePrototypeStore.enqueue({...base,workUnitId:'wu-hostile-receipt-prototype',deadline:1200});
+  const hostilePrototypeLease=hostilePrototypeStore.acquire('wu-hostile-receipt-prototype','worker-hostile-prototype',0);
+  const hostilePrototypeStarted=hostilePrototypeStore.start('wu-hostile-receipt-prototype',hostilePrototypeLease.token);
+  hostilePrototypeNow=hostilePrototypeStarted.lease.expiresAt;
+  hostilePrototypeStore.expire('wu-hostile-receipt-prototype');
+  hostilePrototypeClockCalls=0;
+  hostilePrototypeClockBlocked=true;
+  const hostilePrototypeBefore=hostilePrototypeStore.inspect('wu-hostile-receipt-prototype');
+  const hostilePrototypeReceipt=new Proxy({capabilityRequestId:'cap-prototype',receiptId:'receipt-prototype'},{
+    getPrototypeOf(){throw new Error('receipt getPrototypeOf trap executed');}
+  });
+  let hostilePrototypeThrew=false;
+  let hostilePrototypeResult;
+  try {
+    hostilePrototypeResult=hostilePrototypeStore.reconcileRetry('wu-hostile-receipt-prototype',
+      hostilePrototypeBefore.stateRevision,'effect_confirmed',false,hostilePrototypeReceipt);
+  } catch {
+    hostilePrototypeThrew=true;
+  }
+  const hostilePrototypeAfter=hostilePrototypeStore.inspect('wu-hostile-receipt-prototype');
+  tests.push(['confirmed reconciliation rejects hostile receipt prototype trap without leaking or mutating',
+    !hostilePrototypeThrew && !hostilePrototypeResult.ok &&
+    hostilePrototypeResult.reason==='verified_receipt_required' &&
+    hostilePrototypeAfter.state==='expired' &&
+    hostilePrototypeAfter.stateRevision===hostilePrototypeBefore.stateRevision &&
+    hostilePrototypeAfter.receipts.length===0 && hostilePrototypeClockCalls===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
