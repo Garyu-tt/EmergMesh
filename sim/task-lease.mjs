@@ -612,7 +612,7 @@ export function runTaskLeaseTests() {
   tests.push(['digest substitution rejected',!store.start('wu-3',wrongDigest).ok]);
   tests.push(['stale revision cancellation rejected',!store.cancel('wu-3',0).ok]);
   allowed=false;
-  const unauthorizedThirdCancel=store.cancel('wu-3',third.lease.stateRevision,true);
+  const unauthorizedThirdCancel=store.cancel('wu-3',uncertain.lease.stateRevision,true);
   allowed=true;
   tests.push(['caller boolean cannot override cancellation policy',!unauthorizedThirdCancel.ok&&unauthorizedThirdCancel.reason==='denied']);
   store.enqueue({...base,workUnitId:'wu-4'});
