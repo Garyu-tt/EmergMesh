@@ -213,7 +213,9 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
     if (!canonicalReceiptId(capabilityRequestId) || !canonicalReceiptId(receiptId))
       return {ok:false,reason:'invalid_receipt'};
+    const clockRevision = r.stateRevision;
     const now = readNow();
+    if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
     const authorizationRevision = r.stateRevision;
@@ -984,5 +986,33 @@ export function runTaskLeaseTests() {
     acquireClockAfter.holderId==='worker-inner' &&
     acquireClockAfter.fencingToken===1 && acquireClockAfter.attempt===1 &&
     acquireClockAfter.stateRevision===1]);
+  let receiptClockNow=2000;
+  let receiptClockStore;
+  let expireFromReceiptClock=false;
+  receiptClockStore=createTaskLeaseStore({
+    clock:()=>{
+      if (expireFromReceiptClock) {
+        expireFromReceiptClock=false;
+        const expired=receiptClockStore.expire('wu-clock-reentrant-receipt');
+        if (!expired.ok) throw new Error('clock reentrant receipt expiry failed');
+      }
+      return receiptClockNow;
+    },
+    leaseMs:10
+  });
+  receiptClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-receipt',deadline:2100});
+  const receiptClockLease=receiptClockStore.acquire(
+    'wu-clock-reentrant-receipt','worker-receipt-clock',0);
+  const receiptClockStart=receiptClockStore.start(
+    'wu-clock-reentrant-receipt',receiptClockLease.token);
+  receiptClockNow=receiptClockStart.lease.expiresAt;
+  expireFromReceiptClock=true;
+  const receiptClockCommit=receiptClockStore.commitReceipt(
+    'wu-clock-reentrant-receipt',receiptClockStart.token,'cap-clock','receipt-clock');
+  const receiptClockAfter=receiptClockStore.inspect('wu-clock-reentrant-receipt');
+  tests.push(['reentrant clock expiry fences outer receipt commit',
+    !receiptClockCommit.ok && receiptClockCommit.reason==='stale_fence' &&
+    receiptClockAfter.state==='expired' && receiptClockAfter.receipts.length===0 &&
+    receiptClockAfter.stateRevision===receiptClockStart.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
