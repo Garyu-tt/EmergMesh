@@ -252,7 +252,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
   function cancel(id, expectedRevision) {
     const r=current(id);
     if (r.stateRevision!==expectedRevision) return {ok:false,reason:'stale_revision'};
-    if (['succeeded','failed','cancelled','denied'].includes(r.state))
+    if (['succeeded','failed','cancelled','denied','expired'].includes(r.state))
       return {ok:false,reason:'terminal'};
     const authorizationRevision = r.stateRevision;
     if (!authorized(r, 'cancel')) return {ok:false,reason:'denied'};
@@ -773,5 +773,23 @@ export function runTaskLeaseTests() {
     !reentrantCancel.ok && reentrantCancel.reason==='stale_revision' &&
     reentrantStore.inspect('wu-reentrant-cancel').state==='expired' &&
     reentrantStore.inspect('wu-reentrant-cancel').stateRevision===reentrantStarted.lease.stateRevision+1]);
+  let expiredPolicyCalls=0;
+  let expiredNow=300;
+  const expiredStore=createTaskLeaseStore({
+    clock:()=>expiredNow, leaseMs:10,
+    authorize:()=>{expiredPolicyCalls++;return true;}
+  });
+  expiredStore.enqueue({...base,workUnitId:'wu-already-expired',deadline:400});
+  const expiredLease=expiredStore.acquire('wu-already-expired','worker-expired',0);
+  const expiredStarted=expiredStore.start('wu-already-expired',expiredLease.token);
+  expiredNow=310;
+  const expiredTransition=expiredStore.expire('wu-already-expired');
+  const callsBeforeExpiredCancel=expiredPolicyCalls;
+  const alreadyExpiredCancel=expiredStore.cancel('wu-already-expired',expiredTransition.lease.stateRevision);
+  tests.push(['already-expired cancellation is terminal without invoking policy',
+    expiredTransition.ok && !alreadyExpiredCancel.ok && alreadyExpiredCancel.reason==='terminal' &&
+    expiredPolicyCalls===callsBeforeExpiredCancel &&
+    expiredStore.inspect('wu-already-expired').state==='expired' &&
+    expiredStore.inspect('wu-already-expired').stateRevision===expiredStarted.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
