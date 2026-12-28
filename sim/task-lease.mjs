@@ -150,8 +150,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       return {ok:false,reason:'invalid_holder'};
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
       return {ok:false,reason:'stale_revision'};
+    const clockRevision = r.stateRevision;
     const now = readNow();
-    if (r.stateRevision !== expectedRevision) return {ok:false, reason:'stale_revision'};
+    if (r.stateRevision !== clockRevision || r.stateRevision !== expectedRevision)
+      return {ok:false, reason:'stale_revision'};
     if (!['queued','retry_wait'].includes(r.state)) return {ok:false, reason:'not_queued'};
     if (now >= r.deadline) return {ok:false, reason:'deadline_expired'};
     if (r.attempt >= r.maxAttempts) return {ok:false, reason:'attempts_exhausted'};
@@ -956,5 +958,31 @@ export function runTaskLeaseTests() {
     !clockReentrantRenew.ok && clockReentrantRenew.reason==='stale_fence' &&
     clockReentrantAfter.state==='expired' &&
     clockReentrantAfter.stateRevision===clockReentrantStart.lease.stateRevision+1]);
+  let acquireClockNow=1000;
+  let acquireClockStore;
+  let reenterAcquireFromClock=false;
+  acquireClockStore=createTaskLeaseStore({
+    clock:()=>{
+      if (reenterAcquireFromClock) {
+        reenterAcquireFromClock=false;
+        const nested=acquireClockStore.acquire(
+          'wu-clock-reentrant-acquire','worker-inner',0);
+        if (!nested.ok) throw new Error('clock reentrant acquire failed');
+      }
+      return acquireClockNow;
+    },
+    leaseMs:100
+  });
+  acquireClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-acquire',deadline:1200});
+  reenterAcquireFromClock=true;
+  const acquireClockOuter=acquireClockStore.acquire(
+    'wu-clock-reentrant-acquire','worker-outer',0);
+  const acquireClockAfter=acquireClockStore.inspect('wu-clock-reentrant-acquire');
+  tests.push(['reentrant clock acquire fences outer acquisition',
+    !acquireClockOuter.ok && acquireClockOuter.reason==='stale_revision' &&
+    acquireClockAfter.state==='leased' &&
+    acquireClockAfter.holderId==='worker-inner' &&
+    acquireClockAfter.fencingToken===1 && acquireClockAfter.attempt===1 &&
+    acquireClockAfter.stateRevision===1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
