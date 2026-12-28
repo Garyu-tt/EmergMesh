@@ -130,7 +130,12 @@ def local_link_errors(root: Path) -> list[str]:
                 )
                 continue
             if parsed.netloc:
-                if any(char.isspace() or ord(char) < 0x21 for char in parsed.netloc):
+                if any(
+                    char.isspace()
+                    or ord(char) < 0x21
+                    or 0x7f <= ord(char) <= 0x9f
+                    for char in parsed.netloc
+                ):
                     errors.append(
                         f"{source.relative_to(root)}: invalid link target: {target} "
                         "(whitespace or control character in authority)"
