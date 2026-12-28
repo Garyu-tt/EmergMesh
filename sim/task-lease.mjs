@@ -1285,5 +1285,33 @@ export function runTaskLeaseTests() {
     confirmedResult.lease.receipts[0].key===confirmedAfter.receipts[0].key &&
     Object.isFrozen(confirmedResult.lease.receipts[0]) && confirmedClockCalls===0]);
 
+  let confirmedDuplicateClockCalls=0;
+  const confirmedDuplicateStore=createTaskLeaseStore({
+    clock:()=>{confirmedDuplicateClockCalls++;return 600;},leaseMs:10
+  });
+  confirmedDuplicateStore.enqueue({...base,workUnitId:'wu-confirmed-duplicate',deadline:800});
+  const confirmedDuplicateLease=confirmedDuplicateStore.acquire(
+    'wu-confirmed-duplicate','worker-confirmed-duplicate',0);
+  const confirmedDuplicateStart=confirmedDuplicateStore.start(
+    'wu-confirmed-duplicate',confirmedDuplicateLease.token);
+  confirmedDuplicateStore.expire('wu-confirmed-duplicate');
+  const confirmedDuplicateBefore=confirmedDuplicateStore.inspect('wu-confirmed-duplicate');
+  const confirmedDuplicateResult=confirmedDuplicateStore.reconcileRetry(
+    'wu-confirmed-duplicate',confirmedDuplicateBefore.stateRevision,'effect_confirmed',true,
+    {capabilityRequestId:'cap-duplicate',receiptId:'receipt-first'});
+  const confirmedDuplicateAfter=confirmedDuplicateStore.inspect('wu-confirmed-duplicate');
+  const confirmedDuplicateReplay=confirmedDuplicateStore.reconcileRetry(
+    'wu-confirmed-duplicate',confirmedDuplicateBefore.stateRevision+1,'effect_confirmed',true,
+    {capabilityRequestId:'cap-duplicate',receiptId:'receipt-second'});
+  const confirmedDuplicateFinal=confirmedDuplicateStore.inspect('wu-confirmed-duplicate');
+  tests.push(['confirmed reconciliation rejects duplicate receipt without mutating terminal success',
+    confirmedDuplicateResult.ok && !confirmedDuplicateReplay.ok &&
+    confirmedDuplicateReplay.reason==='stale_or_not_expired' &&
+    confirmedDuplicateAfter.state==='succeeded' &&
+    confirmedDuplicateFinal.state==='succeeded' &&
+    confirmedDuplicateFinal.stateRevision===confirmedDuplicateAfter.stateRevision &&
+    confirmedDuplicateFinal.receipts.length===1 &&
+    confirmedDuplicateFinal.receipts[0].receiptId==='receipt-first']);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
