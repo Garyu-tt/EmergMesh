@@ -1240,6 +1240,17 @@ export function runTaskLeaseTests() {
   const retryBeforeDeadlineResult=retryBeforeDeadlineStore.reconcileRetry(
     'wu-retry-before-deadline',retryBeforeDeadlineRecord.stateRevision,'no_effect',true);
   const retryBeforeDeadlineAfter=retryBeforeDeadlineStore.inspect('wu-retry-before-deadline');
+  const retryBeforeDeadlineStale=retryBeforeDeadlineStore.reconcileRetry(
+    'wu-retry-before-deadline',retryBeforeDeadlineRecord.stateRevision,'no_effect',true);
+  const retryBeforeDeadlineReplay=retryBeforeDeadlineStore.inspect('wu-retry-before-deadline');
+  tests.push(['successful pre-deadline retry rejects stale replay without another clock read',
+    !retryBeforeDeadlineStale.ok && retryBeforeDeadlineStale.reason==='stale_or_not_expired' &&
+    retryBeforeDeadlineClockCalls===1 &&
+    retryBeforeDeadlineReplay.state==='retry_wait' &&
+    retryBeforeDeadlineReplay.stateRevision===retryBeforeDeadlineAfter.stateRevision &&
+    retryBeforeDeadlineReplay.attempt===retryBeforeDeadlineAfter.attempt &&
+    retryBeforeDeadlineReplay.deadline===retryBeforeDeadlineAfter.deadline]);
+
   tests.push(['retry immediately before deadline remains retryable without consuming an attempt',
     retryBeforeDeadlineResult.ok && retryBeforeDeadlineAfter.state==='retry_wait' &&
     retryBeforeDeadlineAfter.stateRevision===retryBeforeDeadlineRecord.stateRevision+1 &&
