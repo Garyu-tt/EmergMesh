@@ -6,6 +6,7 @@ import re, sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
+MALFORMED_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 def _without_code(text: str) -> str:
     """Blank fenced and indented code, preserving indented paragraph continuations."""
     output = []
@@ -122,6 +123,12 @@ def local_link_errors(root: Path) -> list[str]:
             continue
         for match in LINK.finditer(_without_code(_read_markdown(source))):
             target = match.group(1) or match.group(2)
+            if MALFORMED_PERCENT_ESCAPE.search(target):
+                errors.append(
+                    f"{source.relative_to(root)}: invalid link target: {target} "
+                    "(malformed percent escape)"
+                )
+                continue
             try:
                 parsed = urlsplit(target)
                 if parsed.netloc:

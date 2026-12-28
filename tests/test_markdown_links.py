@@ -37,6 +37,22 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(sum("invalid link target" in item for item in errors), 2)
             self.assertIn("missing local target: after.md", errors[-1])
 
+    def test_malformed_percent_escapes_are_reported_without_stopping_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "[short](docs/%2) [bad-hex](docs/%GG) "
+                "[bare](docs/%) [external](https://example.test/%ZZ) "
+                "[still-missing](after.md)" + chr(10),
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 5)
+            self.assertEqual(
+                sum("malformed percent escape" in item for item in errors), 4
+            )
+            self.assertIn("missing local target: after.md", errors[-1])
+
     def test_reports_missing_and_repository_escape(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
