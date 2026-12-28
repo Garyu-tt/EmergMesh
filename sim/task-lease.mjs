@@ -719,6 +719,16 @@ export function runTaskLeaseTests() {
   }
   tests.push(['complete rejects non-canonical required capability IDs before clock or mutation',
     nonCanonicalRequiredIdsRejected]);
+  const beforeCanonicalRequiredIds=completionInputClockStore.inspect('wu-completion-input-clock');
+  const canonicalRequiredIdsResult=completionInputClockStore.complete(
+    'wu-completion-input-clock',completionInputClockStarted.token,['cap-valid','é']);
+  const afterCanonicalRequiredIds=completionInputClockStore.inspect('wu-completion-input-clock');
+  tests.push(['complete accepts canonical ASCII and NFC required IDs before receipt lookup',
+    canonicalRequiredIdsResult.reason==='missing_verified_receipt' &&
+    completionInputClockCalls===1 &&
+    afterCanonicalRequiredIds.state===beforeCanonicalRequiredIds.state &&
+    afterCanonicalRequiredIds.stateRevision===beforeCanonicalRequiredIds.stateRevision &&
+    afterCanonicalRequiredIds.receipts.length===beforeCanonicalRequiredIds.receipts.length]);
   const revokedClockInput=Proxy.revocable(['cap-input-clock'],{});
   revokedClockInput.revoke();
   const beforeClockInput=completionInputClockStore.inspect('wu-completion-input-clock');
