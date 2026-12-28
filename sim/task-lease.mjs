@@ -730,13 +730,13 @@ export function runTaskLeaseTests() {
     afterCanonicalRequiredIds.stateRevision===beforeCanonicalRequiredIds.stateRevision &&
     afterCanonicalRequiredIds.receipts.length===beforeCanonicalRequiredIds.receipts.length]);
   completionInputClockCalls=0;
-  const oversizedRequiredIds=Array(4097).fill('cap-valid');
+  const oversizedRequiredIdsClockCase=Array(4097).fill('cap-valid');
   const beforeOversizedRequiredIds=completionInputClockStore.inspect('wu-completion-input-clock');
-  const oversizedRequiredIdsResult=completionInputClockStore.complete(
-    'wu-completion-input-clock',completionInputClockStarted.token,oversizedRequiredIds);
+  const oversizedRequiredIdsClockCaseResult=completionInputClockStore.complete(
+    'wu-completion-input-clock',completionInputClockStarted.token,oversizedRequiredIdsClockCase);
   const afterOversizedRequiredIds=completionInputClockStore.inspect('wu-completion-input-clock');
   tests.push(['complete rejects oversized required ID arrays before clock or mutation',
-    oversizedRequiredIdsResult.reason==='invalid_required_effects' &&
+    oversizedRequiredIdsClockCaseResult.reason==='invalid_required_effects' &&
     completionInputClockCalls===0 &&
     afterOversizedRequiredIds.state===beforeOversizedRequiredIds.state &&
     afterOversizedRequiredIds.stateRevision===beforeOversizedRequiredIds.stateRevision &&
