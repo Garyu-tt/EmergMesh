@@ -1249,7 +1249,9 @@ export function runTaskLeaseTests() {
     retryBeforeDeadlineReplay.state==='retry_wait' &&
     retryBeforeDeadlineReplay.stateRevision===retryBeforeDeadlineAfter.stateRevision &&
     retryBeforeDeadlineReplay.attempt===retryBeforeDeadlineAfter.attempt &&
-    retryBeforeDeadlineReplay.deadline===retryBeforeDeadlineAfter.deadline]);
+    retryBeforeDeadlineReplay.deadline===retryBeforeDeadlineAfter.deadline &&
+    retryBeforeDeadlineReplay.fencingToken===retryBeforeDeadlineAfter.fencingToken &&
+    retryBeforeDeadlineReplay.receipts.length===retryBeforeDeadlineAfter.receipts.length]);
 
   tests.push(['retry immediately before deadline remains retryable without consuming an attempt',
     retryBeforeDeadlineResult.ok && retryBeforeDeadlineAfter.state==='retry_wait' &&
