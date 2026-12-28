@@ -1221,8 +1221,9 @@ export function runTaskLeaseTests() {
     retryDeadlineClockCalls===1]);
 
   let retryOutcomeClockCalls=0;
+  let retryOutcomeNow=12000;
   const retryOutcomeStore=createTaskLeaseStore({
-    clock:()=>{retryOutcomeClockCalls++;return 12000;}, leaseMs:10
+    clock:()=>{retryOutcomeClockCalls++;return retryOutcomeNow;}, leaseMs:10
   });
   retryOutcomeStore.enqueue({...base,workUnitId:'wu-retry-invalid-outcome',deadline:12100});
   const retryOutcomeLease=retryOutcomeStore.acquire(
