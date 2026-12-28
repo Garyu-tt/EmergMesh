@@ -1162,5 +1162,30 @@ export function runTaskLeaseTests() {
     retryThrowAfter.fencingToken===retryThrowBefore.fencingToken &&
     retryThrowAfter.receipts.length===retryThrowBefore.receipts.length]);
 
+
+  for (const retryAllowed of [false, true]) {
+    let retryClockCalls=0;
+    const retryNoClockStore=createTaskLeaseStore({
+      clock:()=>{retryClockCalls++;return 9000;}, leaseMs:10
+    });
+    const maxAttempts=retryAllowed ? 1 : 3;
+    retryNoClockStore.enqueue({...base,workUnitId:'wu-retry-no-clock-'+retryAllowed,
+      deadline:9500,maxAttempts});
+    const retryNoClockLease=retryNoClockStore.acquire(
+      'wu-retry-no-clock-'+retryAllowed,'worker-retry-no-clock',0);
+    const retryNoClockStarted=retryNoClockStore.start(
+      'wu-retry-no-clock-'+retryAllowed,retryNoClockLease.token);
+    const retryNoClockExpiry=retryNoClockStore.expire('wu-retry-no-clock-'+retryAllowed);
+    if (!retryNoClockExpiry.ok) throw new Error('retry no-clock expiry setup failed');
+    retryClockCalls=0;
+    const beforeNoClock=retryNoClockStore.inspect('wu-retry-no-clock-'+retryAllowed);
+    const noClockResult=retryNoClockStore.reconcileRetry(
+      'wu-retry-no-clock-'+retryAllowed,beforeNoClock.stateRevision,'no_effect',retryAllowed);
+    const afterNoClock=retryNoClockStore.inspect('wu-retry-no-clock-'+retryAllowed);
+    tests.push(['retry denial does not invoke injected clock: '+retryAllowed,
+      !noClockResult.ok && noClockResult.reason==='retry_not_permitted' &&
+      retryClockCalls===0 && afterNoClock.state==='failed' &&
+      afterNoClock.stateRevision===beforeNoClock.stateRevision+1]);
+  }
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
