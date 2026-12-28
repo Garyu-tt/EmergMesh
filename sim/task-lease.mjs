@@ -244,7 +244,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       const descriptor = descriptors[String(index)];
       if (!descriptor || descriptor.enumerable !== true ||
           !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
-          typeof descriptor.value !== 'string' || !descriptor.value.trim()) return null;
+          !canonicalReceiptId(descriptor.value)) return null;
       result.push(descriptor.value);
     }
     return result;
@@ -704,6 +704,21 @@ export function runTaskLeaseTests() {
   const completionInputClockLease=completionInputClockStore.acquire('wu-completion-input-clock','worker-input-clock',0);
   const completionInputClockStarted=completionInputClockStore.start('wu-completion-input-clock',completionInputClockLease.token);
   completionInputClockCalls=0;
+  let nonCanonicalRequiredIdsRejected=true;
+  for (const invalidRequiredId of ['cap\\u0000invalid','e\\u0301']) {
+    const beforeInvalidRequiredId=completionInputClockStore.inspect('wu-completion-input-clock');
+    const invalidRequiredIdResult=completionInputClockStore.complete(
+      'wu-completion-input-clock',completionInputClockStarted.token,[invalidRequiredId]);
+    const afterInvalidRequiredId=completionInputClockStore.inspect('wu-completion-input-clock');
+    nonCanonicalRequiredIdsRejected = nonCanonicalRequiredIdsRejected &&
+      invalidRequiredIdResult.reason==='invalid_required_effects' &&
+      completionInputClockCalls===0 &&
+      afterInvalidRequiredId.state===beforeInvalidRequiredId.state &&
+      afterInvalidRequiredId.stateRevision===beforeInvalidRequiredId.stateRevision &&
+      afterInvalidRequiredId.receipts.length===beforeInvalidRequiredId.receipts.length;
+  }
+  tests.push(['complete rejects non-canonical required capability IDs before clock or mutation',
+    nonCanonicalRequiredIdsRejected]);
   const revokedClockInput=Proxy.revocable(['cap-input-clock'],{});
   revokedClockInput.revoke();
   const beforeClockInput=completionInputClockStore.inspect('wu-completion-input-clock');
