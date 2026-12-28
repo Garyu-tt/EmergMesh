@@ -760,6 +760,7 @@ export function runTaskLeaseTests() {
     clock:()=>renewalReentrantNow, leaseMs:10,
     authorize:(_record,phase)=>{
       if (phase==='cancel' && renewalReentrantCalls++===0) {
+        renewalReentrantNow=505;
         const before=renewalReentrantStore.inspect('wu-reentrant-renew');
         const renewed=renewalReentrantStore.renew(
           'wu-reentrant-renew', renewalReentrantToken, before.expiresAt);
