@@ -1280,7 +1280,10 @@ export function runTaskLeaseTests() {
     confirmedAfter.receipts.length===1 &&
     confirmedAfter.receipts[0].key==='["wu-confirmed-reconciliation","cap-confirmed"]' &&
     confirmedAfter.receipts[0].receiptId==='receipt-confirmed' &&
-    Object.isFrozen(confirmedAfter.receipts[0]) && confirmedClockCalls===0]);
+    Object.isFrozen(confirmedAfter.receipts[0]) &&
+    confirmedResult.lease.receipts.length===1 &&
+    confirmedResult.lease.receipts[0].key===confirmedAfter.receipts[0].key &&
+    Object.isFrozen(confirmedResult.lease.receipts[0]) && confirmedClockCalls===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
