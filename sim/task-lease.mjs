@@ -761,6 +761,27 @@ export function runTaskLeaseTests() {
     store.inspect('wu-5').state===completionBeforeHostileInput.state &&
     store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision]);
 
+  let inheritedRequiredGetterCalled=false;
+  const previousArrayIndexDescriptor=Object.getOwnPropertyDescriptor(Array.prototype,'0');
+  Object.defineProperty(Array.prototype,'0',{
+    configurable:true,
+    get(){ inheritedRequiredGetterCalled=true; throw new Error('inherited required-effect getter executed'); }
+  });
+  let inheritedRequiredResult;
+  try {
+    inheritedRequiredResult=store.complete('wu-5',fifthStart.token,new Array(1));
+  } finally {
+    if (previousArrayIndexDescriptor)
+      Object.defineProperty(Array.prototype,'0',previousArrayIndexDescriptor);
+    else
+      delete Array.prototype[0];
+  }
+  tests.push(['complete rejects sparse required-effect array without invoking inherited index getter',
+    inheritedRequiredResult?.reason==='invalid_required_effects' &&
+    !inheritedRequiredGetterCalled &&
+    store.inspect('wu-5').state===completionBeforeHostileInput.state &&
+    store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision]);
+
   const sparseRequiredIds = new Array(1);
   const oversizedRequiredIds = new Array(4097);
   const sparseRequiredResult = store.complete('wu-5',fifthStart.token,sparseRequiredIds);
