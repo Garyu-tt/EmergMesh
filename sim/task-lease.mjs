@@ -560,6 +560,7 @@ export function runTaskLeaseTests() {
   tests.push(['cancellation consults injected policy phase',lastAuthorizationPhase==='cancel']);
   const terminalRevision=cancel.lease.stateRevision;
   const terminalToken=cancel.lease.fencingToken;
+  const repeatedCancelAuthorizationCalls=authorizationCalls;
   const repeatedCancel=store.cancel('wu-1',terminalRevision);
   const afterRepeatedCancel=store.inspect('wu-1');
   tests.push(['repeated cancellation is terminal and side-effect free',
@@ -567,7 +568,8 @@ export function runTaskLeaseTests() {
     afterRepeatedCancel.state==='cancelled' &&
     afterRepeatedCancel.stateRevision===terminalRevision &&
     afterRepeatedCancel.fencingToken===terminalToken &&
-    afterRepeatedCancel.receipts.length===cancel.lease.receipts.length]);
+    afterRepeatedCancel.receipts.length===cancel.lease.receipts.length &&
+    authorizationCalls===repeatedCancelAuthorizationCalls]);
   const terminalSnapshotBeforeStaleCancel=store.inspect('wu-1');
   const staleTerminalCancel=store.cancel('wu-1',terminalRevision-1);
   const afterStaleTerminalCancel=store.inspect('wu-1');
