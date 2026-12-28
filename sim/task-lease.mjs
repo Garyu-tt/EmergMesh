@@ -835,9 +835,9 @@ export function runTaskLeaseTests() {
     store.inspect('wu-5').receipts.length===completionBeforeHostileInput.receipts.length]);
 
   const sparseRequiredIds = new Array(1);
-  const oversizedRequiredIds = new Array(4097);
+  const oversizedRequiredIdsOnStore = new Array(4097);
   const sparseRequiredResult = store.complete('wu-5',fifthStart.token,sparseRequiredIds);
-  const oversizedRequiredResult = store.complete('wu-5',fifthStart.token,oversizedRequiredIds);
+  const oversizedRequiredResult = store.complete('wu-5',fifthStart.token,oversizedRequiredIdsOnStore);
   tests.push(['complete rejects sparse and oversized required-effect arrays without mutation',
     sparseRequiredResult.reason==='invalid_required_effects' &&
     oversizedRequiredResult.reason==='invalid_required_effects' &&
