@@ -251,8 +251,10 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
 
   function cancel(id, expectedRevision) {
     const r=current(id);
-    if (!authorized(r, 'cancel')) return {ok:false,reason:'denied'};
     if (r.stateRevision!==expectedRevision) return {ok:false,reason:'stale_revision'};
+    if (['succeeded','failed','cancelled','denied'].includes(r.state))
+      return {ok:false,reason:'terminal'};
+    if (!authorized(r, 'cancel')) return {ok:false,reason:'denied'};
     if (['succeeded','failed','cancelled','denied'].includes(r.state))
       return {ok:false,reason:'terminal'};
     r.state='cancelled'; r.stateRevision++;
@@ -299,9 +301,10 @@ export function runTaskLeaseTests() {
   let now=100;
   let allowed=true;
   let lastAuthorizationPhase=null;
+  let authorizationCalls=0;
   const store=createTaskLeaseStore({
     clock:()=>now, leaseMs:10,
-    authorize:(_record,phase)=>{lastAuthorizationPhase=phase;return allowed;}
+    authorize:(_record,phase)=>{authorizationCalls++;lastAuthorizationPhase=phase;return allowed;}
   });
   const base={workUnitId:'wu-1',digest:'sha256:abc',tenantId:'tenant-a',agentPassportId:'agent-a',
     passportRevision:1,grantId:'grant-a',policyRevision:4,deadline:100,maxAttempts:3};
@@ -519,6 +522,7 @@ export function runTaskLeaseTests() {
     renewalAfter.expiresAt===renewalBefore.expiresAt &&
     renewalAfter.fencingToken===renewalBefore.fencingToken]);
   const cancelBefore=store.inspect('wu-1');
+  const staleCancelAuthorizationCalls=authorizationCalls;
   const staleCancel=store.cancel('wu-1',retried.lease.stateRevision);
   const cancelAfter=store.inspect('wu-1');
   tests.push(['stale pre-retry revision cannot cancel replacement worker',
@@ -526,7 +530,8 @@ export function runTaskLeaseTests() {
     cancelAfter.state==='running' && cancelAfter.stateRevision===cancelBefore.stateRevision &&
     cancelAfter.expiresAt===cancelBefore.expiresAt &&
     cancelAfter.receipts.length===cancelBefore.receipts.length &&
-    cancelAfter.fencingToken===cancelBefore.fencingToken]);
+    cancelAfter.fencingToken===cancelBefore.fencingToken &&
+    authorizationCalls===staleCancelAuthorizationCalls]);
   const cancelDeniedBefore=store.inspect('wu-1');
   allowed=false;
   const deniedCancel=store.cancel('wu-1',cancelDeniedBefore.stateRevision,true);
