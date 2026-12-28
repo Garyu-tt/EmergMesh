@@ -1052,5 +1052,40 @@ export function runTaskLeaseTests() {
     completeClockAfter.state==='running' && completeClockAfter.receipts.length===1 &&
     completeClockAfter.expiresAt>completeClockExpiry &&
     completeClockAfter.stateRevision===completeClockReceipt.lease.stateRevision+1]);
+  let completeExpireNow=5000;
+  let completeExpireStore;
+  let completeExpireReenter=false;
+  let completeExpireToken=null;
+  completeExpireStore=createTaskLeaseStore({
+    clock:()=>{
+      if (completeExpireReenter) {
+        completeExpireReenter=false;
+        completeExpireNow=5100;
+        const expired=completeExpireStore.expire('wu-clock-reentrant-complete-expire');
+        if (!expired.ok) throw new Error('clock reentrant completion expiry failed');
+      }
+      return completeExpireNow;
+    },
+    leaseMs:100
+  });
+  completeExpireStore.enqueue({...base,workUnitId:'wu-clock-reentrant-complete-expire',deadline:6000});
+  const completeExpireLease=completeExpireStore.acquire(
+    'wu-clock-reentrant-complete-expire','worker-complete-expire',0);
+  const completeExpireStarted=completeExpireStore.start(
+    'wu-clock-reentrant-complete-expire',completeExpireLease.token);
+  const completeExpireReceipt=completeExpireStore.commitReceipt(
+    'wu-clock-reentrant-complete-expire',completeExpireStarted.token,
+    'cap-clock-complete-expire','receipt-clock-complete-expire');
+  completeExpireToken=completeExpireReceipt.token;
+  completeExpireNow=completeExpireReceipt.lease.expiresAt;
+  completeExpireReenter=true;
+  const completeExpireResult=completeExpireStore.complete(
+    'wu-clock-reentrant-complete-expire',completeExpireToken,
+    ['cap-clock-complete-expire']);
+  const completeExpireAfter=completeExpireStore.inspect('wu-clock-reentrant-complete-expire');
+  tests.push(['reentrant clock expiry fences stale outer completion',
+    !completeExpireResult.ok && completeExpireResult.reason==='stale_fence' &&
+    completeExpireAfter.state==='expired' && completeExpireAfter.receipts.length===1 &&
+    completeExpireAfter.stateRevision===completeExpireReceipt.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
