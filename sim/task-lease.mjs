@@ -1099,13 +1099,14 @@ export function runTaskLeaseTests() {
   let retryClockNow=7000;
   let retryClockStore;
   let retryClockReenter=false;
+  let retryClockRevision=0;
   retryClockStore=createTaskLeaseStore({
     clock:()=>{
       if (retryClockReenter) {
         retryClockReenter=false;
-        retryClockNow=7110;
-        const expired=retryClockStore.expire('wu-clock-reentrant-reconcile');
-        if (!expired.ok) throw new Error('clock reentrant reconciliation expiry failed');
+        const nested=retryClockStore.reconcileRetry(
+          'wu-clock-reentrant-reconcile',retryClockRevision,'no_effect',true);
+        if (!nested.ok) throw new Error('clock reentrant retry reconciliation failed');
       }
       return retryClockNow;
     },
@@ -1116,17 +1117,17 @@ export function runTaskLeaseTests() {
     'wu-clock-reentrant-reconcile','worker-reconcile-clock',0);
   const retryClockStarted=retryClockStore.start(
     'wu-clock-reentrant-reconcile',retryClockLease.token);
+  retryClockNow=retryClockStarted.lease.expiresAt;
   const retryClockExpired=retryClockStore.expire('wu-clock-reentrant-reconcile');
   if (!retryClockExpired.ok) throw new Error('initial reconciliation expiry failed');
-  retryClockNow=retryClockExpired.lease.expiresAt;
+  retryClockRevision=retryClockExpired.lease.stateRevision;
   retryClockReenter=true;
   const retryClockResult=retryClockStore.reconcileRetry(
-    'wu-clock-reentrant-reconcile',retryClockExpired.lease.stateRevision,
-    'no_effect',true);
+    'wu-clock-reentrant-reconcile',retryClockRevision,'no_effect',true);
   const retryClockAfter=retryClockStore.inspect('wu-clock-reentrant-reconcile');
-  tests.push(['reentrant clock expiry fences stale retry reconciliation',
+  tests.push(['reentrant clock retry cannot overwrite nested reconciliation',
     !retryClockResult.ok && retryClockResult.reason==='stale_or_not_expired' &&
-    retryClockAfter.state==='expired' &&
+    retryClockAfter.state==='retry_wait' &&
     retryClockAfter.stateRevision===retryClockExpired.lease.stateRevision+1]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
