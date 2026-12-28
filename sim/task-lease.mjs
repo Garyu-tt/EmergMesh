@@ -587,9 +587,17 @@ export function runTaskLeaseTests() {
     cancelDeniedAfter.receipts.length===cancelDeniedBefore.receipts.length]);
   const effect=store.commitReceipt('wu-1',secondStart.token,'cap-1','receipt-1');
   tests.push(['effect receipt commits with stable key',effect.ok&&effect.idempotencyKey==='["wu-1","cap-1"]']);
-  let receiptMutationRejected=false;
-  try { effect.lease.receipts.push({key:'forged',receiptId:'forged'}); } catch { receiptMutationRejected=true; }
-  tests.push(['lease snapshot receipts cannot mutate authority state',receiptMutationRejected&&store.inspect('wu-1').receipts.length===1]);
+  let receiptArrayMutationRejected=false;
+  let receiptRecordMutationRejected=false;
+  try { effect.lease.receipts.push({key:'forged',receiptId:'forged'}); } catch { receiptArrayMutationRejected=true; }
+  try { effect.lease.receipts[0].receiptId='forged'; } catch { receiptRecordMutationRejected=true; }
+  const committedReceiptAfterSnapshotMutation=store.inspect('wu-1').receipts[0];
+  tests.push(['lease snapshot receipt array and records are immutable copies',
+    receiptArrayMutationRejected && receiptRecordMutationRejected &&
+    Object.isFrozen(effect.lease.receipts) && Object.isFrozen(effect.lease.receipts[0]) &&
+    effect.lease.receipts[0]!==committedReceiptAfterSnapshotMutation &&
+    committedReceiptAfterSnapshotMutation.receiptId==='receipt-1' &&
+    store.inspect('wu-1').receipts.length===1]);
   tests.push(['duplicate effect receipt rejected',!store.commitReceipt('wu-1',effect.token,'cap-1','receipt-2').ok]);
   tests.push(['same capability key independent of attempt',stableIdempotencyKey('wu-1','cap-1')==='["wu-1","cap-1"]']);
   const collisionLeft=stableIdempotencyKey('wu:a','b');
