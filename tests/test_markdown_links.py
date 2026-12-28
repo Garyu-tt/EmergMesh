@@ -59,7 +59,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             (root / "docs").mkdir(parents=True)
             (parent / "outside.md").write_text("outside", encoding="utf-8")
             (root / "README.md").write_text(
-                "[encoded-escape](docs/%2e%2e/%2e%2e/outside.md)\\n",
+                "[encoded-escape](docs/%2e%2e/%2e%2e/outside.md)" + chr(10),
                 encoding="utf-8",
             )
             errors = local_link_errors(root)
