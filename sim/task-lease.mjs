@@ -729,6 +729,7 @@ export function runTaskLeaseTests() {
     afterCanonicalRequiredIds.state===beforeCanonicalRequiredIds.state &&
     afterCanonicalRequiredIds.stateRevision===beforeCanonicalRequiredIds.stateRevision &&
     afterCanonicalRequiredIds.receipts.length===beforeCanonicalRequiredIds.receipts.length]);
+  completionInputClockCalls=0;
   const revokedClockInput=Proxy.revocable(['cap-input-clock'],{});
   revokedClockInput.revoke();
   const beforeClockInput=completionInputClockStore.inspect('wu-completion-input-clock');
