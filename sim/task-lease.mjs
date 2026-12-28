@@ -459,11 +459,11 @@ export function runTaskLeaseTests() {
   tests.push(['transition samples clock once at lease boundary',transitionStarted.ok&&transitionClockCalls===3]);
   const receiptTimes=[100,100,100,109,111];
   let receiptClockCalls=0;
-  const cycle11UniqueReceiptClockStore=createTaskLeaseStore({clock:()=>receiptTimes[receiptClockCalls++] ?? 111,leaseMs:10});
-  cycle11UniqueReceiptClockStore.enqueue({...base,workUnitId:'wu-clock-receipt'});
-  const receiptLease=cycle11UniqueReceiptClockStore.acquire('wu-clock-receipt','worker-receipt',0);
-  const receiptStarted=cycle11UniqueReceiptClockStore.start('wu-clock-receipt',receiptLease.token);
-  const clockReceipt=cycle11UniqueReceiptClockStore.commitReceipt('wu-clock-receipt',receiptStarted.token,'cap-clock','receipt-clock');
+  const clockFenceReceiptCommitRun202612280831Store=createTaskLeaseStore({clock:()=>receiptTimes[receiptClockCalls++] ?? 111,leaseMs:10});
+  clockFenceReceiptCommitRun202612280831Store.enqueue({...base,workUnitId:'wu-clock-receipt'});
+  const receiptLease=clockFenceReceiptCommitRun202612280831Store.acquire('wu-clock-receipt','worker-receipt',0);
+  const receiptStarted=clockFenceReceiptCommitRun202612280831Store.start('wu-clock-receipt',receiptLease.token);
+  const clockReceipt=clockFenceReceiptCommitRun202612280831Store.commitReceipt('wu-clock-receipt',receiptStarted.token,'cap-clock','receipt-clock');
   tests.push(['commitReceipt samples clock once at lease boundary',clockReceipt.ok&&receiptClockCalls===4]);
   let invalidReceiptClockCalls=0;
   let invalidReceiptAuthorizationCalls=0;
@@ -986,33 +986,33 @@ export function runTaskLeaseTests() {
     acquireClockAfter.holderId==='worker-inner' &&
     acquireClockAfter.fencingToken===1 && acquireClockAfter.attempt===1 &&
     acquireClockAfter.stateRevision===1]);
-  let cycle11UniqueReceiptClockNow=2000;
-  let cycle11UniqueReceiptClockStore;
-  let cycle11UniqueExpireFromReceiptClock=false;
-  cycle11UniqueReceiptClockStore=createTaskLeaseStore({
+  let clockFenceReceiptCommitRun202612280831Now=2000;
+  let clockFenceReceiptCommitRun202612280831Store;
+  let clockFenceReceiptCommitRun202612280831Reenter=false;
+  clockFenceReceiptCommitRun202612280831Store=createTaskLeaseStore({
     clock:()=>{
-      if (cycle11UniqueExpireFromReceiptClock) {
-        cycle11UniqueExpireFromReceiptClock=false;
-        const expired=cycle11UniqueReceiptClockStore.expire('wu-clock-reentrant-receipt');
+      if (clockFenceReceiptCommitRun202612280831Reenter) {
+        clockFenceReceiptCommitRun202612280831Reenter=false;
+        const expired=clockFenceReceiptCommitRun202612280831Store.expire('wu-clock-reentrant-receipt');
         if (!expired.ok) throw new Error('clock reentrant receipt expiry failed');
       }
-      return cycle11UniqueReceiptClockNow;
+      return clockFenceReceiptCommitRun202612280831Now;
     },
     leaseMs:10
   });
-  cycle11UniqueReceiptClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-receipt',deadline:2100});
-  const cycle11UniqueReceiptClockLease=cycle11UniqueReceiptClockStore.acquire(
+  clockFenceReceiptCommitRun202612280831Store.enqueue({...base,workUnitId:'wu-clock-reentrant-receipt',deadline:2100});
+  const clockFenceReceiptCommitRun202612280831Lease=clockFenceReceiptCommitRun202612280831Store.acquire(
     'wu-clock-reentrant-receipt','worker-receipt-clock',0);
-  const cycle11UniqueReceiptClockStart=cycle11UniqueReceiptClockStore.start(
-    'wu-clock-reentrant-receipt',cycle11UniqueReceiptClockLease.token);
-  cycle11UniqueReceiptClockNow=cycle11UniqueReceiptClockStart.lease.expiresAt;
-  cycle11UniqueExpireFromReceiptClock=true;
-  const cycle11UniqueReceiptClockCommit=cycle11UniqueReceiptClockStore.commitReceipt(
-    'wu-clock-reentrant-receipt',cycle11UniqueReceiptClockStart.token,'cap-clock','receipt-clock');
-  const cycle11UniqueReceiptClockAfter=cycle11UniqueReceiptClockStore.inspect('wu-clock-reentrant-receipt');
+  const clockFenceReceiptCommitRun202612280831Started=clockFenceReceiptCommitRun202612280831Store.start(
+    'wu-clock-reentrant-receipt',clockFenceReceiptCommitRun202612280831Lease.token);
+  clockFenceReceiptCommitRun202612280831Now=clockFenceReceiptCommitRun202612280831Started.lease.expiresAt;
+  clockFenceReceiptCommitRun202612280831Reenter=true;
+  const clockFenceReceiptCommitRun202612280831Commit=clockFenceReceiptCommitRun202612280831Store.commitReceipt(
+    'wu-clock-reentrant-receipt',clockFenceReceiptCommitRun202612280831Started.token,'cap-clock','receipt-clock');
+  const clockFenceReceiptCommitRun202612280831After=clockFenceReceiptCommitRun202612280831Store.inspect('wu-clock-reentrant-receipt');
   tests.push(['reentrant clock expiry fences outer receipt commit',
-    !cycle11UniqueReceiptClockCommit.ok && cycle11UniqueReceiptClockCommit.reason==='stale_fence' &&
-    cycle11UniqueReceiptClockAfter.state==='expired' && cycle11UniqueReceiptClockAfter.receipts.length===0 &&
-    cycle11UniqueReceiptClockAfter.stateRevision===cycle11UniqueReceiptClockStart.lease.stateRevision+1]);
+    !clockFenceReceiptCommitRun202612280831Commit.ok && clockFenceReceiptCommitRun202612280831Commit.reason==='stale_fence' &&
+    clockFenceReceiptCommitRun202612280831After.state==='expired' && clockFenceReceiptCommitRun202612280831After.receipts.length===0 &&
+    clockFenceReceiptCommitRun202612280831After.stateRevision===clockFenceReceiptCommitRun202612280831Started.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
