@@ -608,6 +608,12 @@ export function runTaskLeaseTests() {
     escapedParts[0]==='wu"\\\\snow' && escapedParts[1]==='cap:\\\\']);
   const cancel=store.cancel('wu-1',effect.lease.stateRevision);
   tests.push(['authorized cancellation is terminal',cancel.ok&&cancel.lease.state==='cancelled']);
+  const cancelledSnapshot=store.inspect('wu-1');
+  tests.push(['prior receipt snapshot remains stable after later cancellation',
+    effect.lease.state==='running' && effect.lease.stateRevision===cancelledSnapshot.stateRevision-1 &&
+    effect.lease.receipts.length===1 && effect.lease.receipts[0].receiptId==='receipt-1' &&
+    effect.lease.receipts[0]!==cancelledSnapshot.receipts[0] &&
+    cancelledSnapshot.state==='cancelled' && cancelledSnapshot.receipts[0].receiptId==='receipt-1']);
   tests.push(['cancellation consults injected policy phase',lastAuthorizationPhase==='cancel']);
   const terminalRevision=cancel.lease.stateRevision;
   const terminalToken=cancel.lease.fencingToken;
