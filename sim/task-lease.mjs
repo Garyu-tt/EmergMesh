@@ -1220,5 +1220,29 @@ export function runTaskLeaseTests() {
     !retryDeadlineStale.ok && retryDeadlineStale.reason==='stale_or_not_expired' &&
     retryDeadlineClockCalls===1]);
 
+  let retryOutcomeClockCalls=0;
+  const retryOutcomeStore=createTaskLeaseStore({
+    clock:()=>{retryOutcomeClockCalls++;return 12000;}, leaseMs:10
+  });
+  retryOutcomeStore.enqueue({...base,workUnitId:'wu-retry-invalid-outcome',deadline:12100});
+  const retryOutcomeLease=retryOutcomeStore.acquire(
+    'wu-retry-invalid-outcome','worker-retry-outcome',0);
+  const retryOutcomeStarted=retryOutcomeStore.start(
+    'wu-retry-invalid-outcome',retryOutcomeLease.token);
+  retryOutcomeNow=retryOutcomeStarted.lease.expiresAt;
+  const retryOutcomeExpiry=retryOutcomeStore.expire('wu-retry-invalid-outcome');
+  if (!retryOutcomeExpiry.ok) throw new Error('retry invalid-outcome expiry setup failed');
+  retryOutcomeClockCalls=0;
+  const retryOutcomeBefore=retryOutcomeStore.inspect('wu-retry-invalid-outcome');
+  const retryOutcomeResult=retryOutcomeStore.reconcileRetry(
+    'wu-retry-invalid-outcome',retryOutcomeBefore.stateRevision,'unknown_outcome',true);
+  const retryOutcomeAfter=retryOutcomeStore.inspect('wu-retry-invalid-outcome');
+  tests.push(['invalid retry outcome is rejected before clock sampling or mutation',
+    !retryOutcomeResult.ok && retryOutcomeResult.reason==='uncertain_outcome' &&
+    retryOutcomeClockCalls===0 && retryOutcomeAfter.state==='expired' &&
+    retryOutcomeAfter.stateRevision===retryOutcomeBefore.stateRevision &&
+    retryOutcomeAfter.fencingToken===retryOutcomeBefore.fencingToken &&
+    retryOutcomeAfter.receipts.length===retryOutcomeBefore.receipts.length]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
