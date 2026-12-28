@@ -249,9 +249,9 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     return {ok:true,lease:snapshot(r)};
   }
 
-  function cancel(id, expectedRevision, actorAuthorized) {
+  function cancel(id, expectedRevision) {
     const r=current(id);
-    if (actorAuthorized!==true) return {ok:false,reason:'denied'};
+    if (!authorized(r, 'cancel')) return {ok:false,reason:'denied'};
     if (r.stateRevision!==expectedRevision) return {ok:false,reason:'stale_revision'};
     if (['succeeded','failed','cancelled','denied'].includes(r.state))
       return {ok:false,reason:'terminal'};
@@ -298,7 +298,11 @@ export function runTaskLeaseTests() {
   const tests=[];
   let now=100;
   let allowed=true;
-  const store=createTaskLeaseStore({clock:()=>now,leaseMs:10,authorize:()=>allowed});
+  let lastAuthorizationPhase=null;
+  const store=createTaskLeaseStore({
+    clock:()=>now, leaseMs:10,
+    authorize:(_record,phase)=>{lastAuthorizationPhase=phase;return allowed;}
+  });
   const base={workUnitId:'wu-1',digest:'sha256:abc',tenantId:'tenant-a',agentPassportId:'agent-a',
     passportRevision:1,grantId:'grant-a',policyRevision:4,deadline:100,maxAttempts:3};
   // Use a deadline beyond the injected current time.
@@ -515,7 +519,7 @@ export function runTaskLeaseTests() {
     renewalAfter.expiresAt===renewalBefore.expiresAt &&
     renewalAfter.fencingToken===renewalBefore.fencingToken]);
   const cancelBefore=store.inspect('wu-1');
-  const staleCancel=store.cancel('wu-1',retried.lease.stateRevision,true);
+  const staleCancel=store.cancel('wu-1',retried.lease.stateRevision);
   const cancelAfter=store.inspect('wu-1');
   tests.push(['stale pre-retry revision cannot cancel replacement worker',
     !staleCancel.ok && staleCancel.reason==='stale_revision' &&
@@ -524,7 +528,9 @@ export function runTaskLeaseTests() {
     cancelAfter.receipts.length===cancelBefore.receipts.length &&
     cancelAfter.fencingToken===cancelBefore.fencingToken]);
   const cancelDeniedBefore=store.inspect('wu-1');
-  const deniedCancel=store.cancel('wu-1',cancelDeniedBefore.stateRevision,false);
+  allowed=false;
+  const deniedCancel=store.cancel('wu-1',cancelDeniedBefore.stateRevision,true);
+  allowed=true;
   const cancelDeniedAfter=store.inspect('wu-1');
   tests.push(['unauthorized cancellation preserves active lease state',
     !deniedCancel.ok && deniedCancel.reason==='denied' &&
@@ -546,11 +552,12 @@ export function runTaskLeaseTests() {
   const escapedParts=JSON.parse(stableIdempotencyKey('wu"\\\\snow','cap:\\\\'));
   tests.push(['idempotency tuple preserves escaped components',
     escapedParts[0]==='wu"\\\\snow' && escapedParts[1]==='cap:\\\\']);
-  const cancel=store.cancel('wu-1',effect.lease.stateRevision,true);
+  const cancel=store.cancel('wu-1',effect.lease.stateRevision);
   tests.push(['authorized cancellation is terminal',cancel.ok&&cancel.lease.state==='cancelled']);
+  tests.push(['cancellation consults injected policy phase',lastAuthorizationPhase==='cancel']);
   const terminalRevision=cancel.lease.stateRevision;
   const terminalToken=cancel.lease.fencingToken;
-  const repeatedCancel=store.cancel('wu-1',terminalRevision,true);
+  const repeatedCancel=store.cancel('wu-1',terminalRevision);
   const afterRepeatedCancel=store.inspect('wu-1');
   tests.push(['repeated cancellation is terminal and side-effect free',
     !repeatedCancel.ok && repeatedCancel.reason==='terminal' &&
@@ -559,7 +566,7 @@ export function runTaskLeaseTests() {
     afterRepeatedCancel.fencingToken===terminalToken &&
     afterRepeatedCancel.receipts.length===cancel.lease.receipts.length]);
   const terminalSnapshotBeforeStaleCancel=store.inspect('wu-1');
-  const staleTerminalCancel=store.cancel('wu-1',terminalRevision-1,true);
+  const staleTerminalCancel=store.cancel('wu-1',terminalRevision-1);
   const afterStaleTerminalCancel=store.inspect('wu-1');
   tests.push(['stale revision cannot rewrite terminal cancellation',
     !staleTerminalCancel.ok && staleTerminalCancel.reason==='stale_revision' &&
@@ -600,8 +607,11 @@ export function runTaskLeaseTests() {
   tests.push(['effect confirmation requires a receipt',!missingReceipt.ok&&missingReceipt.reason==='verified_receipt_required']);
   const wrongDigest={...third.token,digest:'sha256:forged'};
   tests.push(['digest substitution rejected',!store.start('wu-3',wrongDigest).ok]);
-  tests.push(['stale revision cancellation rejected',!store.cancel('wu-3',0,true).ok]);
-  tests.push(['unauthorized cancellation rejected',!store.cancel('wu-3',third.lease.stateRevision,false).ok]);
+  tests.push(['stale revision cancellation rejected',!store.cancel('wu-3',0).ok]);
+  allowed=false;
+  const unauthorizedThirdCancel=store.cancel('wu-3',third.lease.stateRevision,true);
+  allowed=true;
+  tests.push(['caller boolean cannot override cancellation policy',!unauthorizedThirdCancel.ok&&unauthorizedThirdCancel.reason==='denied']);
   store.enqueue({...base,workUnitId:'wu-4'});
   const fourth=store.acquire('wu-4','worker-d',0);
   store.start('wu-4',fourth.token);
