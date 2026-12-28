@@ -780,7 +780,8 @@ export function runTaskLeaseTests() {
     inheritedRequiredResult?.reason==='invalid_required_effects' &&
     !inheritedRequiredGetterCalled &&
     store.inspect('wu-5').state===completionBeforeHostileInput.state &&
-    store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision]);
+    store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision &&
+    store.inspect('wu-5').receipts.length===completionBeforeHostileInput.receipts.length]);
 
   const sparseRequiredIds = new Array(1);
   const oversizedRequiredIds = new Array(4097);
