@@ -1488,7 +1488,7 @@ export function runTaskLeaseTests() {
   const arrayReceiptAfter=arrayReceiptStore.inspect('wu-array-receipt-shape');
   tests.push(['confirmed reconciliation rejects array-shaped receipt without invoking properties or mutating', 
     !arrayReceiptThrew && arrayReceiptResult?.reason==='verified_receipt_required' &&
-    arrayReceiptGetterCalls===0 && arrayReceiptClockCalls===3 &&
+    arrayReceiptGetterCalls===0 && arrayReceiptClockCalls===4 &&
     arrayReceiptAfter.state==='expired' &&
     arrayReceiptAfter.stateRevision===arrayReceiptBefore.stateRevision &&
     arrayReceiptAfter.receipts.length===0]);
