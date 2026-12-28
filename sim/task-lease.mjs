@@ -1165,8 +1165,9 @@ export function runTaskLeaseTests() {
 
   for (const retryAllowed of [false, true]) {
     let retryClockCalls=0;
+    let retryClockNow=9000;
     const retryNoClockStore=createTaskLeaseStore({
-      clock:()=>{retryClockCalls++;return 9000;}, leaseMs:10
+      clock:()=>{retryClockCalls++;return retryClockNow;}, leaseMs:10
     });
     const maxAttempts=retryAllowed ? 1 : 3;
     retryNoClockStore.enqueue({...base,workUnitId:'wu-retry-no-clock-'+retryAllowed,
@@ -1175,6 +1176,7 @@ export function runTaskLeaseTests() {
       'wu-retry-no-clock-'+retryAllowed,'worker-retry-no-clock',0);
     const retryNoClockStarted=retryNoClockStore.start(
       'wu-retry-no-clock-'+retryAllowed,retryNoClockLease.token);
+    retryClockNow=retryNoClockStarted.lease.expiresAt;
     const retryNoClockExpiry=retryNoClockStore.expire('wu-retry-no-clock-'+retryAllowed);
     if (!retryNoClockExpiry.ok) throw new Error('retry no-clock expiry setup failed');
     retryClockCalls=0;
