@@ -1299,10 +1299,12 @@ export function runTaskLeaseTests() {
     confirmedClockCalls===0]);
 
   let hostileReceiptClockCalls=0;
-  const hostileReceiptStore=createTaskLeaseStore({clock:()=>{hostileReceiptClockCalls++;return 900;},leaseMs:10});
+  let hostileReceiptNow=900;
+  const hostileReceiptStore=createTaskLeaseStore({clock:()=>{hostileReceiptClockCalls++;return hostileReceiptNow;},leaseMs:10});
   hostileReceiptStore.enqueue({...base,workUnitId:'wu-hostile-confirmed-receipt',deadline:1200});
   const hostileReceiptLease=hostileReceiptStore.acquire('wu-hostile-confirmed-receipt','worker-hostile',0);
   const hostileReceiptStart=hostileReceiptStore.start('wu-hostile-confirmed-receipt',hostileReceiptLease.token);
+  hostileReceiptNow=hostileReceiptStart.lease.expiresAt;
   hostileReceiptStore.expire('wu-hostile-confirmed-receipt');
   hostileReceiptClockCalls=0;
   const hostileReceiptBefore=hostileReceiptStore.inspect('wu-hostile-confirmed-receipt');
@@ -1318,14 +1320,16 @@ export function runTaskLeaseTests() {
 
   let hostilePrototypeClockCalls=0;
   let hostilePrototypeClockBlocked=false;
+  let hostilePrototypeNow=900;
   const hostilePrototypeStore=createTaskLeaseStore({clock:()=>{
     hostilePrototypeClockCalls++;
     if(hostilePrototypeClockBlocked) throw new Error('retry clock must not run');
-    return 900;
+    return hostilePrototypeNow;
   },leaseMs:10});
   hostilePrototypeStore.enqueue({...base,workUnitId:'wu-hostile-receipt-prototype',deadline:1200});
   const hostilePrototypeLease=hostilePrototypeStore.acquire('wu-hostile-receipt-prototype','worker-hostile-prototype',0);
-  hostilePrototypeStore.start('wu-hostile-receipt-prototype',hostilePrototypeLease.token);
+  const hostilePrototypeStarted=hostilePrototypeStore.start('wu-hostile-receipt-prototype',hostilePrototypeLease.token);
+  hostilePrototypeNow=hostilePrototypeStarted.lease.expiresAt;
   hostilePrototypeStore.expire('wu-hostile-receipt-prototype');
   hostilePrototypeClockCalls=0;
   hostilePrototypeClockBlocked=true;
