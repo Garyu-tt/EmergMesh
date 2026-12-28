@@ -1220,5 +1220,33 @@ export function runTaskLeaseTests() {
     !retryDeadlineStale.ok && retryDeadlineStale.reason==='stale_or_not_expired' &&
     retryDeadlineClockCalls===1]);
 
+  let retryBeforeDeadlineNow=20000;
+  let retryBeforeDeadlineClockCalls=0;
+  const retryBeforeDeadlineStore=createTaskLeaseStore({
+    clock:()=>{retryBeforeDeadlineClockCalls++;return retryBeforeDeadlineNow;},
+    leaseMs:10
+  });
+  retryBeforeDeadlineStore.enqueue({...base,workUnitId:'wu-retry-before-deadline',
+    deadline:20100,maxAttempts:3});
+  const retryBeforeDeadlineLease=retryBeforeDeadlineStore.acquire(
+    'wu-retry-before-deadline','worker-retry-before-deadline',0);
+  const retryBeforeDeadlineStarted=retryBeforeDeadlineStore.start(
+    'wu-retry-before-deadline',retryBeforeDeadlineLease.token);
+  retryBeforeDeadlineNow=retryBeforeDeadlineStarted.lease.expiresAt;
+  retryBeforeDeadlineStore.expire('wu-retry-before-deadline');
+  retryBeforeDeadlineNow=20099;
+  retryBeforeDeadlineClockCalls=0;
+  const retryBeforeDeadlineRecord=retryBeforeDeadlineStore.inspect('wu-retry-before-deadline');
+  const retryBeforeDeadlineResult=retryBeforeDeadlineStore.reconcileRetry(
+    'wu-retry-before-deadline',retryBeforeDeadlineRecord.stateRevision,'no_effect',true);
+  const retryBeforeDeadlineAfter=retryBeforeDeadlineStore.inspect('wu-retry-before-deadline');
+  tests.push(['retry immediately before deadline remains retryable without changing attempt or fence',
+    retryBeforeDeadlineResult.ok && retryBeforeDeadlineAfter.state==='retry_wait' &&
+    retryBeforeDeadlineAfter.stateRevision===retryBeforeDeadlineRecord.stateRevision+1 &&
+    retryBeforeDeadlineAfter.attempt===retryBeforeDeadlineRecord.attempt &&
+    retryBeforeDeadlineAfter.fencingToken===retryBeforeDeadlineRecord.fencingToken &&
+    retryBeforeDeadlineAfter.receipts.length===retryBeforeDeadlineRecord.receipts.length &&
+    retryBeforeDeadlineClockCalls===1]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
