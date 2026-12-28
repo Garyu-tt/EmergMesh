@@ -317,7 +317,15 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
       r.state='succeeded'; r.stateRevision++;
       return {ok:true,lease:snapshot(r)};
     }
-    if (retryAllowed!==true || r.attempt>=r.maxAttempts || readNow()>=r.deadline) {
+    if (retryAllowed!==true || r.attempt>=r.maxAttempts) {
+      r.state='failed'; r.stateRevision++;
+      return {ok:false,reason:'retry_not_permitted',lease:snapshot(r)};
+    }
+    const clockRevision = r.stateRevision;
+    const now = readNow();
+    if (r.stateRevision !== clockRevision || r.state !== 'expired')
+      return {ok:false,reason:'stale_or_not_expired'};
+    if (now>=r.deadline) {
       r.state='failed'; r.stateRevision++;
       return {ok:false,reason:'retry_not_permitted',lease:snapshot(r)};
     }
@@ -1087,5 +1095,39 @@ export function runTaskLeaseTests() {
     !completeExpireResult.ok && completeExpireResult.reason==='stale_fence' &&
     completeExpireAfter.state==='expired' && completeExpireAfter.receipts.length===1 &&
     completeExpireAfter.stateRevision===completeExpireReceipt.lease.stateRevision+1]);
+
+  let retryClockNow=7000;
+  let retryClockStore;
+  let retryClockReenter=false;
+  retryClockStore=createTaskLeaseStore({
+    clock:()=>{
+      if (retryClockReenter) {
+        retryClockReenter=false;
+        retryClockNow=7110;
+        const expired=retryClockStore.expire('wu-clock-reentrant-reconcile');
+        if (!expired.ok) throw new Error('clock reentrant reconciliation expiry failed');
+      }
+      return retryClockNow;
+    },
+    leaseMs:100
+  });
+  retryClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-reconcile',deadline:7300});
+  const retryClockLease=retryClockStore.acquire(
+    'wu-clock-reentrant-reconcile','worker-reconcile-clock',0);
+  const retryClockStarted=retryClockStore.start(
+    'wu-clock-reentrant-reconcile',retryClockLease.token);
+  const retryClockExpired=retryClockStore.expire('wu-clock-reentrant-reconcile');
+  if (!retryClockExpired.ok) throw new Error('initial reconciliation expiry failed');
+  retryClockNow=retryClockExpired.lease.expiresAt;
+  retryClockReenter=true;
+  const retryClockResult=retryClockStore.reconcileRetry(
+    'wu-clock-reentrant-reconcile',retryClockExpired.lease.stateRevision,
+    'no_effect',true);
+  const retryClockAfter=retryClockStore.inspect('wu-clock-reentrant-reconcile');
+  tests.push(['reentrant clock expiry fences stale retry reconciliation',
+    !retryClockResult.ok && retryClockResult.reason==='stale_or_not_expired' &&
+    retryClockAfter.state==='expired' &&
+    retryClockAfter.stateRevision===retryClockExpired.lease.stateRevision+1]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
