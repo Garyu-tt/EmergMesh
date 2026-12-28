@@ -897,5 +897,28 @@ export function runTaskLeaseTests() {
     !completeReentrantOuter.ok && completeReentrantOuter.reason==='stale_fence' &&
     completeReentrantAfter.state==='running' && completeReentrantAfter.receipts.length===1 &&
     completeReentrantAfter.receipts[0].receiptId==='receipt-complete']);
+  let renewReentrantNow=800;
+  let renewReentrantStore;
+  renewReentrantStore=createTaskLeaseStore({
+    clock:()=>renewReentrantNow, leaseMs:20,
+    authorize:(_record,phase)=>{
+      if (phase==='renew') {
+        renewReentrantNow=renewReentrantExpiry;
+        renewReentrantStore.expire('wu-reentrant-renew');
+      }
+      return true;
+    }
+  });
+  renewReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-renew',deadline:1000});
+  const renewReentrantLease=renewReentrantStore.acquire('wu-reentrant-renew','worker-renew',0);
+  const renewReentrantStart=renewReentrantStore.start('wu-reentrant-renew',renewReentrantLease.token);
+  const renewReentrantExpiry=renewReentrantStart.lease.expiresAt;
+  const renewReentrantResult=renewReentrantStore.renew(
+    'wu-reentrant-renew',renewReentrantStart.token,renewReentrantExpiry);
+  const renewReentrantAfter=renewReentrantStore.inspect('wu-reentrant-renew');
+  tests.push(['reentrant renewal authorization cannot overwrite an expiry transition',
+    !renewReentrantResult.ok && renewReentrantResult.reason==='stale_fence' &&
+    renewReentrantAfter.state==='expired' &&
+    renewReentrantAfter.stateRevision===renewReentrantStart.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
