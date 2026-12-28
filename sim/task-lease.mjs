@@ -849,5 +849,59 @@ export function runTaskLeaseTests() {
     !transitionReentrantStart.ok && transitionReentrantStart.reason==='stale_fence' &&
     transitionReentrantAfter.state==='expired' &&
     transitionReentrantAfter.stateRevision===transitionReentrantLease.lease.stateRevision+1]);
+  let renewReentrantStore;
+  let renewReentrantEntered=false;
+  renewReentrantStore=createTaskLeaseStore({
+    clock:()=>650, leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='renew' && !renewReentrantEntered) {
+        renewReentrantEntered=true;
+        const before=renewReentrantStore.inspect('wu-reentrant-renew');
+        const nested=renewReentrantStore.renew('wu-reentrant-renew',renewReentrantToken,before.expiresAt);
+        if (!nested.ok) throw new Error('nested renewal failed');
+      }
+      return true;
+    }
+  });
+  renewReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-renew',deadline:800});
+  const renewReentrantAcquired=renewReentrantStore.acquire('wu-reentrant-renew','worker-renew',0);
+  const renewReentrantStarted=renewReentrantStore.start('wu-reentrant-renew',renewReentrantAcquired.token);
+  const renewReentrantToken=renewReentrantStarted.token;
+  const renewReentrantBefore=renewReentrantStore.inspect('wu-reentrant-renew');
+  const renewReentrantOuter=renewReentrantStore.renew(
+    'wu-reentrant-renew',renewReentrantToken,renewReentrantBefore.expiresAt);
+  const renewReentrantAfter=renewReentrantStore.inspect('wu-reentrant-renew');
+  tests.push(['outer renewal rejects a reentrant renewal revision', 
+    !renewReentrantOuter.ok && renewReentrantOuter.reason==='stale_fence' &&
+    renewReentrantEntered && renewReentrantAfter.state==='running' &&
+    renewReentrantAfter.stateRevision===renewReentrantBefore.stateRevision+1 &&
+    renewReentrantAfter.expiresAt===renewReentrantBefore.expiresAt]);
+  let effectReentrantStore;
+  let effectReentrantEntered=false;
+  let effectReentrantToken;
+  effectReentrantStore=createTaskLeaseStore({
+    clock:()=>700, leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='effect' && !effectReentrantEntered) {
+        effectReentrantEntered=true;
+        const nested=effectReentrantStore.commitReceipt(
+          'wu-reentrant-effect',effectReentrantToken,'cap-inner','receipt-inner');
+        if (!nested.ok) throw new Error('nested effect receipt failed');
+      }
+      return true;
+    }
+  });
+  effectReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-effect',deadline:900});
+  const effectReentrantAcquired=effectReentrantStore.acquire('wu-reentrant-effect','worker-effect',0);
+  const effectReentrantStarted=effectReentrantStore.start('wu-reentrant-effect',effectReentrantAcquired.token);
+  effectReentrantToken=effectReentrantStarted.token;
+  const effectReentrantOuter=effectReentrantStore.commitReceipt(
+    'wu-reentrant-effect',effectReentrantToken,'cap-outer','receipt-outer');
+  const effectReentrantAfter=effectReentrantStore.inspect('wu-reentrant-effect');
+  tests.push(['outer effect cannot commit after a reentrant effect receipt', 
+    !effectReentrantOuter.ok && effectReentrantOuter.reason==='stale_fence' &&
+    effectReentrantEntered && effectReentrantAfter.state==='running' &&
+    effectReentrantAfter.receipts.length===1 &&
+    effectReentrantAfter.receipts[0].receiptId==='receipt-inner']);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
