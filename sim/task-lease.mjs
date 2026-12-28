@@ -753,6 +753,7 @@ export function runTaskLeaseTests() {
     afterMaximumRequiredIds.state===beforeMaximumRequiredIds.state &&
     afterMaximumRequiredIds.stateRevision===beforeMaximumRequiredIds.stateRevision &&
     afterMaximumRequiredIds.receipts.length===beforeMaximumRequiredIds.receipts.length]);
+  completionInputClockCalls=0;
   const revokedClockInput=Proxy.revocable(['cap-input-clock'],{});
   revokedClockInput.revoke();
   const beforeClockInput=completionInputClockStore.inspect('wu-completion-input-clock');
