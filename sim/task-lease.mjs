@@ -172,7 +172,9 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function transition(id, supplied, from, to, phase) {
     const r = current(id);
     if (!sameTuple(r, supplied)) return {ok:false,reason:'stale_fence'};
+    const clockRevision = r.stateRevision;
     const now = readNow();
+    if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (now >= r.expiresAt || now >= r.deadline) return {ok:false,reason:'lease_expired'};
     if (r.state !== from) return {ok:false,reason:'invalid_state'};
     const authorizationRevision = r.stateRevision;
@@ -189,7 +191,9 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function renew(id, supplied, expectedExpiry) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    const clockRevision = r.stateRevision;
     const now=readNow();
+    if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (r.state!=='leased' && r.state!=='running') return {ok:false,reason:'invalid_state'};
     if (now>=r.expiresAt || now>=r.deadline || r.expiresAt!==expectedExpiry)
       return {ok:false,reason:'lease_expired_or_stale'};
@@ -283,8 +287,11 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
 
   function expire(id) {
     const r=current(id);
-    if (!['leased','running'].includes(r.state) || readNow()<r.expiresAt)
+    if (!['leased','running'].includes(r.state))
       return {ok:false,reason:'not_expired'};
+    const clockRevision = r.stateRevision;
+    if (readNow()<r.expiresAt) return {ok:false,reason:'not_expired'};
+    if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_revision'};
     r.state='expired'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
   }
@@ -849,5 +856,34 @@ export function runTaskLeaseTests() {
     !transitionReentrantStart.ok && transitionReentrantStart.reason==='stale_fence' &&
     transitionReentrantAfter.state==='expired' &&
     transitionReentrantAfter.stateRevision===transitionReentrantLease.lease.stateRevision+1]);
+  let clockReentrantNow=1000;
+  let clockReentrantStore;
+  let reenterFromClock=false;
+  clockReentrantStore=createTaskLeaseStore({
+    clock:()=>{
+      if (reenterFromClock) {
+        reenterFromClock=false;
+        clockReentrantNow=1010;
+        const nested=clockReentrantStore.expire('wu-clock-reentrant-renew');
+        if (!nested.ok) throw new Error('clock reentrant expiry failed');
+      }
+      return clockReentrantNow;
+    },
+    leaseMs:10
+  });
+  clockReentrantStore.enqueue({...base,workUnitId:'wu-clock-reentrant-renew',deadline:1200});
+  const clockReentrantLease=clockReentrantStore.acquire(
+    'wu-clock-reentrant-renew','worker-clock-reentrant',0);
+  const clockReentrantStart=clockReentrantStore.start(
+    'wu-clock-reentrant-renew',clockReentrantLease.token);
+  const clockReentrantExpiry=clockReentrantStart.lease.expiresAt;
+  reenterFromClock=true;
+  const clockReentrantRenew=clockReentrantStore.renew(
+    'wu-clock-reentrant-renew',clockReentrantStart.token,clockReentrantExpiry);
+  const clockReentrantAfter=clockReentrantStore.inspect('wu-clock-reentrant-renew');
+  tests.push(['reentrant clock expiry fences outer renewal', 
+    !clockReentrantRenew.ok && clockReentrantRenew.reason==='stale_fence' &&
+    clockReentrantAfter.state==='expired' &&
+    clockReentrantAfter.stateRevision===clockReentrantStart.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
