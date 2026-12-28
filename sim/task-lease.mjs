@@ -459,11 +459,11 @@ export function runTaskLeaseTests() {
   tests.push(['transition samples clock once at lease boundary',transitionStarted.ok&&transitionClockCalls===3]);
   const receiptTimes=[100,100,100,109,111];
   let receiptClockCalls=0;
-  const clockFenceReceiptCommitRun202612280831Store=createTaskLeaseStore({clock:()=>receiptTimes[receiptClockCalls++] ?? 111,leaseMs:10});
-  clockFenceReceiptCommitRun202612280831Store.enqueue({...base,workUnitId:'wu-clock-receipt'});
-  const receiptLease=clockFenceReceiptCommitRun202612280831Store.acquire('wu-clock-receipt','worker-receipt',0);
-  const receiptStarted=clockFenceReceiptCommitRun202612280831Store.start('wu-clock-receipt',receiptLease.token);
-  const clockReceipt=clockFenceReceiptCommitRun202612280831Store.commitReceipt('wu-clock-receipt',receiptStarted.token,'cap-clock','receipt-clock');
+  const receiptClockStore=createTaskLeaseStore({clock:()=>receiptTimes[receiptClockCalls++] ?? 111,leaseMs:10});
+  receiptClockStore.enqueue({...base,workUnitId:'wu-clock-receipt'});
+  const receiptLease=receiptClockStore.acquire('wu-clock-receipt','worker-receipt',0);
+  const receiptStarted=receiptClockStore.start('wu-clock-receipt',receiptLease.token);
+  const clockReceipt=receiptClockStore.commitReceipt('wu-clock-receipt',receiptStarted.token,'cap-clock','receipt-clock');
   tests.push(['commitReceipt samples clock once at lease boundary',clockReceipt.ok&&receiptClockCalls===4]);
   let invalidReceiptClockCalls=0;
   let invalidReceiptAuthorizationCalls=0;
