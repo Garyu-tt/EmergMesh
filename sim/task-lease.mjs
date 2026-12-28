@@ -741,6 +741,18 @@ export function runTaskLeaseTests() {
     afterOversizedRequiredIds.state===beforeOversizedRequiredIds.state &&
     afterOversizedRequiredIds.stateRevision===beforeOversizedRequiredIds.stateRevision &&
     afterOversizedRequiredIds.receipts.length===beforeOversizedRequiredIds.receipts.length]);
+  completionInputClockCalls=0;
+  const maximumRequiredIds=Array(4096).fill('cap-valid');
+  const beforeMaximumRequiredIds=completionInputClockStore.inspect('wu-completion-input-clock');
+  const maximumRequiredIdsResult=completionInputClockStore.complete(
+    'wu-completion-input-clock',completionInputClockStarted.token,maximumRequiredIds);
+  const afterMaximumRequiredIds=completionInputClockStore.inspect('wu-completion-input-clock');
+  tests.push(['complete accepts the maximum 4096 required IDs and reaches receipt lookup',
+    maximumRequiredIdsResult.reason==='missing_verified_receipt' &&
+    completionInputClockCalls===1 &&
+    afterMaximumRequiredIds.state===beforeMaximumRequiredIds.state &&
+    afterMaximumRequiredIds.stateRevision===beforeMaximumRequiredIds.stateRevision &&
+    afterMaximumRequiredIds.receipts.length===beforeMaximumRequiredIds.receipts.length]);
   const revokedClockInput=Proxy.revocable(['cap-input-clock'],{});
   revokedClockInput.revoke();
   const beforeClockInput=completionInputClockStore.inspect('wu-completion-input-clock');
