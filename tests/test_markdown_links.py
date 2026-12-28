@@ -52,6 +52,20 @@ class MarkdownLinkCheck(unittest.TestCase):
             )
             self.assertEqual(local_link_errors(root), [])
 
+    def test_percent_encoded_parent_traversal_is_rejected_after_decode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            root = parent / "repo"
+            (root / "docs").mkdir(parents=True)
+            (parent / "outside.md").write_text("outside", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[encoded-escape](docs/%2e%2e/%2e%2e/outside.md)\\n",
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("link escapes repository", errors[0])
+
     def test_malformed_percent_escapes_are_reported_without_stopping_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
