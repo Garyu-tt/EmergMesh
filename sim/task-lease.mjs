@@ -956,28 +956,28 @@ export function runTaskLeaseTests() {
     !clockReentrantRenew.ok && clockReentrantRenew.reason==='stale_fence' &&
     clockReentrantAfter.state==='expired' &&
     clockReentrantAfter.stateRevision===clockReentrantStart.lease.stateRevision+1]);
-  let startClockReentrantNow=1000;
-  let startClockReentrantStore;
-  let startReenterFromClock=false;
-  startClockReentrantStore=createTaskLeaseStore({
+  let run14ClockStartNow=1000;
+  let run14ClockStartStore;
+  let run14ReenterClockStart=false;
+  run14ClockStartStore=createTaskLeaseStore({
     clock:()=>{
-      if (startReenterFromClock) {
-        startReenterFromClock=false;
-        startClockReentrantNow=1010;
-        const nested=startClockReentrantStore.expire('wu-clock-reentrant-start');
+      if (run14ReenterClockStart) {
+        run14ReenterClockStart=false;
+        run14ClockStartNow=1010;
+        const nested=run14ClockStartStore.expire('wu-clock-reentrant-start');
         if (!nested.ok) throw new Error('clock reentrant transition expiry failed');
       }
-      return startClockReentrantNow;
+      return run14ClockStartNow;
     },
     leaseMs:10
   });
-  startClockReentrantStore.enqueue({...base,workUnitId:'wu-clock-reentrant-start',deadline:1200});
-  const transitionClockLease=startClockReentrantStore.acquire(
+  run14ClockStartStore.enqueue({...base,workUnitId:'wu-clock-reentrant-start',deadline:1200});
+  const transitionClockLease=run14ClockStartStore.acquire(
     'wu-clock-reentrant-start','worker-clock-reentrant-start',0);
-  startReenterFromClock=true;
-  const transitionClockStart=startClockReentrantStore.start(
+  run14ReenterClockStart=true;
+  const transitionClockStart=run14ClockStartStore.start(
     'wu-clock-reentrant-start',transitionClockLease.token);
-  const transitionClockAfter=startClockReentrantStore.inspect('wu-clock-reentrant-start');
+  const transitionClockAfter=run14ClockStartStore.inspect('wu-clock-reentrant-start');
   tests.push(['reentrant clock expiry fences outer start transition',
     !transitionClockStart.ok && transitionClockStart.reason==='stale_fence' &&
     transitionClockAfter.state==='expired' &&
