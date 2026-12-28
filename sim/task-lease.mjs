@@ -1443,28 +1443,26 @@ export function runTaskLeaseTests() {
     hostileAccessorAfter.receipts.length===0 && hostileAccessorClockCalls===0]);
 
 
+
   let duplicateConfirmedNow=900;
   const duplicateConfirmedStore=createTaskLeaseStore({clock:()=>duplicateConfirmedNow,leaseMs:10});
   duplicateConfirmedStore.enqueue({...base,workUnitId:'wu-duplicate-confirmed-receipt',deadline:1200});
   const duplicateConfirmedLease=duplicateConfirmedStore.acquire('wu-duplicate-confirmed-receipt','worker-duplicate-confirmed',0);
   const duplicateConfirmedStart=duplicateConfirmedStore.start('wu-duplicate-confirmed-receipt',duplicateConfirmedLease.token);
+  const duplicateConfirmedCommit=duplicateConfirmedStore.commitReceipt('wu-duplicate-confirmed-receipt',
+    duplicateConfirmedStart.token,'cap-already-confirmed','receipt-first');
   duplicateConfirmedNow=duplicateConfirmedStart.lease.expiresAt;
   duplicateConfirmedStore.expire('wu-duplicate-confirmed-receipt');
   const duplicateConfirmedBefore=duplicateConfirmedStore.inspect('wu-duplicate-confirmed-receipt');
-  const firstConfirmed=duplicateConfirmedStore.reconcileRetry('wu-duplicate-confirmed-receipt',
-    duplicateConfirmedBefore.stateRevision,'effect_confirmed',false,
-    {capabilityRequestId:'cap-already-confirmed',receiptId:'receipt-first'});
-  const duplicateConfirmedAfterFirst=duplicateConfirmedStore.inspect('wu-duplicate-confirmed-receipt');
   const duplicateConfirmedReplay=duplicateConfirmedStore.reconcileRetry('wu-duplicate-confirmed-receipt',
     duplicateConfirmedBefore.stateRevision,'effect_confirmed',false,
     {capabilityRequestId:'cap-already-confirmed',receiptId:'receipt-second'});
   const duplicateConfirmedAfterReplay=duplicateConfirmedStore.inspect('wu-duplicate-confirmed-receipt');
-  tests.push(['confirmed reconciliation rejects duplicate capability receipt without replacing committed receipt',
-    firstConfirmed.ok && !duplicateConfirmedReplay.ok &&
-    duplicateConfirmedReplay.reason==='stale_or_not_expired' &&
-    duplicateConfirmedAfterFirst.state==='succeeded' &&
-    duplicateConfirmedAfterReplay.state==='succeeded' &&
-    duplicateConfirmedAfterReplay.stateRevision===duplicateConfirmedAfterFirst.stateRevision &&
+  tests.push(['confirmed reconciliation rejects an already committed capability receipt without replacing it',
+    duplicateConfirmedCommit.ok && !duplicateConfirmedReplay.ok &&
+    duplicateConfirmedReplay.reason==='duplicate_effect' &&
+    duplicateConfirmedAfterReplay.state==='expired' &&
+    duplicateConfirmedAfterReplay.stateRevision===duplicateConfirmedBefore.stateRevision &&
     duplicateConfirmedAfterReplay.receipts.length===1 &&
     duplicateConfirmedAfterReplay.receipts[0].receiptId==='receipt-first']);
 
