@@ -72,8 +72,14 @@ def _without_inline_code_spans(text: str) -> str:
             while candidate_end < len(text) and text[candidate_end] == "`":
                 candidate_end += 1
             if candidate_end - candidate == run_size:
-                closing_start, closing_end = candidate, candidate_end
-                break
+                slash_count = 0
+                cursor = candidate - 1
+                while cursor >= 0 and text[cursor] == "\\\\":
+                    slash_count += 1
+                    cursor -= 1
+                if slash_count % 2 == 0:
+                    closing_start, closing_end = candidate, candidate_end
+                    break
             search = candidate_end
         if closing_start < 0:
             index = run_end
