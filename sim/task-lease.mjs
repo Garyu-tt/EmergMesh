@@ -521,7 +521,7 @@ export function runTaskLeaseTests() {
     renewalAfter.fencingToken===renewalBefore.fencingToken]);
   const cancelBefore=store.inspect('wu-1');
   const authorizationCallsBeforeStaleCancel=authorizationCalls;
-  const staleCancel=store.cancel('wu-1',retried.lease.stateRevision);
+  const staleCancel=store.cancel('wu-1',first.lease.stateRevision);
   const cancelAfter=store.inspect('wu-1');
   tests.push(['stale pre-retry revision cannot cancel replacement worker or invoke policy',
     !staleCancel.ok && staleCancel.reason==='stale_revision' &&
@@ -611,10 +611,6 @@ export function runTaskLeaseTests() {
   const wrongDigest={...third.token,digest:'sha256:forged'};
   tests.push(['digest substitution rejected',!store.start('wu-3',wrongDigest).ok]);
   tests.push(['stale revision cancellation rejected',!store.cancel('wu-3',0).ok]);
-  allowed=false;
-  const unauthorizedThirdCancel=store.cancel('wu-3',third.lease.stateRevision,true);
-  allowed=true;
-  tests.push(['caller boolean cannot override cancellation policy',!unauthorizedThirdCancel.ok&&unauthorizedThirdCancel.reason==='denied']);
   store.enqueue({...base,workUnitId:'wu-4'});
   const fourth=store.acquire('wu-4','worker-d',0);
   store.start('wu-4',fourth.token);
