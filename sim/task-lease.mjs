@@ -255,8 +255,6 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     if (['succeeded','failed','cancelled','denied'].includes(r.state))
       return {ok:false,reason:'terminal'};
     if (!authorized(r, 'cancel')) return {ok:false,reason:'denied'};
-    if (['succeeded','failed','cancelled','denied'].includes(r.state))
-      return {ok:false,reason:'terminal'};
     r.state='cancelled'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
   }
