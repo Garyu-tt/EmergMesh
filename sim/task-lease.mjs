@@ -1258,5 +1258,27 @@ export function runTaskLeaseTests() {
     retryBeforeDeadlineAfter.deadline===retryBeforeDeadlineRecord.deadline &&
     retryBeforeDeadlineClockCalls===1]);
 
+  let confirmedClockCalls=0;
+  let confirmedNow=500;
+  const confirmedStore=createTaskLeaseStore({clock:()=>{confirmedClockCalls++;return confirmedNow;},leaseMs:10});
+  confirmedStore.enqueue({...base,workUnitId:'wu-confirmed-reconciliation',deadline:700});
+  const confirmedLease=confirmedStore.acquire('wu-confirmed-reconciliation','worker-confirmed',0);
+  const confirmedStart=confirmedStore.start('wu-confirmed-reconciliation',confirmedLease.token);
+  confirmedNow=confirmedStart.lease.expiresAt;
+  const confirmedExpiry=confirmedStore.expire('wu-confirmed-reconciliation');
+  confirmedClockCalls=0;
+  const confirmedBefore=confirmedStore.inspect('wu-confirmed-reconciliation');
+  const confirmedResult=confirmedStore.reconcileRetry('wu-confirmed-reconciliation',
+    confirmedExpiry.lease.stateRevision,'effect_confirmed',false,
+    {capabilityRequestId:'cap-confirmed',receiptId:'receipt-confirmed'});
+  const confirmedAfter=confirmedStore.inspect('wu-confirmed-reconciliation');
+  tests.push(['confirmed effect reconciliation commits one receipt without retry clock or attempt consumption',
+    confirmedResult.ok && confirmedAfter.state==='succeeded' &&
+    confirmedAfter.stateRevision===confirmedBefore.stateRevision+1 &&
+    confirmedAfter.attempt===confirmedBefore.attempt &&
+    confirmedAfter.deadline===confirmedBefore.deadline &&
+    confirmedAfter.receipts.length===1 &&
+    confirmedAfter.receipts[0].receiptId==='receipt-confirmed' && confirmedClockCalls===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
