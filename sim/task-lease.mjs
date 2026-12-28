@@ -705,7 +705,7 @@ export function runTaskLeaseTests() {
   const completionInputClockStarted=completionInputClockStore.start('wu-completion-input-clock',completionInputClockLease.token);
   completionInputClockCalls=0;
   let nonCanonicalRequiredIdsRejected=true;
-  for (const invalidRequiredId of ['cap\\u0000invalid','e\\u0301']) {
+  for (const invalidRequiredId of ['cap\u0000invalid','e\u0301']) {
     const beforeInvalidRequiredId=completionInputClockStore.inspect('wu-completion-input-clock');
     const invalidRequiredIdResult=completionInputClockStore.complete(
       'wu-completion-input-clock',completionInputClockStarted.token,[invalidRequiredId]);
