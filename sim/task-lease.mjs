@@ -1409,5 +1409,30 @@ export function runTaskLeaseTests() {
     revocableReceiptCaseAfter.stateRevision===revocableReceiptCaseBefore.stateRevision &&
     revocableReceiptCaseAfter.receipts.length===0 && revocableReceiptCaseClockCalls===0]);
 
+  let hostileGetClockCalls=0;
+  let hostileGetNow=900;
+  const hostileGetStore=createTaskLeaseStore({clock:()=>{hostileGetClockCalls++;return hostileGetNow;},leaseMs:10});
+  hostileGetStore.enqueue({...base,workUnitId:'wu-hostile-receipt-get',deadline:1200});
+  const hostileGetLease=hostileGetStore.acquire('wu-hostile-receipt-get','worker-hostile-get',0);
+  const hostileGetStart=hostileGetStore.start('wu-hostile-receipt-get',hostileGetLease.token);
+  hostileGetNow=hostileGetStart.lease.expiresAt;
+  hostileGetStore.expire('wu-hostile-receipt-get');
+  hostileGetClockCalls=0;
+  const hostileGetBefore=hostileGetStore.inspect('wu-hostile-receipt-get');
+  const hostileGetReceipt=new Proxy({}, {get(){throw new Error('receipt accessor trap executed');}});
+  let hostileGetThrew=false;
+  let hostileGetResult;
+  try {
+    hostileGetResult=hostileGetStore.reconcileRetry('wu-hostile-receipt-get',
+      hostileGetBefore.stateRevision,'effect_confirmed',false,hostileGetReceipt);
+  } catch { hostileGetThrew=true; }
+  const hostileGetAfter=hostileGetStore.inspect('wu-hostile-receipt-get');
+  tests.push(['confirmed reconciliation rejects hostile receipt accessor without leaking or mutating',
+    !hostileGetThrew && !hostileGetResult.ok &&
+    hostileGetResult.reason==='verified_receipt_required' &&
+    hostileGetAfter.state==='expired' &&
+    hostileGetAfter.stateRevision===hostileGetBefore.stateRevision &&
+    hostileGetAfter.receipts.length===0 && hostileGetClockCalls===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
