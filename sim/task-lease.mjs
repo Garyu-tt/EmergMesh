@@ -1578,30 +1578,30 @@ export function runTaskLeaseTests() {
     nullPrototypeAfter.receipts[0].receiptId==='receipt-null-prototype' &&
     nullPrototypeClockCalls===0]);
 
-  let reentrantNow=100;
-  let reentrantStore;
-  let reentrantCancelResult=null;
-  reentrantStore=createTaskLeaseStore({
-    clock:()=>reentrantNow,
+  let reentrantCompleteNow=100;
+  let reentrantCompleteStore;
+  let reentrantCompleteCancelResult=null;
+  reentrantCompleteStore=createTaskLeaseStore({
+    clock:()=>reentrantCompleteNow,
     leaseMs:10,
     authorize:(record,phase)=>{
       if (phase==='complete')
-        reentrantCancelResult=reentrantStore.cancel(record.workUnitId,record.stateRevision);
+        reentrantCompleteCancelResult=reentrantCompleteStore.cancel(record.workUnitId,record.stateRevision);
       return true;
     }
   });
-  reentrantStore.enqueue({...base,workUnitId:'wu-reentrant-complete',deadline:1200});
-  const reentrantLease=reentrantStore.acquire('wu-reentrant-complete','worker-reentrant',0);
-  const reentrantStart=reentrantStore.start('wu-reentrant-complete',reentrantLease.token);
-  const reentrantBefore=reentrantStore.inspect('wu-reentrant-complete');
-  const reentrantComplete=reentrantStore.complete('wu-reentrant-complete',reentrantStart.token,[]);
-  const reentrantAfter=reentrantStore.inspect('wu-reentrant-complete');
+  reentrantCompleteStore.enqueue({...base,workUnitId:'wu-reentrant-complete',deadline:1200});
+  const reentrantCompleteLease=reentrantCompleteStore.acquire('wu-reentrant-complete','worker-reentrant',0);
+  const reentrantCompleteStart=reentrantCompleteStore.start('wu-reentrant-complete',reentrantCompleteLease.token);
+  const reentrantCompleteBefore=reentrantCompleteStore.inspect('wu-reentrant-complete');
+  const reentrantCompleteResult=reentrantCompleteStore.complete('wu-reentrant-complete',reentrantCompleteStart.token,[]);
+  const reentrantCompleteAfter=reentrantCompleteStore.inspect('wu-reentrant-complete');
   tests.push(['complete does not overwrite reentrant authorization transition',
-    reentrantCancelResult?.ok===true &&
-    reentrantComplete.ok===false && reentrantComplete.reason==='stale_fence' &&
-    reentrantAfter.state==='cancelled' &&
-    reentrantAfter.stateRevision===reentrantBefore.stateRevision+1 &&
-    reentrantAfter.receipts.length===0]);
+    reentrantCompleteCancelResult?.ok===true &&
+    reentrantCompleteResult.ok===false && reentrantCompleteResult.reason==='stale_fence' &&
+    reentrantCompleteAfter.state==='cancelled' &&
+    reentrantCompleteAfter.stateRevision===reentrantCompleteBefore.stateRevision+1 &&
+    reentrantCompleteAfter.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
