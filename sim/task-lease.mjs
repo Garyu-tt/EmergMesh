@@ -730,6 +730,17 @@ export function runTaskLeaseTests() {
     afterCanonicalRequiredIds.stateRevision===beforeCanonicalRequiredIds.stateRevision &&
     afterCanonicalRequiredIds.receipts.length===beforeCanonicalRequiredIds.receipts.length]);
   completionInputClockCalls=0;
+  const oversizedRequiredIdsClockCase=Array(4097).fill('cap-valid');
+  const beforeOversizedRequiredIds=completionInputClockStore.inspect('wu-completion-input-clock');
+  const oversizedRequiredIdsClockCaseResult=completionInputClockStore.complete(
+    'wu-completion-input-clock',completionInputClockStarted.token,oversizedRequiredIdsClockCase);
+  const afterOversizedRequiredIds=completionInputClockStore.inspect('wu-completion-input-clock');
+  tests.push(['complete rejects oversized required ID arrays before clock or mutation',
+    oversizedRequiredIdsClockCaseResult.reason==='invalid_required_effects' &&
+    completionInputClockCalls===0 &&
+    afterOversizedRequiredIds.state===beforeOversizedRequiredIds.state &&
+    afterOversizedRequiredIds.stateRevision===beforeOversizedRequiredIds.stateRevision &&
+    afterOversizedRequiredIds.receipts.length===beforeOversizedRequiredIds.receipts.length]);
   const revokedClockInput=Proxy.revocable(['cap-input-clock'],{});
   revokedClockInput.revoke();
   const beforeClockInput=completionInputClockStore.inspect('wu-completion-input-clock');
@@ -824,9 +835,9 @@ export function runTaskLeaseTests() {
     store.inspect('wu-5').receipts.length===completionBeforeHostileInput.receipts.length]);
 
   const sparseRequiredIds = new Array(1);
-  const oversizedRequiredIds = new Array(4097);
+  const oversizedRequiredIdsOnStore = new Array(4097);
   const sparseRequiredResult = store.complete('wu-5',fifthStart.token,sparseRequiredIds);
-  const oversizedRequiredResult = store.complete('wu-5',fifthStart.token,oversizedRequiredIds);
+  const oversizedRequiredResult = store.complete('wu-5',fifthStart.token,oversizedRequiredIdsOnStore);
   tests.push(['complete rejects sparse and oversized required-effect arrays without mutation',
     sparseRequiredResult.reason==='invalid_required_effects' &&
     oversizedRequiredResult.reason==='invalid_required_effects' &&
