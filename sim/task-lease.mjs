@@ -252,9 +252,15 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
   function cancel(id, expectedRevision) {
     const r=current(id);
     if (r.stateRevision!==expectedRevision) return {ok:false,reason:'stale_revision'};
-    if (['succeeded','failed','cancelled','denied'].includes(r.state))
+    if (['succeeded','failed','cancelled','denied','expired'].includes(r.state))
       return {ok:false,reason:'terminal'};
+    const authorizationRevision = r.stateRevision;
     if (!authorized(r, 'cancel')) return {ok:false,reason:'denied'};
+    // Authorization is injected code and may re-enter the store. Never apply
+    // the outer decision to a record that changed while policy was evaluated.
+    if (r.stateRevision!==authorizationRevision) return {ok:false,reason:'stale_revision'};
+    if (['succeeded','failed','cancelled','denied','expired'].includes(r.state))
+      return {ok:false,reason:'terminal'};
     r.state='cancelled'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
   }
@@ -747,5 +753,43 @@ export function runTaskLeaseTests() {
         afterInvalidIdentity.receipts.length===beforeInvalidIdentity.receipts.length]);
     }
   }
+  let reentrantNow=200;
+  let reentrantStore;
+  reentrantStore=createTaskLeaseStore({
+    clock:()=>reentrantNow, leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='cancel') {
+        reentrantNow=210;
+        reentrantStore.expire('wu-reentrant-cancel');
+      }
+      return true;
+    }
+  });
+  reentrantStore.enqueue({...base,workUnitId:'wu-reentrant-cancel',deadline:300});
+  const reentrantLease=reentrantStore.acquire('wu-reentrant-cancel','worker-reentrant',0);
+  const reentrantStarted=reentrantStore.start('wu-reentrant-cancel',reentrantLease.token);
+  const reentrantCancel=reentrantStore.cancel('wu-reentrant-cancel',reentrantStarted.lease.stateRevision);
+  tests.push(['reentrant cancellation policy cannot overwrite an expiry transition',
+    !reentrantCancel.ok && reentrantCancel.reason==='stale_revision' &&
+    reentrantStore.inspect('wu-reentrant-cancel').state==='expired' &&
+    reentrantStore.inspect('wu-reentrant-cancel').stateRevision===reentrantStarted.lease.stateRevision+1]);
+  let expiredPolicyCalls=0;
+  let expiredNow=300;
+  const expiredStore=createTaskLeaseStore({
+    clock:()=>expiredNow, leaseMs:10,
+    authorize:()=>{expiredPolicyCalls++;return true;}
+  });
+  expiredStore.enqueue({...base,workUnitId:'wu-already-expired',deadline:400});
+  const expiredLease=expiredStore.acquire('wu-already-expired','worker-expired',0);
+  const expiredStarted=expiredStore.start('wu-already-expired',expiredLease.token);
+  expiredNow=310;
+  const expiredTransition=expiredStore.expire('wu-already-expired');
+  const callsBeforeExpiredCancel=expiredPolicyCalls;
+  const alreadyExpiredCancel=expiredStore.cancel('wu-already-expired',expiredTransition.lease.stateRevision);
+  tests.push(['already-expired cancellation is terminal without invoking policy',
+    expiredTransition.ok && !alreadyExpiredCancel.ok && alreadyExpiredCancel.reason==='terminal' &&
+    expiredPolicyCalls===callsBeforeExpiredCancel &&
+    expiredStore.inspect('wu-already-expired').state==='expired' &&
+    expiredStore.inspect('wu-already-expired').stateRevision===expiredStarted.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
