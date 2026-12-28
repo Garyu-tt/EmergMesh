@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +37,50 @@ class MarkdownLinkCheck(unittest.TestCase):
             self.assertEqual(len(errors), 3)
             self.assertEqual(sum("invalid link target" in item for item in errors), 2)
             self.assertIn("missing local target: after.md", errors[-1])
+
+    def test_valid_percent_escapes_decode_once_and_preserve_path_structure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "docs" / "nested"
+            nested.mkdir(parents=True)
+            (nested / "space name.md").write_text("ok", encoding="utf-8")
+            (root / "docs" / "literal%2Fname.md").write_text("ok", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[nested](docs/nested/space%20name.md) "
+                "[literal-percent](docs/literal%252Fname.md) "
+                "[query-fragment](docs/nested/space%20name.md?mode=1#part)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(local_link_errors(root), [])
+
+    def test_percent_encoded_parent_traversal_is_rejected_after_decode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            root = parent / "repo"
+            (root / "docs").mkdir(parents=True)
+            (parent / "outside.md").write_text("outside", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[encoded-escape](docs/%2e%2e/%2e%2e/outside.md)" + chr(10),
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("link escapes repository", errors[0])
+
+    @unittest.skipUnless(os.name == "nt", "backslash is a path separator only on Windows")
+    def test_percent_encoded_windows_separator_cannot_escape_repository(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            root = parent / "repo"
+            (root / "docs").mkdir(parents=True)
+            (parent / "outside.md").write_text("outside", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[encoded-backslash](docs/%2e%2e%5c%2e%2e%5coutside.md)" + chr(10),
+                encoding="utf-8",
+            )
+            errors = local_link_errors(root)
+            self.assertEqual(len(errors), 1)
+            self.assertIn("link escapes repository", errors[0])
 
     def test_malformed_percent_escapes_are_reported_without_stopping_scan(self):
         with tempfile.TemporaryDirectory() as tmp:
