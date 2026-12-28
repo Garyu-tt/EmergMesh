@@ -459,11 +459,11 @@ export function runTaskLeaseTests() {
   tests.push(['transition samples clock once at lease boundary',transitionStarted.ok&&transitionClockCalls===3]);
   const receiptTimes=[100,100,100,109,111];
   let receiptClockCalls=0;
-  const run15ReceiptClockStore=createTaskLeaseStore({clock:()=>receiptTimes[receiptClockCalls++] ?? 111,leaseMs:10});
-  run15ReceiptClockStore.enqueue({...base,workUnitId:'wu-clock-receipt'});
-  const receiptLease=run15ReceiptClockStore.acquire('wu-clock-receipt','worker-receipt',0);
-  const receiptStarted=run15ReceiptClockStore.start('wu-clock-receipt',receiptLease.token);
-  const clockReceipt=run15ReceiptClockStore.commitReceipt('wu-clock-receipt',receiptStarted.token,'cap-clock','receipt-clock');
+  const cycle11UniqueReceiptClockStore=createTaskLeaseStore({clock:()=>receiptTimes[receiptClockCalls++] ?? 111,leaseMs:10});
+  cycle11UniqueReceiptClockStore.enqueue({...base,workUnitId:'wu-clock-receipt'});
+  const receiptLease=cycle11UniqueReceiptClockStore.acquire('wu-clock-receipt','worker-receipt',0);
+  const receiptStarted=cycle11UniqueReceiptClockStore.start('wu-clock-receipt',receiptLease.token);
+  const clockReceipt=cycle11UniqueReceiptClockStore.commitReceipt('wu-clock-receipt',receiptStarted.token,'cap-clock','receipt-clock');
   tests.push(['commitReceipt samples clock once at lease boundary',clockReceipt.ok&&receiptClockCalls===4]);
   let invalidReceiptClockCalls=0;
   let invalidReceiptAuthorizationCalls=0;
@@ -986,33 +986,33 @@ export function runTaskLeaseTests() {
     acquireClockAfter.holderId==='worker-inner' &&
     acquireClockAfter.fencingToken===1 && acquireClockAfter.attempt===1 &&
     acquireClockAfter.stateRevision===1]);
-  let run15ReceiptClockNow=2000;
-  let run15ReceiptClockStore;
-  let run15ExpireFromReceiptClock=false;
-  run15ReceiptClockStore=createTaskLeaseStore({
+  let cycle11UniqueReceiptClockNow=2000;
+  let cycle11UniqueReceiptClockStore;
+  let cycle11UniqueExpireFromReceiptClock=false;
+  cycle11UniqueReceiptClockStore=createTaskLeaseStore({
     clock:()=>{
-      if (run15ExpireFromReceiptClock) {
-        run15ExpireFromReceiptClock=false;
-        const expired=run15ReceiptClockStore.expire('wu-clock-reentrant-receipt');
+      if (cycle11UniqueExpireFromReceiptClock) {
+        cycle11UniqueExpireFromReceiptClock=false;
+        const expired=cycle11UniqueReceiptClockStore.expire('wu-clock-reentrant-receipt');
         if (!expired.ok) throw new Error('clock reentrant receipt expiry failed');
       }
-      return run15ReceiptClockNow;
+      return cycle11UniqueReceiptClockNow;
     },
     leaseMs:10
   });
-  run15ReceiptClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-receipt',deadline:2100});
-  const run15ReceiptClockLease=run15ReceiptClockStore.acquire(
+  cycle11UniqueReceiptClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-receipt',deadline:2100});
+  const cycle11UniqueReceiptClockLease=cycle11UniqueReceiptClockStore.acquire(
     'wu-clock-reentrant-receipt','worker-receipt-clock',0);
-  const run15ReceiptClockStart=run15ReceiptClockStore.start(
-    'wu-clock-reentrant-receipt',run15ReceiptClockLease.token);
-  run15ReceiptClockNow=run15ReceiptClockStart.lease.expiresAt;
-  run15ExpireFromReceiptClock=true;
-  const run15ReceiptClockCommit=run15ReceiptClockStore.commitReceipt(
-    'wu-clock-reentrant-receipt',run15ReceiptClockStart.token,'cap-clock','receipt-clock');
-  const run15ReceiptClockAfter=run15ReceiptClockStore.inspect('wu-clock-reentrant-receipt');
+  const cycle11UniqueReceiptClockStart=cycle11UniqueReceiptClockStore.start(
+    'wu-clock-reentrant-receipt',cycle11UniqueReceiptClockLease.token);
+  cycle11UniqueReceiptClockNow=cycle11UniqueReceiptClockStart.lease.expiresAt;
+  cycle11UniqueExpireFromReceiptClock=true;
+  const cycle11UniqueReceiptClockCommit=cycle11UniqueReceiptClockStore.commitReceipt(
+    'wu-clock-reentrant-receipt',cycle11UniqueReceiptClockStart.token,'cap-clock','receipt-clock');
+  const cycle11UniqueReceiptClockAfter=cycle11UniqueReceiptClockStore.inspect('wu-clock-reentrant-receipt');
   tests.push(['reentrant clock expiry fences outer receipt commit',
-    !run15ReceiptClockCommit.ok && run15ReceiptClockCommit.reason==='stale_fence' &&
-    run15ReceiptClockAfter.state==='expired' && run15ReceiptClockAfter.receipts.length===0 &&
-    run15ReceiptClockAfter.stateRevision===run15ReceiptClockStart.lease.stateRevision+1]);
+    !cycle11UniqueReceiptClockCommit.ok && cycle11UniqueReceiptClockCommit.reason==='stale_fence' &&
+    cycle11UniqueReceiptClockAfter.state==='expired' && cycle11UniqueReceiptClockAfter.receipts.length===0 &&
+    cycle11UniqueReceiptClockAfter.stateRevision===cycle11UniqueReceiptClockStart.lease.stateRevision+1]);
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
