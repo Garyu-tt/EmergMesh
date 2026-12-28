@@ -807,6 +807,28 @@ export function runTaskLeaseTests() {
     expiredPolicyCalls===callsBeforeExpiredCancel &&
     expiredStore.inspect('wu-already-expired').state==='expired' &&
     expiredStore.inspect('wu-already-expired').stateRevision===expiredStarted.lease.stateRevision+1]);
+  let acquireReentrantStore;
+  let acquireReentrantCalls=0;
+  acquireReentrantStore=createTaskLeaseStore({
+    clock:()=>550, leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='acquire' && acquireReentrantCalls++===0) {
+        const nested=acquireReentrantStore.acquire('wu-reentrant-acquire','worker-inner',0);
+        if (!nested.ok) throw new Error('reentrant acquire failed');
+        return false;
+      }
+      return true;
+    }
+  });
+  acquireReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-acquire',deadline:700});
+  const acquireReentrantOuter=acquireReentrantStore.acquire(
+    'wu-reentrant-acquire','worker-outer',0);
+  const acquireReentrantAfter=acquireReentrantStore.inspect('wu-reentrant-acquire');
+  tests.push(['reentrant acquire denial cannot overwrite an inner successful lease',
+    !acquireReentrantOuter.ok && acquireReentrantOuter.reason==='stale_revision' &&
+    acquireReentrantAfter.state==='leased' &&
+    acquireReentrantAfter.holderId==='worker-inner' &&
+    acquireReentrantAfter.attempt===1 && acquireReentrantAfter.stateRevision===1]);
   let transitionReentrantNow=600;
   let transitionReentrantStore;
   transitionReentrantStore=createTaskLeaseStore({
