@@ -47,7 +47,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             (root / "README.md").write_text(
                 "[nested](docs/nested/space%20name.md) "
                 "[literal-percent](docs/literal%252Fname.md) "
-                "[query-fragment](docs/nested/space%20name.md?mode=1#part)\\n",
+                "[query-fragment](docs/nested/space%20name.md?mode=1#part)\n",
                 encoding="utf-8",
             )
             self.assertEqual(local_link_errors(root), [])
