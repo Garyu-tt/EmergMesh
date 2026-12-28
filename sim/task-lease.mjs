@@ -709,6 +709,19 @@ export function runTaskLeaseTests() {
     prototypeTrapAfter.state===prototypeTrapBefore.state &&
     prototypeTrapAfter.stateRevision===prototypeTrapBefore.stateRevision &&
     prototypeTrapAfter.receipts.length===prototypeTrapBefore.receipts.length]);
+  const duplicateKeysBefore=completionInputClockStore.inspect('wu-completion-input-clock');
+  const duplicateKeysInput=new Proxy(['cap-input-clock'], {
+    ownKeys(){ return ['0','0','length']; }
+  });
+  const duplicateKeysResult=completionInputClockStore.complete(
+    'wu-completion-input-clock',completionInputClockStarted.token,duplicateKeysInput);
+  const duplicateKeysAfter=completionInputClockStore.inspect('wu-completion-input-clock');
+  tests.push(['complete rejects duplicate required-effect Proxy keys before clock or mutation',
+    duplicateKeysResult.reason==='invalid_required_effects' &&
+    completionInputClockCalls===0 &&
+    duplicateKeysAfter.state===duplicateKeysBefore.state &&
+    duplicateKeysAfter.stateRevision===duplicateKeysBefore.stateRevision &&
+    duplicateKeysAfter.receipts.length===duplicateKeysBefore.receipts.length]);
 
 
   const completionBeforeHostileInput=store.inspect('wu-5');
