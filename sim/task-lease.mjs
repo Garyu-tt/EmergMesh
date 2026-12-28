@@ -788,6 +788,29 @@ export function runTaskLeaseTests() {
   tests.push(['revoked reconciliation receipt Proxy fails closed without mutation',
     !revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required'&&
     store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
+  const symbolReceipt={capabilityRequestId:'cap-symbol',receiptId:'receipt-symbol'};
+  Object.defineProperty(symbolReceipt,Symbol('unexpected'),{enumerable:true,value:'extra'});
+  const symbolReceiptBefore=store.inspect('wu-reconcile-accessor');
+  const symbolReceiptResult=store.reconcileRetry('wu-reconcile-accessor',
+    symbolReceiptBefore.stateRevision,'effect_confirmed',false,symbolReceipt);
+  const symbolReceiptAfter=store.inspect('wu-reconcile-accessor');
+  tests.push(['reconciliation rejects receipt with an extra symbol key without mutation',
+    !symbolReceiptResult.ok&&symbolReceiptResult.reason==='verified_receipt_required'&&
+    symbolReceiptAfter.state===symbolReceiptBefore.state&&
+    symbolReceiptAfter.stateRevision===symbolReceiptBefore.stateRevision&&
+    symbolReceiptAfter.receipts.length===symbolReceiptBefore.receipts.length]);
+  const duplicateReceiptKeys=new Proxy(
+    {capabilityRequestId:'cap-duplicate-keys',receiptId:'receipt-duplicate-keys'},
+    {ownKeys(){return ['capabilityRequestId','capabilityRequestId','receiptId'];}});
+  const duplicateReceiptBefore=store.inspect('wu-reconcile-accessor');
+  const duplicateReceiptResult=store.reconcileRetry('wu-reconcile-accessor',
+    duplicateReceiptBefore.stateRevision,'effect_confirmed',false,duplicateReceiptKeys);
+  const duplicateReceiptAfter=store.inspect('wu-reconcile-accessor');
+  tests.push(['reconciliation rejects duplicate receipt Proxy keys without mutation',
+    !duplicateReceiptResult.ok&&duplicateReceiptResult.reason==='verified_receipt_required'&&
+    duplicateReceiptAfter.state===duplicateReceiptBefore.state&&
+    duplicateReceiptAfter.stateRevision===duplicateReceiptBefore.stateRevision&&
+    duplicateReceiptAfter.receipts.length===duplicateReceiptBefore.receipts.length]);
   for (const invalidId of [' cap-control', 'cap-control ', 'cap\u0085control', 'cap\u009fcontrol', 'cap\u0007control', 'cap\u200bcontrol', 'cap\u202econtrol']) {
     for (const field of ['capabilityRequestId', 'receiptId']) {
       const invalidReceipt = {capabilityRequestId:'cap-valid',receiptId:'receipt-valid'};
