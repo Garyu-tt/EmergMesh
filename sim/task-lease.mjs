@@ -725,6 +725,20 @@ export function runTaskLeaseTests() {
 
 
   const completionBeforeHostileInput=store.inspect('wu-5');
+  let requiredEffectGetterCalled=false;
+  const accessorRequiredIds=['cap-5'];
+  Object.defineProperty(accessorRequiredIds,'0',{
+    configurable:true, enumerable:true,
+    get(){ requiredEffectGetterCalled=true; throw new Error('required-effect getter executed'); }
+  });
+  const accessorRequiredResult=store.complete('wu-5',fifthStart.token,accessorRequiredIds);
+  const completionAfterAccessorInput=store.inspect('wu-5');
+  tests.push(['complete rejects accessor-backed required-effect entries without invoking getter or mutating lease',
+    accessorRequiredResult.reason==='invalid_required_effects' &&
+    !requiredEffectGetterCalled &&
+    completionAfterAccessorInput.state===completionBeforeHostileInput.state &&
+    completionAfterAccessorInput.stateRevision===completionBeforeHostileInput.stateRevision &&
+    completionAfterAccessorInput.receipts.length===completionBeforeHostileInput.receipts.length]);
   const revokedRequiredPair=Proxy.revocable(['cap-5'], {});
   revokedRequiredPair.revoke();
   const revokedRequiredResult=store.complete('wu-5',fifthStart.token,revokedRequiredPair.proxy);
