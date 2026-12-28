@@ -1382,5 +1382,37 @@ export function runTaskLeaseTests() {
     hostileDescriptorAfter.stateRevision===hostileDescriptorBefore.stateRevision &&
     hostileDescriptorAfter.receipts.length===0 && hostileDescriptorClockCalls===0]);
 
+
+  let hostileAccessorClockCalls=0;
+  let hostileAccessorNow=900;
+  const hostileAccessorStore=createTaskLeaseStore({clock:()=>{hostileAccessorClockCalls++;return hostileAccessorNow;},leaseMs:10});
+  hostileAccessorStore.enqueue({...base,workUnitId:'wu-hostile-receipt-accessor',deadline:1200});
+  const hostileAccessorLease=hostileAccessorStore.acquire('wu-hostile-receipt-accessor','worker-hostile-accessor',0);
+  const hostileAccessorStart=hostileAccessorStore.start('wu-hostile-receipt-accessor',hostileAccessorLease.token);
+  hostileAccessorNow=hostileAccessorStart.lease.expiresAt;
+  hostileAccessorStore.expire('wu-hostile-receipt-accessor');
+  hostileAccessorClockCalls=0;
+  const hostileAccessorBefore=hostileAccessorStore.inspect('wu-hostile-receipt-accessor');
+  let hostileAccessorGetterCalls=0;
+  const hostileAccessorReceipt={capabilityRequestId:'cap-accessor',get receiptId(){
+    hostileAccessorGetterCalls++;
+    throw new Error('receipt accessor must not execute');
+  }};
+  let hostileAccessorThrew=false;
+  let hostileAccessorResult;
+  try {
+    hostileAccessorResult=hostileAccessorStore.reconcileRetry('wu-hostile-receipt-accessor',
+      hostileAccessorBefore.stateRevision,'effect_confirmed',false,hostileAccessorReceipt);
+  } catch {
+    hostileAccessorThrew=true;
+  }
+  const hostileAccessorAfter=hostileAccessorStore.inspect('wu-hostile-receipt-accessor');
+  tests.push(['confirmed reconciliation rejects receipt accessors without invoking getters or mutating',
+    !hostileAccessorThrew && !hostileAccessorResult.ok &&
+    hostileAccessorResult.reason==='verified_receipt_required' &&
+    hostileAccessorGetterCalls===0 && hostileAccessorAfter.state==='expired' &&
+    hostileAccessorAfter.stateRevision===hostileAccessorBefore.stateRevision &&
+    hostileAccessorAfter.receipts.length===0 && hostileAccessorClockCalls===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
