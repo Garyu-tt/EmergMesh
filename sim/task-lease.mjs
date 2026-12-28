@@ -1240,9 +1240,11 @@ export function runTaskLeaseTests() {
   const retryBeforeDeadlineResult=retryBeforeDeadlineStore.reconcileRetry(
     'wu-retry-before-deadline',retryBeforeDeadlineRecord.stateRevision,'no_effect',true);
   const retryBeforeDeadlineAfter=retryBeforeDeadlineStore.inspect('wu-retry-before-deadline');
-  tests.push(['retry immediately before deadline remains retryable',
+  tests.push(['retry immediately before deadline remains retryable without consuming an attempt',
     retryBeforeDeadlineResult.ok && retryBeforeDeadlineAfter.state==='retry_wait' &&
     retryBeforeDeadlineAfter.stateRevision===retryBeforeDeadlineRecord.stateRevision+1 &&
+    retryBeforeDeadlineAfter.attempt===retryBeforeDeadlineRecord.attempt &&
+    retryBeforeDeadlineAfter.deadline===retryBeforeDeadlineRecord.deadline &&
     retryBeforeDeadlineClockCalls===1]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
