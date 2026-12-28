@@ -1353,5 +1353,117 @@ export function runTaskLeaseTests() {
     hostilePrototypeAfter.stateRevision===hostilePrototypeBefore.stateRevision &&
     hostilePrototypeAfter.receipts.length===0 && hostilePrototypeClockCalls===0]);
 
+  let hostileDescriptorClockCalls=0;
+  let hostileDescriptorNow=900;
+  const hostileDescriptorStore=createTaskLeaseStore({clock:()=>{hostileDescriptorClockCalls++;return hostileDescriptorNow;},leaseMs:10});
+  hostileDescriptorStore.enqueue({...base,workUnitId:'wu-hostile-receipt-descriptor',deadline:1200});
+  const hostileDescriptorLease=hostileDescriptorStore.acquire('wu-hostile-receipt-descriptor','worker-hostile-descriptor',0);
+  const hostileDescriptorStart=hostileDescriptorStore.start('wu-hostile-receipt-descriptor',hostileDescriptorLease.token);
+  hostileDescriptorNow=hostileDescriptorStart.lease.expiresAt;
+  hostileDescriptorStore.expire('wu-hostile-receipt-descriptor');
+  hostileDescriptorClockCalls=0;
+  const hostileDescriptorBefore=hostileDescriptorStore.inspect('wu-hostile-receipt-descriptor');
+  const hostileDescriptorReceipt=new Proxy({capabilityRequestId:'cap-descriptor',receiptId:'receipt-descriptor'},{
+    getOwnPropertyDescriptor(){throw new Error('receipt descriptor trap executed');}
+  });
+  let hostileDescriptorThrew=false;
+  let hostileDescriptorResult;
+  try {
+    hostileDescriptorResult=hostileDescriptorStore.reconcileRetry('wu-hostile-receipt-descriptor',
+      hostileDescriptorBefore.stateRevision,'effect_confirmed',false,hostileDescriptorReceipt);
+  } catch {
+    hostileDescriptorThrew=true;
+  }
+  const hostileDescriptorAfter=hostileDescriptorStore.inspect('wu-hostile-receipt-descriptor');
+  tests.push(['confirmed reconciliation rejects hostile receipt descriptor trap without leaking or mutating',
+    !hostileDescriptorThrew && !hostileDescriptorResult.ok &&
+    hostileDescriptorResult.reason==='verified_receipt_required' &&
+    hostileDescriptorAfter.state==='expired' &&
+    hostileDescriptorAfter.stateRevision===hostileDescriptorBefore.stateRevision &&
+    hostileDescriptorAfter.receipts.length===0 && hostileDescriptorClockCalls===0]);
+
+
+  let revokedProxyReceiptClockCalls=0;
+  let revokedProxyReceiptNow=900;
+  const revokedProxyReceiptStore=createTaskLeaseStore({clock:()=>{revokedProxyReceiptClockCalls++;return revokedProxyReceiptNow;},leaseMs:10});
+  revokedProxyReceiptStore.enqueue({...base,workUnitId:'wu-revoked-receipt-proxy',deadline:1200});
+  const revokedProxyReceiptLease=revokedProxyReceiptStore.acquire('wu-revoked-receipt-proxy','worker-revoked-proxy',0);
+  const revokedProxyReceiptStart=revokedProxyReceiptStore.start('wu-revoked-receipt-proxy',revokedProxyReceiptLease.token);
+  revokedProxyReceiptNow=revokedProxyReceiptStart.lease.expiresAt;
+  revokedProxyReceiptStore.expire('wu-revoked-receipt-proxy');
+  revokedProxyReceiptClockCalls=0;
+  const revokedProxyReceiptBefore=revokedProxyReceiptStore.inspect('wu-revoked-receipt-proxy');
+  const revocableReceipt=Proxy.revocable({capabilityRequestId:'cap-revoked',receiptId:'receipt-revoked'},{});
+  revocableReceipt.revoke();
+  let revokedProxyReceiptThrew=false;
+  let revokedProxyReceiptResult;
+  try {
+    revokedProxyReceiptResult=revokedProxyReceiptStore.reconcileRetry('wu-revoked-receipt-proxy',
+      revokedProxyReceiptBefore.stateRevision,'effect_confirmed',false,revocableReceipt.proxy);
+  } catch {
+    revokedProxyReceiptThrew=true;
+  }
+  const revokedProxyReceiptAfter=revokedProxyReceiptStore.inspect('wu-revoked-receipt-proxy');
+  tests.push(['confirmed reconciliation rejects revoked receipt proxies without leaking or mutating',
+    !revokedProxyReceiptThrew && !revokedProxyReceiptResult.ok &&
+    revokedProxyReceiptResult.reason==='verified_receipt_required' &&
+    revokedProxyReceiptAfter.state==='expired' &&
+    revokedProxyReceiptAfter.stateRevision===revokedProxyReceiptBefore.stateRevision &&
+    revokedProxyReceiptAfter.receipts.length===0 && revokedProxyReceiptClockCalls===0]);
+
+  let hostileAccessorClockCalls=0;
+  let hostileAccessorNow=900;
+  const hostileAccessorStore=createTaskLeaseStore({clock:()=>{hostileAccessorClockCalls++;return hostileAccessorNow;},leaseMs:10});
+  hostileAccessorStore.enqueue({...base,workUnitId:'wu-hostile-receipt-accessor',deadline:1200});
+  const hostileAccessorLease=hostileAccessorStore.acquire('wu-hostile-receipt-accessor','worker-hostile-accessor',0);
+  const hostileAccessorStart=hostileAccessorStore.start('wu-hostile-receipt-accessor',hostileAccessorLease.token);
+  hostileAccessorNow=hostileAccessorStart.lease.expiresAt;
+  hostileAccessorStore.expire('wu-hostile-receipt-accessor');
+  hostileAccessorClockCalls=0;
+  const hostileAccessorBefore=hostileAccessorStore.inspect('wu-hostile-receipt-accessor');
+  let hostileAccessorGetterCalls=0;
+  const hostileAccessorReceipt={capabilityRequestId:'cap-accessor',get receiptId(){
+    hostileAccessorGetterCalls++;
+    throw new Error('receipt accessor must not execute');
+  }};
+  let hostileAccessorThrew=false;
+  let hostileAccessorResult;
+  try {
+    hostileAccessorResult=hostileAccessorStore.reconcileRetry('wu-hostile-receipt-accessor',
+      hostileAccessorBefore.stateRevision,'effect_confirmed',false,hostileAccessorReceipt);
+  } catch {
+    hostileAccessorThrew=true;
+  }
+  const hostileAccessorAfter=hostileAccessorStore.inspect('wu-hostile-receipt-accessor');
+  tests.push(['confirmed reconciliation rejects receipt accessors without invoking getters or mutating',
+    !hostileAccessorThrew && !hostileAccessorResult.ok &&
+    hostileAccessorResult.reason==='verified_receipt_required' &&
+    hostileAccessorGetterCalls===0 && hostileAccessorAfter.state==='expired' &&
+    hostileAccessorAfter.stateRevision===hostileAccessorBefore.stateRevision &&
+    hostileAccessorAfter.receipts.length===0 && hostileAccessorClockCalls===0]);
+
+  let nullPrototypeClockCalls=0;
+  let nullPrototypeNow=900;
+  const nullPrototypeStore=createTaskLeaseStore({clock:()=>{nullPrototypeClockCalls++;return nullPrototypeNow;},leaseMs:10});
+  nullPrototypeStore.enqueue({...base,workUnitId:'wu-null-prototype-receipt',deadline:1200});
+  const nullPrototypeLease=nullPrototypeStore.acquire('wu-null-prototype-receipt','worker-null-prototype',0);
+  const nullPrototypeStart=nullPrototypeStore.start('wu-null-prototype-receipt',nullPrototypeLease.token);
+  nullPrototypeNow=nullPrototypeStart.lease.expiresAt;
+  nullPrototypeStore.expire('wu-null-prototype-receipt');
+  nullPrototypeClockCalls=0;
+  const nullPrototypeBefore=nullPrototypeStore.inspect('wu-null-prototype-receipt');
+  const nullPrototypeReceipt=Object.assign(Object.create(null),{
+    capabilityRequestId:'cap-null-prototype',receiptId:'receipt-null-prototype'
+  });
+  const nullPrototypeResult=nullPrototypeStore.reconcileRetry('wu-null-prototype-receipt',
+    nullPrototypeBefore.stateRevision,'effect_confirmed',false,nullPrototypeReceipt);
+  const nullPrototypeAfter=nullPrototypeStore.inspect('wu-null-prototype-receipt');
+  tests.push(['confirmed reconciliation accepts safe null-prototype data receipt',
+    nullPrototypeResult.ok && nullPrototypeAfter.state==='succeeded' &&
+    nullPrototypeAfter.stateRevision===nullPrototypeBefore.stateRevision+1 &&
+    nullPrototypeAfter.receipts.length===1 &&
+    nullPrototypeAfter.receipts[0].receiptId==='receipt-null-prototype' &&
+    nullPrototypeClockCalls===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
