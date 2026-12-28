@@ -448,10 +448,10 @@ export function runTaskLeaseTests() {
     afterRevokedRenew.expiresAt===beforeRevokedRenew.expiresAt]);
   const transitionTimes=[100,100,109,111];
   let transitionClockCalls=0;
-  const transitionClockStore=createTaskLeaseStore({clock:()=>transitionTimes[transitionClockCalls++] ?? 111,leaseMs:10});
-  transitionClockStore.enqueue({...base,workUnitId:'wu-clock-transition'});
-  const transitionLease=transitionClockStore.acquire('wu-clock-transition','worker-clock',0);
-  const transitionStarted=transitionClockStore.start('wu-clock-transition',transitionLease.token);
+  const startClockReentrantStore=createTaskLeaseStore({clock:()=>transitionTimes[transitionClockCalls++] ?? 111,leaseMs:10});
+  startClockReentrantStore.enqueue({...base,workUnitId:'wu-clock-transition'});
+  const transitionLease=startClockReentrantStore.acquire('wu-clock-transition','worker-clock',0);
+  const transitionStarted=startClockReentrantStore.start('wu-clock-transition',transitionLease.token);
   tests.push(['transition samples clock once at lease boundary',transitionStarted.ok&&transitionClockCalls===3]);
   const receiptTimes=[100,100,100,109,111];
   let receiptClockCalls=0;
@@ -956,28 +956,28 @@ export function runTaskLeaseTests() {
     !clockReentrantRenew.ok && clockReentrantRenew.reason==='stale_fence' &&
     clockReentrantAfter.state==='expired' &&
     clockReentrantAfter.stateRevision===clockReentrantStart.lease.stateRevision+1]);
-  let transitionClockNow=1000;
-  let transitionClockStore;
-  let transitionReenterFromClock=false;
-  transitionClockStore=createTaskLeaseStore({
+  let startClockReentrantNow=1000;
+  let startClockReentrantStore;
+  let startReenterFromClock=false;
+  startClockReentrantStore=createTaskLeaseStore({
     clock:()=>{
-      if (transitionReenterFromClock) {
-        transitionReenterFromClock=false;
-        transitionClockNow=1010;
-        const nested=transitionClockStore.expire('wu-clock-reentrant-start');
+      if (startReenterFromClock) {
+        startReenterFromClock=false;
+        startClockReentrantNow=1010;
+        const nested=startClockReentrantStore.expire('wu-clock-reentrant-start');
         if (!nested.ok) throw new Error('clock reentrant transition expiry failed');
       }
-      return transitionClockNow;
+      return startClockReentrantNow;
     },
     leaseMs:10
   });
-  transitionClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-start',deadline:1200});
-  const transitionClockLease=transitionClockStore.acquire(
+  startClockReentrantStore.enqueue({...base,workUnitId:'wu-clock-reentrant-start',deadline:1200});
+  const transitionClockLease=startClockReentrantStore.acquire(
     'wu-clock-reentrant-start','worker-clock-reentrant-start',0);
-  transitionReenterFromClock=true;
-  const transitionClockStart=transitionClockStore.start(
+  startReenterFromClock=true;
+  const transitionClockStart=startClockReentrantStore.start(
     'wu-clock-reentrant-start',transitionClockLease.token);
-  const transitionClockAfter=transitionClockStore.inspect('wu-clock-reentrant-start');
+  const transitionClockAfter=startClockReentrantStore.inspect('wu-clock-reentrant-start');
   tests.push(['reentrant clock expiry fences outer start transition',
     !transitionClockStart.ok && transitionClockStart.reason==='stale_fence' &&
     transitionClockAfter.state==='expired' &&
