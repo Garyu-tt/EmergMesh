@@ -258,7 +258,9 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
     const requiredIds = ownStringArray(requiredCapabilityRequestIds);
     if (!requiredIds) return {ok:false,reason:'invalid_required_effects'};
+    const clockRevision = r.stateRevision;
     const now = readNow();
+    if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
     const authorizationRevision = r.stateRevision;
