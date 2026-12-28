@@ -191,7 +191,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
     const canonicalId = value => typeof value === 'string' && value.length > 0 &&
-      value === value.trim() && !/[\\p{Cc}\\p{Cf}]/u.test(value);
+      value === value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value);
     if (!canonicalId(capabilityRequestId) || !canonicalId(receiptId))
       return {ok:false,reason:'invalid_receipt'};
     const now = readNow();
