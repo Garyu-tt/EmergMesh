@@ -2431,5 +2431,20 @@ export function runTaskLeaseTests() {
     malformedReceiptAfter.stateRevision===malformedReceiptBefore.stateRevision &&
     malformedReceiptAfter.receipts.length===0]);
 
+  const revokedMalformedReceiptPair=Proxy.revocable({capabilityRequestId:'cap-revoked-malformed',receiptId:'receipt-revoked-malformed'},{});
+  revokedMalformedReceiptPair.revoke();
+  const revokedMalformedCallsBefore=malformedReceiptAuthorizationCalls;
+  const revokedMalformedResult=malformedReceiptStore.reconcileRetry(
+    'wu-malformed-reconcile-receipt',malformedReceiptBefore.stateRevision,
+    'effect_confirmed',false,revokedMalformedReceiptPair.proxy);
+  const revokedMalformedAfter=malformedReceiptStore.inspect('wu-malformed-reconcile-receipt');
+  tests.push(['reconciliation rejects revoked receipt Proxy after expiry without authorization or mutation',
+    revokedMalformedResult.ok===false &&
+    revokedMalformedResult.reason==='verified_receipt_required' &&
+    malformedReceiptAuthorizationCalls===revokedMalformedCallsBefore &&
+    revokedMalformedAfter.state==='expired' &&
+    revokedMalformedAfter.stateRevision===malformedReceiptBefore.stateRevision &&
+    revokedMalformedAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
