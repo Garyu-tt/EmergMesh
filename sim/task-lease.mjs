@@ -2213,5 +2213,44 @@ export function runTaskLeaseTests() {
     expireReentrantRenewFenceAfter.stateRevision===expireReentrantRenewFenceBefore.stateRevision+1 &&
     expireReentrantRenewFenceAfter.receipts.length===0]);
 
+
+  let reentrantReconcileNow=2200;
+  let reentrantReconcileStore;
+  let reentrantReconcileNested=null;
+  let reentrantReconcileOnce=false;
+  reentrantReconcileStore=createTaskLeaseStore({
+    clock:()=>reentrantReconcileNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile' && reentrantReconcileOnce) {
+        reentrantReconcileOnce=false;
+        reentrantReconcileNested=reentrantReconcileStore.reconcileRetry(
+          'wu-reconcile-reentrant',3,'no_effect',false);
+      }
+      return true;
+    }
+  });
+  reentrantReconcileStore.enqueue({...base,workUnitId:'wu-reconcile-reentrant',deadline:2500});
+  const reentrantReconcileLease=reentrantReconcileStore.acquire(
+    'wu-reconcile-reentrant','worker-reconcile-reentrant',0);
+  const reentrantReconcileStart=reentrantReconcileStore.start(
+    'wu-reconcile-reentrant',reentrantReconcileLease.token);
+  reentrantReconcileNow= reentrantReconcileStart.lease.expiresAt;
+  const reentrantReconcileExpire=reentrantReconcileStore.expire('wu-reconcile-reentrant');
+  const reentrantReconcileBefore=reentrantReconcileStore.inspect('wu-reconcile-reentrant');
+  reentrantReconcileOnce=true;
+  const reentrantReconcileOuter=reentrantReconcileStore.reconcileRetry(
+    'wu-reconcile-reentrant',reentrantReconcileBefore.stateRevision,'no_effect',true);
+  const reentrantReconcileAfter=reentrantReconcileStore.inspect('wu-reconcile-reentrant');
+  tests.push(['reentrant reconciliation fences the outer policy decision',
+    reentrantReconcileStart.ok===true && reentrantReconcileExpire.ok===true &&
+    reentrantReconcileNested?.ok===false &&
+    reentrantReconcileNested.reason==='retry_not_permitted' &&
+    reentrantReconcileOuter.ok===false &&
+    reentrantReconcileOuter.reason==='stale_or_not_expired' &&
+    reentrantReconcileAfter.state==='failed' &&
+    reentrantReconcileAfter.stateRevision===reentrantReconcileBefore.stateRevision+1 &&
+    reentrantReconcileAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
