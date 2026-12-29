@@ -1760,5 +1760,31 @@ export function runTaskLeaseTests() {
     throwingEffectAfter.stateRevision===throwingEffectBefore.stateRevision+1 &&
     throwingEffectAfter.receipts.length===0]);
 
+  let reentrantEffectNow=700;
+  let reentrantEffectStore;
+  let reentrantEffectCancel=null;
+  reentrantEffectStore=createTaskLeaseStore({
+    clock:()=>reentrantEffectNow,
+    leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='effect')
+        reentrantEffectCancel=reentrantEffectStore.cancel(record.workUnitId,record.stateRevision);
+      return true;
+    }
+  });
+  reentrantEffectStore.enqueue({...base,workUnitId:'wu-effect-reentrant-cancel',deadline:1200});
+  const reentrantEffectLease=reentrantEffectStore.acquire('wu-effect-reentrant-cancel','worker-effect-reentrant',0);
+  const reentrantEffectStart=reentrantEffectStore.start('wu-effect-reentrant-cancel',reentrantEffectLease.token);
+  const reentrantEffectBefore=reentrantEffectStore.inspect('wu-effect-reentrant-cancel');
+  const reentrantEffectCommit=reentrantEffectStore.commitReceipt('wu-effect-reentrant-cancel',
+    reentrantEffectStart.token,'cap-effect-reentrant','receipt-effect-reentrant');
+  const reentrantEffectAfter=reentrantEffectStore.inspect('wu-effect-reentrant-cancel');
+  tests.push(['reentrant cancellation fences effect receipt commit',
+    reentrantEffectCancel?.ok===true &&
+    reentrantEffectCommit.ok===false && reentrantEffectCommit.reason==='stale_fence' &&
+    reentrantEffectAfter.state==='cancelled' &&
+    reentrantEffectAfter.stateRevision===reentrantEffectBefore.stateRevision+1 &&
+    reentrantEffectAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
