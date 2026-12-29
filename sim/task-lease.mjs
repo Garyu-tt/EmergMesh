@@ -1961,5 +1961,40 @@ export function runTaskLeaseTests() {
     reconcileDeniedAfter.attempt===reconcileDeniedBefore.attempt &&
     reconcileDeniedAfter.receipts.length===0]);
 
+  let confirmedReconcileStore;
+  let confirmedReconcileNestedCancel=null;
+  let confirmedReconcileNestedStarted=false;
+  confirmedReconcileStore=createTaskLeaseStore({
+    clock:()=>32000,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile' && !confirmedReconcileNestedStarted) {
+        confirmedReconcileNestedStarted=true;
+        const before=confirmedReconcileStore.inspect('wu-confirmed-reconcile-reentrant');
+        confirmedReconcileNestedCancel=confirmedReconcileStore.cancel(
+          'wu-confirmed-reconcile-reentrant',before.stateRevision,true);
+      }
+      return true;
+    }
+  });
+  confirmedReconcileStore.enqueue({...base,workUnitId:'wu-confirmed-reconcile-reentrant',deadline:32200});
+  const confirmedReconcileLease=confirmedReconcileStore.acquire(
+    'wu-confirmed-reconcile-reentrant','worker-confirmed-reconcile',0);
+  const confirmedReconcileStart=confirmedReconcileStore.start(
+    'wu-confirmed-reconcile-reentrant',confirmedReconcileLease.token);
+  const confirmedReconcileExpired=confirmedReconcileStore.expire('wu-confirmed-reconcile-reentrant');
+  const confirmedReconcileBefore=confirmedReconcileStore.inspect('wu-confirmed-reconcile-reentrant');
+  const confirmedReconcileOuter=confirmedReconcileStore.reconcileRetry(
+    'wu-confirmed-reconcile-reentrant',confirmedReconcileBefore.stateRevision,
+    'effect_confirmed',false,{capabilityRequestId:'cap-reentrant-confirmed',receiptId:'receipt-reentrant-confirmed'});
+  const confirmedReconcileAfter=confirmedReconcileStore.inspect('wu-confirmed-reconcile-reentrant');
+  tests.push(['reentrant cancel fences confirmed-effect reconciliation before receipt commit',
+    confirmedReconcileStart.ok && confirmedReconcileExpired.ok &&
+    confirmedReconcileNestedCancel?.ok===true && !confirmedReconcileOuter.ok &&
+    confirmedReconcileOuter.reason==='stale_or_not_expired' &&
+    confirmedReconcileAfter.state==='cancelled' &&
+    confirmedReconcileAfter.stateRevision===confirmedReconcileBefore.stateRevision+1 &&
+    confirmedReconcileAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
