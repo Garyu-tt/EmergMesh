@@ -2192,5 +2192,42 @@ export function runTaskLeaseTests() {
     expireLeasedRenewAfter.stateRevision===expireLeasedRenewBefore.stateRevision+1 &&
     expireLeasedRenewAfter.receipts.length===0]);
 
+
+  let expireLeasedCancelNow=1950;
+  let expireLeasedCancelStore;
+  let expireLeasedCancelOnce=false;
+  let expireLeasedCancelResult=null;
+  expireLeasedCancelStore=createTaskLeaseStore({
+    clock:()=>{
+      if (expireLeasedCancelOnce) {
+        expireLeasedCancelOnce=false;
+        expireLeasedCancelResult=expireLeasedCancelStore.cancel(
+          'wu-expire-leased-reentrant-cancel',expireLeasedCancelRevision);
+      }
+      return expireLeasedCancelNow;
+    },
+    leaseMs:10
+  });
+  expireLeasedCancelStore.enqueue({...base,workUnitId:'wu-expire-leased-reentrant-cancel',deadline:2100});
+  const expireLeasedCancelLease=expireLeasedCancelStore.acquire(
+    'wu-expire-leased-reentrant-cancel','worker-expire-leased-reentrant-cancel',0);
+  const expireLeasedCancelBefore=expireLeasedCancelStore.inspect(
+    'wu-expire-leased-reentrant-cancel');
+  const expireLeasedCancelRevision=expireLeasedCancelBefore.stateRevision;
+  expireLeasedCancelOnce=true;
+  const expireLeasedCancelExpire=expireLeasedCancelStore.expire(
+    'wu-expire-leased-reentrant-cancel');
+  const expireLeasedCancelAfter=expireLeasedCancelStore.inspect(
+    'wu-expire-leased-reentrant-cancel');
+  tests.push(['reentrant cancellation fences expiry before start and preserves the cancelled lease',
+    expireLeasedCancelLease.ok===true &&
+    expireLeasedCancelBefore.state==='leased' &&
+    expireLeasedCancelResult?.ok===true &&
+    expireLeasedCancelExpire.ok===false &&
+    expireLeasedCancelExpire.reason==='stale_revision' &&
+    expireLeasedCancelAfter.state==='cancelled' &&
+    expireLeasedCancelAfter.stateRevision===expireLeasedCancelBefore.stateRevision+1 &&
+    expireLeasedCancelAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
