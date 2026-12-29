@@ -1688,5 +1688,32 @@ export function runTaskLeaseTests() {
     deniedRenewAfter.stateRevision===deniedRenewBefore.stateRevision+1 &&
     deniedRenewAfter.receipts.length===0]);
 
+  let throwingReentrantNow=400;
+  let throwingReentrantStore;
+  let throwingReentrantCancel=null;
+  throwingReentrantStore=createTaskLeaseStore({
+    clock:()=>throwingReentrantNow,
+    leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='complete') {
+        throwingReentrantCancel=throwingReentrantStore.cancel(record.workUnitId,record.stateRevision);
+        throw new Error('authorization callback failed after reentrant transition');
+      }
+      return true;
+    }
+  });
+  throwingReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-throw-after-cancel',deadline:1200});
+  const throwingReentrantLease=throwingReentrantStore.acquire('wu-reentrant-throw-after-cancel','worker-reentrant-throw',0);
+  const throwingReentrantStart=throwingReentrantStore.start('wu-reentrant-throw-after-cancel',throwingReentrantLease.token);
+  const throwingReentrantBefore=throwingReentrantStore.inspect('wu-reentrant-throw-after-cancel');
+  const throwingReentrantComplete=throwingReentrantStore.complete('wu-reentrant-throw-after-cancel',throwingReentrantStart.token,[]);
+  const throwingReentrantAfter=throwingReentrantStore.inspect('wu-reentrant-throw-after-cancel');
+  tests.push(['reentrant transition remains fenced when authorization subsequently throws',
+    throwingReentrantCancel?.ok===true &&
+    throwingReentrantComplete.ok===false && throwingReentrantComplete.reason==='stale_fence' &&
+    throwingReentrantAfter.state==='cancelled' &&
+    throwingReentrantAfter.stateRevision===throwingReentrantBefore.stateRevision+1 &&
+    throwingReentrantAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
