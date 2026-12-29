@@ -2268,5 +2268,46 @@ export function runTaskLeaseTests() {
     lateReentrantAfter.stateRevision===lateReentrantStart.lease.stateRevision+1 &&
     lateReentrantAfter.receipts.length===0]);
 
+
+  let retryReentrantNow=3000;
+  let retryReentrantStore;
+  let retryReentrantEnabled=false;
+  let retryReentrantNested=null;
+  let retryReentrantRevision=0;
+  retryReentrantStore=createTaskLeaseStore({
+    clock:()=>{
+      if (retryReentrantEnabled) {
+        retryReentrantEnabled=false;
+        retryReentrantNested=retryReentrantStore.reconcileRetry(
+          'wu-reconcile-reentrant-retry',retryReentrantRevision,'no_effect',true);
+      }
+      return retryReentrantNow;
+    },
+    leaseMs:10
+  });
+  retryReentrantStore.enqueue({...base,workUnitId:'wu-reconcile-reentrant-retry',deadline:4000});
+  const retryReentrantLease=retryReentrantStore.acquire(
+    'wu-reconcile-reentrant-retry','worker-reconcile-reentrant-retry',0);
+  const retryReentrantStart=retryReentrantStore.start(
+    'wu-reconcile-reentrant-retry',retryReentrantLease.token);
+  retryReentrantNow=3010;
+  const retryReentrantExpired=retryReentrantStore.expire('wu-reconcile-reentrant-retry');
+  const retryReentrantBefore=retryReentrantStore.inspect('wu-reconcile-reentrant-retry');
+  retryReentrantRevision=retryReentrantBefore.stateRevision;
+  retryReentrantEnabled=true;
+  const retryReentrantOuter=retryReentrantStore.reconcileRetry(
+    'wu-reconcile-reentrant-retry',retryReentrantRevision,'no_effect',true);
+  const retryReentrantAfter=retryReentrantStore.inspect('wu-reconcile-reentrant-retry');
+  tests.push(['reentrant retry reconciliation fences the outer reconciliation', 
+    retryReentrantLease.ok===true && retryReentrantStart.ok===true &&
+    retryReentrantExpired.ok===true && retryReentrantBefore.state==='expired' &&
+    retryReentrantNested?.ok===true &&
+    retryReentrantNested.lease.state==='retry_wait' &&
+    retryReentrantOuter.ok===false &&
+    retryReentrantOuter.reason==='stale_or_not_expired' &&
+    retryReentrantAfter.state==='retry_wait' &&
+    retryReentrantAfter.stateRevision===retryReentrantRevision+1 &&
+    retryReentrantAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
