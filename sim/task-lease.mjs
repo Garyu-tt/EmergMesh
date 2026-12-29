@@ -313,12 +313,24 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
       return {ok:false,reason:'stale_or_not_expired'};
     if (outcome!=='no_effect' && outcome!=='effect_confirmed')
       return {ok:false,reason:'uncertain_outcome'};
+    let receipt = null;
+    let receiptKey = null;
     if (outcome==='effect_confirmed') {
-      const receipt = ownReconciliationReceipt(reconciliation);
+      receipt = ownReconciliationReceipt(reconciliation);
       if (!receipt) return {ok:false,reason:'verified_receipt_required'};
-      const key=stableIdempotencyKey(r.workUnitId,receipt.capabilityRequestId);
-      if (r.receipts.some(x=>x.key===key)) return {ok:false,reason:'duplicate_effect'};
-      r.receipts.push(Object.freeze({key,receiptId:receipt.receiptId}));
+      receiptKey=stableIdempotencyKey(r.workUnitId,receipt.capabilityRequestId);
+      if (r.receipts.some(x=>x.key===receiptKey)) return {ok:false,reason:'duplicate_effect'};
+    }
+    // Reconciliation changes durable effect state just like ordinary lease
+    // transitions. The injected policy is re-entrant, so fence both allow and
+    // deny decisions before writing a receipt or changing the WorkUnit state.
+    const authorizationRevision = r.stateRevision;
+    const permitted = authorized(r,'reconcile');
+    if (r.stateRevision !== authorizationRevision)
+      return {ok:false,reason:'stale_or_not_expired'};
+    if (!permitted) return {ok:false,reason:'denied'};
+    if (outcome==='effect_confirmed') {
+      r.receipts.push(Object.freeze({key:receiptKey,receiptId:receipt.receiptId}));
       r.state='succeeded'; r.stateRevision++;
       return {ok:true,lease:snapshot(r)};
     }
@@ -2267,6 +2279,38 @@ export function runTaskLeaseTests() {
     lateReentrantAfter.expiresAt===lateReentrantRenew.lease.expiresAt &&
     lateReentrantAfter.stateRevision===lateReentrantStart.lease.stateRevision+1 &&
     lateReentrantAfter.receipts.length===0]);
+
+  let reconcileAuthNow=3000;
+  let reconcileAuthAllowed=true;
+  let reconcileAuthPhase=null;
+  let reconcileAuthCalls=0;
+  const reconcileAuthStore=createTaskLeaseStore({
+    clock:()=>reconcileAuthNow, leaseMs:10,
+    authorize:(_record,phase)=>{
+      reconcileAuthCalls++;
+      reconcileAuthPhase=phase;
+      return reconcileAuthAllowed;
+    }
+  });
+  reconcileAuthStore.enqueue({...base,workUnitId:'wu-reconcile-auth-denied',deadline:4000});
+  const reconcileAuthLease=reconcileAuthStore.acquire(
+    'wu-reconcile-auth-denied','worker-reconcile-auth',0);
+  reconcileAuthNow=3010;
+  const reconcileAuthExpired=reconcileAuthStore.expire('wu-reconcile-auth-denied');
+  const reconcileAuthBefore=reconcileAuthStore.inspect('wu-reconcile-auth-denied');
+  reconcileAuthAllowed=false;
+  reconcileAuthCalls=0;
+  const reconcileAuthDenied=reconcileAuthStore.reconcileRetry(
+    'wu-reconcile-auth-denied',reconcileAuthBefore.stateRevision,'effect_confirmed',false,
+    {capabilityRequestId:'cap-reconcile-auth',receiptId:'receipt-reconcile-auth'});
+  const reconcileAuthAfter=reconcileAuthStore.inspect('wu-reconcile-auth-denied');
+  tests.push(['reconciliation requires authorization before committing a confirmed effect',
+    reconcileAuthLease.ok===true && reconcileAuthExpired.ok===true &&
+    reconcileAuthDenied.ok===false && reconcileAuthDenied.reason==='denied' &&
+    reconcileAuthCalls===1 && reconcileAuthPhase==='reconcile' &&
+    reconcileAuthAfter.state==='expired' &&
+    reconcileAuthAfter.stateRevision===reconcileAuthBefore.stateRevision &&
+    reconcileAuthAfter.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
