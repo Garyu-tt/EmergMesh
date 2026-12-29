@@ -31,6 +31,8 @@ def inline_list(block: str, key: str) -> set[str]:
     if not match:
         raise AssertionError(f"{key} must use the reviewed inline list form")
     values = [item.strip().strip("\"'") for item in match.group(1).split(",")]
+    if any(not value for value in values):
+        raise AssertionError(f"{key} contains an empty entry")
     if len(values) != len(set(values)):
         raise AssertionError(f"{key} contains duplicate entries")
     return set(values)
@@ -63,6 +65,10 @@ class CompanionWorkflowContract(unittest.TestCase):
         self.assertEqual(text.count("git ls-tree HEAD companion/native/dependencies/exoui"), 2)
         self.assertEqual(text.count("persist-credentials: false"), 5)
         self.assertIn("no floating or vendored fallback is used", text)
+
+    def test_empty_filter_entries_are_rejected(self):
+        with self.assertRaisesRegex(AssertionError, "empty entry"):
+            inline_list("    paths: [companion/native/**, , .gitmodules]", "paths")
 
 
 if __name__ == "__main__":
