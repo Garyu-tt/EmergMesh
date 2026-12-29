@@ -2213,5 +2213,39 @@ export function runTaskLeaseTests() {
     expireReentrantRenewFenceAfter.stateRevision===expireReentrantRenewFenceBefore.stateRevision+1 &&
     expireReentrantRenewFenceAfter.receipts.length===0]);
 
+
+  let reconcileThrowNow=4100;
+  let reconcileThrowCalls=0;
+  const reconcileThrowStore=createTaskLeaseStore({
+    clock:()=>reconcileThrowNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile') {
+        reconcileThrowCalls++;
+        throw new Error('reconciliation policy unavailable');
+      }
+      return true;
+    }
+  });
+  reconcileThrowStore.enqueue({...base,workUnitId:'wu-reconcile-policy-throw',deadline:5000});
+  const reconcileThrowLease=reconcileThrowStore.acquire(
+    'wu-reconcile-policy-throw','worker-reconcile-policy-throw',0);
+  const reconcileThrowStart=reconcileThrowStore.start(
+    'wu-reconcile-policy-throw',reconcileThrowLease.token);
+  reconcileThrowNow=4110;
+  const reconcileThrowExpired=reconcileThrowStore.expire('wu-reconcile-policy-throw');
+  const reconcileThrowBefore=reconcileThrowStore.inspect('wu-reconcile-policy-throw');
+  const reconcileThrowResult=reconcileThrowStore.reconcileRetry(
+    'wu-reconcile-policy-throw',reconcileThrowBefore.stateRevision,'effect_confirmed',false,
+    {capabilityRequestId:'request-reconcile-policy-throw',receiptId:'receipt-reconcile-policy-throw'});
+  const reconcileThrowAfter=reconcileThrowStore.inspect('wu-reconcile-policy-throw');
+  tests.push(['reconciliation authorization exception denies confirmed effect without mutation',
+    reconcileThrowLease.ok===true && reconcileThrowStart.ok===true &&
+    reconcileThrowExpired.ok===true && reconcileThrowCalls===1 &&
+    reconcileThrowResult.ok===false && reconcileThrowResult.reason==='denied' &&
+    reconcileThrowAfter.state==='expired' &&
+    reconcileThrowAfter.stateRevision===reconcileThrowBefore.stateRevision &&
+    reconcileThrowAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
