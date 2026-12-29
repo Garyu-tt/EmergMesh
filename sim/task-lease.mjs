@@ -1786,5 +1786,34 @@ export function runTaskLeaseTests() {
     reentrantEffectAfter.stateRevision===reentrantEffectBefore.stateRevision+1 &&
     reentrantEffectAfter.receipts.length===0]);
 
+
+  let deniedReentrantEffectNow=800;
+  let deniedReentrantEffectStore;
+  let deniedReentrantEffectCancel=null;
+  deniedReentrantEffectStore=createTaskLeaseStore({
+    clock:()=>deniedReentrantEffectNow,
+    leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='effect') {
+        deniedReentrantEffectCancel=deniedReentrantEffectStore.cancel(record.workUnitId,record.stateRevision);
+        return false;
+      }
+      return true;
+    }
+  });
+  deniedReentrantEffectStore.enqueue({...base,workUnitId:'wu-effect-reentrant-denial',deadline:1200});
+  const deniedReentrantEffectLease=deniedReentrantEffectStore.acquire('wu-effect-reentrant-denial','worker-effect-reentrant-denial',0);
+  const deniedReentrantEffectStart=deniedReentrantEffectStore.start('wu-effect-reentrant-denial',deniedReentrantEffectLease.token);
+  const deniedReentrantEffectBefore=deniedReentrantEffectStore.inspect('wu-effect-reentrant-denial');
+  const deniedReentrantEffectCommit=deniedReentrantEffectStore.commitReceipt('wu-effect-reentrant-denial',
+    deniedReentrantEffectStart.token,'cap-effect-reentrant-denial','receipt-effect-reentrant-denial');
+  const deniedReentrantEffectAfter=deniedReentrantEffectStore.inspect('wu-effect-reentrant-denial');
+  tests.push(['reentrant cancellation fences denied effect authorization',
+    deniedReentrantEffectCancel?.ok===true &&
+    deniedReentrantEffectCommit.ok===false && deniedReentrantEffectCommit.reason==='stale_fence' &&
+    deniedReentrantEffectAfter.state==='cancelled' &&
+    deniedReentrantEffectAfter.stateRevision===deniedReentrantEffectBefore.stateRevision+1 &&
+    deniedReentrantEffectAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
