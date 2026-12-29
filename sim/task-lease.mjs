@@ -1964,5 +1964,31 @@ export function runTaskLeaseTests() {
     expireClockThrowAfter.expiresAt===expireClockThrowBefore.expiresAt &&
     expireClockThrowAfter.receipts.length===0]);
 
+  let expireClockInvalidNow=()=>1600;
+  let expireClockInvalidCalls=0;
+  const expireClockInvalidStore=createTaskLeaseStore({
+    clock:()=>{expireClockInvalidCalls++;return expireClockInvalidNow();},
+    leaseMs:10
+  });
+  expireClockInvalidStore.enqueue({...base,workUnitId:'wu-expire-clock-invalid',deadline:1900});
+  const expireClockInvalidLease=expireClockInvalidStore.acquire(
+    'wu-expire-clock-invalid','worker-expire-clock-invalid',0);
+  const expireClockInvalidStart=expireClockInvalidStore.start(
+    'wu-expire-clock-invalid',expireClockInvalidLease.token);
+  const expireClockInvalidBefore=expireClockInvalidStore.inspect('wu-expire-clock-invalid');
+  expireClockInvalidCalls=0;
+  expireClockInvalidNow=()=>NaN;
+  let expireClockInvalidObserved=false;
+  try { expireClockInvalidStore.expire('wu-expire-clock-invalid'); }
+  catch (error) { expireClockInvalidObserved=error instanceof RangeError; }
+  const expireClockInvalidAfter=expireClockInvalidStore.inspect('wu-expire-clock-invalid');
+  tests.push(['expiry rejects invalid clock value without mutating active lease',
+    expireClockInvalidStart.ok===true && expireClockInvalidObserved &&
+    expireClockInvalidCalls===1 &&
+    expireClockInvalidAfter.state===expireClockInvalidBefore.state &&
+    expireClockInvalidAfter.stateRevision===expireClockInvalidBefore.stateRevision &&
+    expireClockInvalidAfter.expiresAt===expireClockInvalidBefore.expiresAt &&
+    expireClockInvalidAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
