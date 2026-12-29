@@ -1941,5 +1941,28 @@ export function runTaskLeaseTests() {
     reentrantExpireAfter.stateRevision===reentrantExpireBefore.stateRevision+1 &&
     reentrantExpireAfter.receipts.length===0]);
 
+  let expireClockThrowNow=1600;
+  const expireClockThrowStore=createTaskLeaseStore({
+    clock:()=>expireClockThrowNow,
+    leaseMs:10
+  });
+  expireClockThrowStore.enqueue({...base,workUnitId:'wu-expire-clock-throws',deadline:1900});
+  const expireClockThrowLease=expireClockThrowStore.acquire(
+    'wu-expire-clock-throws','worker-expire-clock-throws',0);
+  const expireClockThrowStart=expireClockThrowStore.start(
+    'wu-expire-clock-throws',expireClockThrowLease.token);
+  const expireClockThrowBefore=expireClockThrowStore.inspect('wu-expire-clock-throws');
+  expireClockThrowNow=()=>{throw new Error('clock unavailable');};
+  let expireClockThrowObserved=false;
+  try { expireClockThrowStore.expire('wu-expire-clock-throws'); }
+  catch (error) { expireClockThrowObserved=error.message==='clock unavailable'; }
+  const expireClockThrowAfter=expireClockThrowStore.inspect('wu-expire-clock-throws');
+  tests.push(['expiry clock exception leaves the active lease unchanged',
+    expireClockThrowStart.ok===true && expireClockThrowObserved &&
+    expireClockThrowAfter.state===expireClockThrowBefore.state &&
+    expireClockThrowAfter.stateRevision===expireClockThrowBefore.stateRevision &&
+    expireClockThrowAfter.expiresAt===expireClockThrowBefore.expiresAt &&
+    expireClockThrowAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
