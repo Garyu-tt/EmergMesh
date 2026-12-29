@@ -2390,5 +2390,44 @@ export function runTaskLeaseTests() {
     reconcileEffectThrowAfter.receipts.length===1 &&
     reconcileEffectThrowAfter.receipts[0].receiptId==='receipt-reconcile-effect-throw']);
 
+
+  let malformedReceiptGetterCalled=false;
+  let malformedReceiptAuthorizationCalls=0;
+  const malformedReceiptStore=createTaskLeaseStore({
+    clock:()=>6300,
+    leaseMs:10,
+    authorize:()=>{malformedReceiptAuthorizationCalls++;return true;}
+  });
+  malformedReceiptStore.enqueue({...base,workUnitId:'wu-malformed-reconcile-receipt',deadline:6700});
+  const malformedReceiptLease=malformedReceiptStore.acquire(
+    'wu-malformed-reconcile-receipt','worker-malformed-reconcile-receipt',0);
+  const malformedReceiptStart=malformedReceiptStore.start(
+    'wu-malformed-reconcile-receipt',malformedReceiptLease.token);
+  const malformedReceiptExpired=malformedReceiptStore.expire(
+    'wu-malformed-reconcile-receipt');
+  const malformedReceiptBefore=malformedReceiptStore.inspect(
+    'wu-malformed-reconcile-receipt');
+  const malformedReceiptInput={capabilityRequestId:'cap-malformed-receipt'};
+  Object.defineProperty(malformedReceiptInput,'receiptId',{
+    enumerable:true,
+    get(){malformedReceiptGetterCalled=true;throw new Error('receipt getter executed');}
+  });
+  const malformedReceiptCallsBefore=malformedReceiptAuthorizationCalls;
+  const malformedReceiptResult=malformedReceiptStore.reconcileRetry(
+    'wu-malformed-reconcile-receipt',malformedReceiptBefore.stateRevision,
+    'effect_confirmed',false,malformedReceiptInput);
+  const malformedReceiptAfter=malformedReceiptStore.inspect(
+    'wu-malformed-reconcile-receipt');
+  tests.push(['reconciliation rejects accessor receipt before authorization without mutation',
+    malformedReceiptLease.ok===true && malformedReceiptStart.ok===true &&
+    malformedReceiptExpired.ok===true &&
+    malformedReceiptResult.ok===false &&
+    malformedReceiptResult.reason==='verified_receipt_required' &&
+    malformedReceiptGetterCalled===false &&
+    malformedReceiptAuthorizationCalls===malformedReceiptCallsBefore &&
+    malformedReceiptAfter.state==='expired' &&
+    malformedReceiptAfter.stateRevision===malformedReceiptBefore.stateRevision &&
+    malformedReceiptAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
