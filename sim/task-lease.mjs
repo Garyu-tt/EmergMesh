@@ -1715,5 +1715,27 @@ export function runTaskLeaseTests() {
     throwingReentrantAfter.stateRevision===throwingReentrantBefore.stateRevision+1 &&
     throwingReentrantAfter.receipts.length===0]);
 
+  let throwingAuthorizationNow=500;
+  let throwingAuthorizationStore;
+  throwingAuthorizationStore=createTaskLeaseStore({
+    clock:()=>throwingAuthorizationNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='complete') throw new Error('authorization unavailable');
+      return true;
+    }
+  });
+  throwingAuthorizationStore.enqueue({...base,workUnitId:'wu-authorization-throws',deadline:1200});
+  const throwingAuthorizationLease=throwingAuthorizationStore.acquire('wu-authorization-throws','worker-authorization-throws',0);
+  const throwingAuthorizationStart=throwingAuthorizationStore.start('wu-authorization-throws',throwingAuthorizationLease.token);
+  const throwingAuthorizationBefore=throwingAuthorizationStore.inspect('wu-authorization-throws');
+  const throwingAuthorizationComplete=throwingAuthorizationStore.complete('wu-authorization-throws',throwingAuthorizationStart.token,[]);
+  const throwingAuthorizationAfter=throwingAuthorizationStore.inspect('wu-authorization-throws');
+  tests.push(['authorization exception fails closed without reentrant mutation',
+    throwingAuthorizationComplete.ok===false && throwingAuthorizationComplete.reason==='denied' &&
+    throwingAuthorizationAfter.state==='denied' &&
+    throwingAuthorizationAfter.stateRevision===throwingAuthorizationBefore.stateRevision+1 &&
+    throwingAuthorizationAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
