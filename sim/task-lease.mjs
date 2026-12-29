@@ -1961,11 +1961,12 @@ export function runTaskLeaseTests() {
     reconcileDeniedAfter.attempt===reconcileDeniedBefore.attempt &&
     reconcileDeniedAfter.receipts.length===0]);
 
+  let confirmedReconcileNow=32000;
   let confirmedReconcileStore;
   let confirmedReconcileNestedCancel=null;
   let confirmedReconcileNestedStarted=false;
   confirmedReconcileStore=createTaskLeaseStore({
-    clock:()=>32000,
+    clock:()=>confirmedReconcileNow,
     leaseMs:10,
     authorize:(_record,phase)=>{
       if (phase==='reconcile' && !confirmedReconcileNestedStarted) {
@@ -1982,6 +1983,7 @@ export function runTaskLeaseTests() {
     'wu-confirmed-reconcile-reentrant','worker-confirmed-reconcile',0);
   const confirmedReconcileStart=confirmedReconcileStore.start(
     'wu-confirmed-reconcile-reentrant',confirmedReconcileLease.token);
+  confirmedReconcileNow=confirmedReconcileStart.lease.expiresAt;
   const confirmedReconcileExpired=confirmedReconcileStore.expire('wu-confirmed-reconcile-reentrant');
   const confirmedReconcileBefore=confirmedReconcileStore.inspect('wu-confirmed-reconcile-reentrant');
   const confirmedReconcileOuter=confirmedReconcileStore.reconcileRetry(
