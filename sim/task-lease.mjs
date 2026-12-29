@@ -2153,5 +2153,44 @@ export function runTaskLeaseTests() {
     expireReentrantRenewFenceAfter.stateRevision===expireReentrantRenewFenceBefore.stateRevision+1 &&
     expireReentrantRenewFenceAfter.receipts.length===0]);
 
+  let expireLeasedRenewNow=1900;
+  let expireLeasedRenewStore;
+  let expireLeasedRenewToken=null;
+  let expireLeasedRenewResult=null;
+  let expireLeasedRenewOnce=false;
+  expireLeasedRenewStore=createTaskLeaseStore({
+    clock:()=>{
+      if (expireLeasedRenewOnce) {
+        expireLeasedRenewOnce=false;
+        expireLeasedRenewNow++;
+        expireLeasedRenewResult=expireLeasedRenewStore.renew(
+          'wu-expire-leased-reentrant-renew',expireLeasedRenewToken,1910);
+      }
+      return expireLeasedRenewNow;
+    },
+    leaseMs:10
+  });
+  expireLeasedRenewStore.enqueue({...base,workUnitId:'wu-expire-leased-reentrant-renew',deadline:2100});
+  const expireLeasedRenewLease=expireLeasedRenewStore.acquire(
+    'wu-expire-leased-reentrant-renew','worker-expire-leased-reentrant-renew',0);
+  expireLeasedRenewToken=expireLeasedRenewLease.token;
+  const expireLeasedRenewBefore=expireLeasedRenewStore.inspect(
+    'wu-expire-leased-reentrant-renew');
+  expireLeasedRenewOnce=true;
+  const expireLeasedRenewExpire=expireLeasedRenewStore.expire(
+    'wu-expire-leased-reentrant-renew');
+  const expireLeasedRenewAfter=expireLeasedRenewStore.inspect(
+    'wu-expire-leased-reentrant-renew');
+  tests.push(['reentrant renewal fences expiry before start and preserves the leased state',
+    expireLeasedRenewLease.ok===true &&
+    expireLeasedRenewBefore.state==='leased' &&
+    expireLeasedRenewResult?.ok===true &&
+    expireLeasedRenewExpire.ok===false &&
+    expireLeasedRenewExpire.reason==='stale_revision' &&
+    expireLeasedRenewAfter.state==='leased' &&
+    expireLeasedRenewAfter.expiresAt===1911 &&
+    expireLeasedRenewAfter.stateRevision===expireLeasedRenewBefore.stateRevision+1 &&
+    expireLeasedRenewAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
