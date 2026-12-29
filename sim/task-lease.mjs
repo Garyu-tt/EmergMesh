@@ -1990,5 +1990,40 @@ export function runTaskLeaseTests() {
     expireClockInvalidAfter.expiresAt===expireClockInvalidBefore.expiresAt &&
     expireClockInvalidAfter.receipts.length===0]);
 
+  let expireReentrantThrowNow=1700;
+  let expireReentrantThrowStore;
+  let expireReentrantThrowCancel=null;
+  let expireReentrantThrowOnce=false;
+  expireReentrantThrowStore=createTaskLeaseStore({
+    clock:()=>{
+      if (expireReentrantThrowOnce) {
+        expireReentrantThrowOnce=false;
+        const observed=expireReentrantThrowStore.inspect('wu-expire-reentrant-throw');
+        expireReentrantThrowCancel=expireReentrantThrowStore.cancel(
+          'wu-expire-reentrant-throw',observed.stateRevision);
+        throw new Error('clock failed after reentrant cancellation');
+      }
+      return expireReentrantThrowNow;
+    },
+    leaseMs:10
+  });
+  expireReentrantThrowStore.enqueue({...base,workUnitId:'wu-expire-reentrant-throw',deadline:2000});
+  const expireReentrantThrowLease=expireReentrantThrowStore.acquire(
+    'wu-expire-reentrant-throw','worker-expire-reentrant-throw',0);
+  const expireReentrantThrowStart=expireReentrantThrowStore.start(
+    'wu-expire-reentrant-throw',expireReentrantThrowLease.token);
+  const expireReentrantThrowBefore=expireReentrantThrowStore.inspect('wu-expire-reentrant-throw');
+  expireReentrantThrowOnce=true;
+  let expireReentrantThrowObserved=false;
+  try { expireReentrantThrowStore.expire('wu-expire-reentrant-throw'); }
+  catch (error) { expireReentrantThrowObserved=error.message==='clock failed after reentrant cancellation'; }
+  const expireReentrantThrowAfter=expireReentrantThrowStore.inspect('wu-expire-reentrant-throw');
+  tests.push(['reentrant cancellation remains authoritative when expiry clock subsequently throws',
+    expireReentrantThrowStart.ok===true && expireReentrantThrowCancel?.ok===true &&
+    expireReentrantThrowObserved &&
+    expireReentrantThrowAfter.state==='cancelled' &&
+    expireReentrantThrowAfter.stateRevision===expireReentrantThrowBefore.stateRevision+1 &&
+    expireReentrantThrowAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
