@@ -296,8 +296,13 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     if (!['leased','running'].includes(r.state))
       return {ok:false,reason:'not_expired'};
     const clockRevision = r.stateRevision;
-    if (readNow()<r.expiresAt) return {ok:false,reason:'not_expired'};
+    const now = readNow();
+    // The injected clock may re-enter the store and renew or otherwise move
+    // this WorkUnit. A changed revision takes precedence over the sampled
+    // expiry comparison: the outer expiry must not classify a renewed lease
+    // as merely not-yet-expired using a stale observation.
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_revision'};
+    if (now<r.expiresAt) return {ok:false,reason:'not_expired'};
     r.state='expired'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
   }
