@@ -2106,5 +2106,45 @@ export function runTaskLeaseTests() {
     expireReentrantRenewAfter.stateRevision===expireReentrantRenewBefore.stateRevision+1 &&
     expireReentrantRenewAfter.receipts.length===0]);
 
+  let expireReentrantRenewFenceNow=1800;
+  let expireReentrantRenewFenceStore;
+  let expireReentrantRenewFenceToken=null;
+  let expireReentrantRenewFenceResult=null;
+  let expireReentrantRenewFenceOnce=false;
+  expireReentrantRenewFenceStore=createTaskLeaseStore({
+    clock:()=>{
+      if (expireReentrantRenewFenceOnce) {
+        expireReentrantRenewFenceOnce=false;
+        expireReentrantRenewFenceNow++;
+        expireReentrantRenewFenceResult=expireReentrantRenewFenceStore.renew(
+          'wu-expire-reentrant-renew-fence',expireReentrantRenewFenceToken,1810);
+      }
+      return expireReentrantRenewFenceNow;
+    },
+    leaseMs:10
+  });
+  expireReentrantRenewFenceStore.enqueue({...base,workUnitId:'wu-expire-reentrant-renew-fence',deadline:2000});
+  const expireReentrantRenewFenceLease=expireReentrantRenewFenceStore.acquire(
+    'wu-expire-reentrant-renew-fence','worker-expire-reentrant-renew-fence',0);
+  const expireReentrantRenewFenceStart=expireReentrantRenewFenceStore.start(
+    'wu-expire-reentrant-renew-fence',expireReentrantRenewFenceLease.token);
+  expireReentrantRenewFenceToken=expireReentrantRenewFenceStart.token;
+  const expireReentrantRenewFenceBefore=expireReentrantRenewFenceStore.inspect(
+    'wu-expire-reentrant-renew-fence');
+  expireReentrantRenewFenceOnce=true;
+  const expireReentrantRenewFenceExpire=expireReentrantRenewFenceStore.expire(
+    'wu-expire-reentrant-renew-fence');
+  const expireReentrantRenewFenceAfter=expireReentrantRenewFenceStore.inspect(
+    'wu-expire-reentrant-renew-fence');
+  tests.push(['reentrant renewal fences expiry and preserves the renewed lease',
+    expireReentrantRenewFenceStart.ok===true &&
+    expireReentrantRenewFenceResult?.ok===true &&
+    expireReentrantRenewFenceExpire.ok===false &&
+    expireReentrantRenewFenceExpire.reason==='stale_revision' &&
+    expireReentrantRenewFenceAfter.state==='running' &&
+    expireReentrantRenewFenceAfter.expiresAt===1811 &&
+    expireReentrantRenewFenceAfter.stateRevision===expireReentrantRenewFenceBefore.stateRevision+1 &&
+    expireReentrantRenewFenceAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
