@@ -1794,9 +1794,11 @@ export function runTaskLeaseTests() {
     clock:()=>deniedReentrantEffectNow,
     leaseMs:10,
     authorize:(record,phase)=>{
-      if (phase==='effect')
+      if (phase==='effect') {
         deniedReentrantEffectCancel=deniedReentrantEffectStore.cancel(record.workUnitId,record.stateRevision);
-      return false;
+        return false;
+      }
+      return true;
     }
   });
   deniedReentrantEffectStore.enqueue({...base,workUnitId:'wu-effect-reentrant-denial',deadline:1200});
