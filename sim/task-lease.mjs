@@ -2344,6 +2344,7 @@ export function runTaskLeaseTests() {
   let reconcileEffectThrowOnce=false;
   let reconcileEffectThrowNested=null;
   let reconcileEffectThrowCalls=0;
+  let reconcileEffectThrowRevision=0;
   const reconcileEffectThrowReceipt={
     capabilityRequestId:'cap-reconcile-effect-throw',
     receiptId:'receipt-reconcile-effect-throw'
@@ -2356,7 +2357,7 @@ export function runTaskLeaseTests() {
         reconcileEffectThrowOnce=false;
         reconcileEffectThrowCalls++;
         reconcileEffectThrowNested=reconcileEffectThrowStore.reconcileRetry(
-          'wu-reconcile-effect-throw',3,'effect_confirmed',false,
+          'wu-reconcile-effect-throw',reconcileEffectThrowRevision,'effect_confirmed',false,
           reconcileEffectThrowReceipt);
         throw new Error('policy failed after confirmed nested effect');
       }
@@ -2371,6 +2372,7 @@ export function runTaskLeaseTests() {
   reconcileEffectThrowNow=reconcileEffectThrowStart.lease.expiresAt;
   const reconcileEffectThrowExpired=reconcileEffectThrowStore.expire('wu-reconcile-effect-throw');
   const reconcileEffectThrowBefore=reconcileEffectThrowStore.inspect('wu-reconcile-effect-throw');
+  reconcileEffectThrowRevision=reconcileEffectThrowBefore.stateRevision;
   reconcileEffectThrowOnce=true;
   const reconcileEffectThrowOuter=reconcileEffectThrowStore.reconcileRetry(
     'wu-reconcile-effect-throw',reconcileEffectThrowBefore.stateRevision,
