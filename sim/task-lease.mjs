@@ -2065,5 +2065,46 @@ export function runTaskLeaseTests() {
     expireReentrantCompleteAfter.stateRevision===expireReentrantCompleteBefore.stateRevision+1 &&
     expireReentrantCompleteAfter.receipts.length===0]);
 
+  let expireReentrantRenewNow=1750;
+  let expireReentrantRenewStore;
+  let expireReentrantRenewToken=null;
+  let expireReentrantRenewResult=null;
+  let expireReentrantRenewOnce=false;
+  expireReentrantRenewStore=createTaskLeaseStore({
+    clock:()=>{
+      if (expireReentrantRenewOnce) {
+        expireReentrantRenewOnce=false;
+        expireReentrantRenewNow++;
+        expireReentrantRenewResult=expireReentrantRenewStore.renew(
+          'wu-expire-reentrant-renew-throw',expireReentrantRenewToken,1760);
+        throw new Error('clock failed after reentrant renewal');
+      }
+      return expireReentrantRenewNow;
+    },
+    leaseMs:10
+  });
+  expireReentrantRenewStore.enqueue({...base,workUnitId:'wu-expire-reentrant-renew-throw',deadline:2000});
+  const expireReentrantRenewLease=expireReentrantRenewStore.acquire(
+    'wu-expire-reentrant-renew-throw','worker-expire-reentrant-renew',0);
+  const expireReentrantRenewStart=expireReentrantRenewStore.start(
+    'wu-expire-reentrant-renew-throw',expireReentrantRenewLease.token);
+  expireReentrantRenewToken=expireReentrantRenewStart.token;
+  const expireReentrantRenewBefore=expireReentrantRenewStore.inspect(
+    'wu-expire-reentrant-renew-throw');
+  expireReentrantRenewOnce=true;
+  let expireReentrantRenewObserved=false;
+  try { expireReentrantRenewStore.expire('wu-expire-reentrant-renew-throw'); }
+  catch (error) {
+    expireReentrantRenewObserved=error.message==='clock failed after reentrant renewal';
+  }
+  const expireReentrantRenewAfter=expireReentrantRenewStore.inspect(
+    'wu-expire-reentrant-renew-throw');
+  tests.push(['reentrant renewal remains authoritative when expiry clock subsequently throws',
+    expireReentrantRenewStart.ok===true && expireReentrantRenewResult?.ok===true &&
+    expireReentrantRenewObserved && expireReentrantRenewAfter.state==='running' &&
+    expireReentrantRenewAfter.expiresAt===1761 &&
+    expireReentrantRenewAfter.stateRevision===expireReentrantRenewBefore.stateRevision+1 &&
+    expireReentrantRenewAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
