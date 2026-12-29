@@ -1543,24 +1543,24 @@ export function runTaskLeaseTests() {
   hostileDescriptorStore.expire('wu-hostile-receipt-descriptor');
   hostileDescriptorClockCalls=0;
   const hostileDescriptorBefore=hostileDescriptorStore.inspect('wu-hostile-receipt-descriptor');
-  const hostileDescriptorReceipt=new Proxy({capabilityRequestId:'cap-descriptor',receiptId:'receipt-descriptor'},{
+  const hostileGetDescriptorReceipt=new Proxy({capabilityRequestId:'cap-descriptor',receiptId:'receipt-descriptor'},{
     getOwnPropertyDescriptor(){throw new Error('receipt descriptor trap executed');}
   });
-  let hostileDescriptorThrew=false;
-  let hostileDescriptorResult;
+  let hostileGetDescriptorThrew=false;
+  let hostileGetDescriptorResult;
   try {
-    hostileDescriptorResult=hostileDescriptorStore.reconcileRetry('wu-hostile-receipt-descriptor',
-      hostileDescriptorBefore.stateRevision,'effect_confirmed',false,hostileDescriptorReceipt);
+    hostileGetDescriptorResult=hostileDescriptorStore.reconcileRetry('wu-hostile-receipt-descriptor',
+      hostileDescriptorBefore.stateRevision,'effect_confirmed',false,hostileGetDescriptorReceipt);
   } catch {
-    hostileDescriptorThrew=true;
+    hostileGetDescriptorThrew=true;
   }
-  const hostileDescriptorAfter=hostileDescriptorStore.inspect('wu-hostile-receipt-descriptor');
+  const hostileGetDescriptorAfter=hostileDescriptorStore.inspect('wu-hostile-receipt-descriptor');
   tests.push(['confirmed reconciliation rejects hostile receipt descriptor trap without leaking or mutating',
-    !hostileDescriptorThrew && !hostileDescriptorResult.ok &&
-    hostileDescriptorResult.reason==='verified_receipt_required' &&
-    hostileDescriptorAfter.state==='expired' &&
-    hostileDescriptorAfter.stateRevision===hostileDescriptorBefore.stateRevision &&
-    hostileDescriptorAfter.receipts.length===0 && hostileDescriptorClockCalls===0]);
+    !hostileGetDescriptorThrew && !hostileGetDescriptorResult.ok &&
+    hostileGetDescriptorResult.reason==='verified_receipt_required' &&
+    hostileGetDescriptorAfter.state==='expired' &&
+    hostileGetDescriptorAfter.stateRevision===hostileDescriptorBefore.stateRevision &&
+    hostileGetDescriptorAfter.receipts.length===0 && hostileDescriptorClockCalls===0]);
 
 
   let revokedProxyReceiptClockCalls=0;
@@ -2470,6 +2470,30 @@ export function runTaskLeaseTests() {
     hostileOwnKeysAfter.state==='expired' &&
     hostileOwnKeysAfter.stateRevision===malformedReceiptBefore.stateRevision &&
     hostileOwnKeysAfter.receipts.length===0]);
+
+  const taskLeaseDescriptorTrapCaseReceipt=new Proxy(
+    {capabilityRequestId:'cap-hostile-descriptor',receiptId:'receipt-hostile-descriptor'},
+    {getOwnPropertyDescriptor(){throw new Error('receipt descriptor trap executed');}}
+  );
+  const taskLeaseDescriptorTrapCaseCallsBefore=malformedReceiptAuthorizationCalls;
+  let taskLeaseDescriptorTrapCaseThrew=false;
+  let taskLeaseDescriptorTrapCaseResult;
+  try {
+    taskLeaseDescriptorTrapCaseResult=malformedReceiptStore.reconcileRetry(
+      'wu-malformed-reconcile-receipt',malformedReceiptBefore.stateRevision,
+      'effect_confirmed',false,taskLeaseDescriptorTrapCaseReceipt);
+  } catch {
+    taskLeaseDescriptorTrapCaseThrew=true;
+  }
+  const taskLeaseDescriptorTrapCaseAfter=malformedReceiptStore.inspect('wu-malformed-reconcile-receipt');
+  tests.push(['reconciliation rejects receipt descriptor trap without authorization or mutation',
+    !taskLeaseDescriptorTrapCaseThrew &&
+    taskLeaseDescriptorTrapCaseResult?.ok===false &&
+    taskLeaseDescriptorTrapCaseResult.reason==='verified_receipt_required' &&
+    malformedReceiptAuthorizationCalls===taskLeaseDescriptorTrapCaseCallsBefore &&
+    taskLeaseDescriptorTrapCaseAfter.state==='expired' &&
+    taskLeaseDescriptorTrapCaseAfter.stateRevision===malformedReceiptBefore.stateRevision &&
+    taskLeaseDescriptorTrapCaseAfter.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
