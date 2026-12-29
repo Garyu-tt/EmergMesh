@@ -18,6 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify Companion workflow contract
+        run: python3 companion/native/tests/test_companion_workflow_contract.py
       - name: Compile bounded diagnostics tests without private ExoUI
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -I companion/native/include companion/native/tests/ui_diagnostics_tests.cpp -o /tmp/em-ui-diagnostics-tests
