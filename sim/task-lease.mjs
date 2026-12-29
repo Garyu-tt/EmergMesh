@@ -1737,5 +1737,28 @@ export function runTaskLeaseTests() {
     throwingAuthorizationAfter.stateRevision===throwingAuthorizationBefore.stateRevision+1 &&
     throwingAuthorizationAfter.receipts.length===0]);
 
+  let throwingEffectNow=600;
+  let throwingEffectStore;
+  throwingEffectStore=createTaskLeaseStore({
+    clock:()=>throwingEffectNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='effect') throw new Error('effect authorization unavailable');
+      return true;
+    }
+  });
+  throwingEffectStore.enqueue({...base,workUnitId:'wu-effect-authorization-throws',deadline:1200});
+  const throwingEffectLease=throwingEffectStore.acquire('wu-effect-authorization-throws','worker-effect-throws',0);
+  const throwingEffectStart=throwingEffectStore.start('wu-effect-authorization-throws',throwingEffectLease.token);
+  const throwingEffectBefore=throwingEffectStore.inspect('wu-effect-authorization-throws');
+  const throwingEffectCommit=throwingEffectStore.commitReceipt('wu-effect-authorization-throws',
+    throwingEffectStart.token,'cap-effect-throws','receipt-effect-throws');
+  const throwingEffectAfter=throwingEffectStore.inspect('wu-effect-authorization-throws');
+  tests.push(['effect authorization exception fails closed without committing a receipt',
+    throwingEffectCommit.ok===false && throwingEffectCommit.reason==='denied' &&
+    throwingEffectAfter.state==='denied' &&
+    throwingEffectAfter.stateRevision===throwingEffectBefore.stateRevision+1 &&
+    throwingEffectAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
