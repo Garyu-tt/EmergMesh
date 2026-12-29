@@ -1853,5 +1853,28 @@ export function runTaskLeaseTests() {
     throwingEffectReentrantAfter.stateRevision===throwingEffectReentrantBefore.stateRevision+1 &&
     throwingEffectReentrantAfter.receipts.length===0]);
 
+  let throwingCancelNow=1000;
+  let throwingCancelAuthorizationCalls=0;
+  const throwingCancelStore=createTaskLeaseStore({
+    clock:()=>throwingCancelNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='cancel') { throwingCancelAuthorizationCalls++; throw new Error('cancel authorization unavailable'); }
+      return true;
+    }
+  });
+  throwingCancelStore.enqueue({...base,workUnitId:'wu-cancel-authorization-throws',deadline:1200});
+  const throwingCancelLease=throwingCancelStore.acquire('wu-cancel-authorization-throws','worker-cancel-throws',0);
+  const throwingCancelStart=throwingCancelStore.start('wu-cancel-authorization-throws',throwingCancelLease.token);
+  const throwingCancelBefore=throwingCancelStore.inspect('wu-cancel-authorization-throws');
+  const throwingCancelResult=throwingCancelStore.cancel('wu-cancel-authorization-throws',throwingCancelBefore.stateRevision);
+  const throwingCancelAfter=throwingCancelStore.inspect('wu-cancel-authorization-throws');
+  tests.push(['cancel authorization exception denies without mutating the running lease',
+    throwingCancelAuthorizationCalls===1 && throwingCancelStart.ok===true &&
+    throwingCancelResult.ok===false && throwingCancelResult.reason==='denied' &&
+    throwingCancelAfter.state==='running' &&
+    throwingCancelAfter.stateRevision===throwingCancelBefore.stateRevision &&
+    throwingCancelAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
