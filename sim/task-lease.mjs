@@ -1655,7 +1655,7 @@ export function runTaskLeaseTests() {
   const rejectedRenewComplete=rejectedRenewStore.complete('wu-rejected-reentrant-renew',rejectedRenewToken,[]);
   const rejectedRenewAfter=rejectedRenewStore.inspect('wu-rejected-reentrant-renew');
   tests.push(['stale reentrant renewal cannot block an otherwise valid completion',
-    rejectedRenewResult?.ok===false && rejectedRenewResult.reason==='stale_fence' &&
+    rejectedRenewResult?.ok===false && rejectedRenewResult.reason==='lease_expired_or_stale' &&
     rejectedRenewComplete.ok===true && rejectedRenewAfter.state==='succeeded' &&
     rejectedRenewAfter.stateRevision===rejectedRenewBefore.stateRevision+1 &&
     rejectedRenewAfter.receipts.length===0]);
