@@ -1941,9 +1941,9 @@ export function runTaskLeaseTests() {
     reentrantExpireAfter.stateRevision===reentrantExpireBefore.stateRevision+1 &&
     reentrantExpireAfter.receipts.length===0]);
 
-  let expireClockThrowNow=1600;
+  let expireClockThrowNow=()=>1600;
   const expireClockThrowStore=createTaskLeaseStore({
-    clock:()=>expireClockThrowNow,
+    clock:()=>expireClockThrowNow(),
     leaseMs:10
   });
   expireClockThrowStore.enqueue({...base,workUnitId:'wu-expire-clock-throws',deadline:1900});
