@@ -2255,6 +2255,7 @@ export function runTaskLeaseTests() {
   let effectReconcileNow=2600;
   let effectReconcileStore;
   let effectReconcileOnce=false;
+  let effectReconcileRevision=0;
   let effectReconcileNested=null;
   const effectReconcileReceipt={capabilityRequestId:'cap-reconcile-effect',receiptId:'receipt-reconcile-effect'};
   effectReconcileStore=createTaskLeaseStore({
@@ -2264,7 +2265,7 @@ export function runTaskLeaseTests() {
       if (phase==='reconcile' && effectReconcileOnce) {
         effectReconcileOnce=false;
         effectReconcileNested=effectReconcileStore.reconcileRetry(
-          'wu-reconcile-effect-reentrant',4,'effect_confirmed',false,effectReconcileReceipt);
+          'wu-reconcile-effect-reentrant',effectReconcileRevision,'effect_confirmed',false,effectReconcileReceipt);
       }
       return true;
     }
@@ -2277,6 +2278,7 @@ export function runTaskLeaseTests() {
   effectReconcileNow=effectReconcileStart.lease.expiresAt;
   const effectReconcileExpire=effectReconcileStore.expire('wu-reconcile-effect-reentrant');
   const effectReconcileBefore=effectReconcileStore.inspect('wu-reconcile-effect-reentrant');
+  effectReconcileRevision=effectReconcileBefore.stateRevision;
   effectReconcileOnce=true;
   const effectReconcileOuter=effectReconcileStore.reconcileRetry(
     'wu-reconcile-effect-reentrant',effectReconcileBefore.stateRevision,
