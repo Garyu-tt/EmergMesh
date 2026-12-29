@@ -2213,5 +2213,87 @@ export function runTaskLeaseTests() {
     expireReentrantRenewFenceAfter.stateRevision===expireReentrantRenewFenceBefore.stateRevision+1 &&
     expireReentrantRenewFenceAfter.receipts.length===0]);
 
+
+  let reentrantReconcileNow=2200;
+  let reentrantReconcileStore;
+  let reentrantReconcileNested=null;
+  let reentrantReconcileOnce=false;
+  reentrantReconcileStore=createTaskLeaseStore({
+    clock:()=>reentrantReconcileNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile' && reentrantReconcileOnce) {
+        reentrantReconcileOnce=false;
+        reentrantReconcileNested=reentrantReconcileStore.reconcileRetry(
+          'wu-reconcile-reentrant',3,'no_effect',false);
+      }
+      return true;
+    }
+  });
+  reentrantReconcileStore.enqueue({...base,workUnitId:'wu-reconcile-reentrant',deadline:2500});
+  const reentrantReconcileLease=reentrantReconcileStore.acquire(
+    'wu-reconcile-reentrant','worker-reconcile-reentrant',0);
+  const reentrantReconcileStart=reentrantReconcileStore.start(
+    'wu-reconcile-reentrant',reentrantReconcileLease.token);
+  reentrantReconcileNow= reentrantReconcileStart.lease.expiresAt;
+  const reentrantReconcileExpire=reentrantReconcileStore.expire('wu-reconcile-reentrant');
+  const reentrantReconcileBefore=reentrantReconcileStore.inspect('wu-reconcile-reentrant');
+  reentrantReconcileOnce=true;
+  const reentrantReconcileOuter=reentrantReconcileStore.reconcileRetry(
+    'wu-reconcile-reentrant',reentrantReconcileBefore.stateRevision,'no_effect',true);
+  const reentrantReconcileAfter=reentrantReconcileStore.inspect('wu-reconcile-reentrant');
+  tests.push(['reentrant reconciliation fences the outer policy decision',
+    reentrantReconcileStart.ok===true && reentrantReconcileExpire.ok===true &&
+    reentrantReconcileNested?.ok===false &&
+    reentrantReconcileNested.reason==='retry_not_permitted' &&
+    reentrantReconcileOuter.ok===false &&
+    reentrantReconcileOuter.reason==='stale_or_not_expired' &&
+    reentrantReconcileAfter.state==='failed' &&
+    reentrantReconcileAfter.stateRevision===reentrantReconcileBefore.stateRevision+1 &&
+    reentrantReconcileAfter.receipts.length===0]);
+
+  let effectReconcileNow=2600;
+  let effectReconcileStore;
+  let effectReconcileOnce=false;
+  let effectReconcileRevision=0;
+  let effectReconcileNested=null;
+  const effectReconcileReceipt={capabilityRequestId:'cap-reconcile-effect',receiptId:'receipt-reconcile-effect'};
+  effectReconcileStore=createTaskLeaseStore({
+    clock:()=>effectReconcileNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile' && effectReconcileOnce) {
+        effectReconcileOnce=false;
+        effectReconcileNested=effectReconcileStore.reconcileRetry(
+          'wu-reconcile-effect-reentrant',effectReconcileRevision,'effect_confirmed',false,effectReconcileReceipt);
+      }
+      return true;
+    }
+  });
+  effectReconcileStore.enqueue({...base,workUnitId:'wu-reconcile-effect-reentrant',deadline:2900});
+  const effectReconcileLease=effectReconcileStore.acquire(
+    'wu-reconcile-effect-reentrant','worker-reconcile-effect-reentrant',0);
+  const effectReconcileStart=effectReconcileStore.start(
+    'wu-reconcile-effect-reentrant',effectReconcileLease.token);
+  effectReconcileNow=effectReconcileStart.lease.expiresAt;
+  const effectReconcileExpire=effectReconcileStore.expire('wu-reconcile-effect-reentrant');
+  const effectReconcileBefore=effectReconcileStore.inspect('wu-reconcile-effect-reentrant');
+  effectReconcileRevision=effectReconcileBefore.stateRevision;
+  effectReconcileOnce=true;
+  const effectReconcileOuter=effectReconcileStore.reconcileRetry(
+    'wu-reconcile-effect-reentrant',effectReconcileBefore.stateRevision,
+    'effect_confirmed',false,effectReconcileReceipt);
+  const effectReconcileAfter=effectReconcileStore.inspect('wu-reconcile-effect-reentrant');
+  tests.push(['reentrant confirmed-effect reconciliation commits exactly one receipt',
+    effectReconcileStart.ok===true && effectReconcileExpire.ok===true &&
+    effectReconcileNested?.ok===true &&
+    effectReconcileNested.lease.state==='succeeded' &&
+    effectReconcileOuter.ok===false &&
+    effectReconcileOuter.reason==='stale_or_not_expired' &&
+    effectReconcileAfter.state==='succeeded' &&
+    effectReconcileAfter.stateRevision===effectReconcileBefore.stateRevision+1 &&
+    effectReconcileAfter.receipts.length===1 &&
+    effectReconcileAfter.receipts[0].receiptId==='receipt-reconcile-effect']);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
