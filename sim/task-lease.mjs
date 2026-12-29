@@ -1603,5 +1603,34 @@ export function runTaskLeaseTests() {
     reentrantCompleteAfter.stateRevision===reentrantCompleteBefore.stateRevision+1 &&
     reentrantCompleteAfter.receipts.length===0]);
 
+  let reentrantRenewNow=100;
+  let reentrantRenewStore;
+  let reentrantRenewToken=null;
+  let reentrantRenewResult=null;
+  reentrantRenewStore=createTaskLeaseStore({
+    clock:()=>reentrantRenewNow,
+    leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='complete')
+        reentrantRenewResult=reentrantRenewStore.renew(record.workUnitId,
+          reentrantRenewToken,reentrantRenewStore.inspect(record.workUnitId).expiresAt);
+      return true;
+    }
+  });
+  reentrantRenewStore.enqueue({...base,workUnitId:'wu-reentrant-renew-complete',deadline:1200});
+  const reentrantRenewLease=reentrantRenewStore.acquire('wu-reentrant-renew-complete','worker-reentrant-renew',0);
+  const reentrantRenewStart=reentrantRenewStore.start('wu-reentrant-renew-complete',reentrantRenewLease.token);
+  reentrantRenewToken=reentrantRenewStart.token;
+  const reentrantRenewBefore=reentrantRenewStore.inspect('wu-reentrant-renew-complete');
+  const reentrantRenewComplete=reentrantRenewStore.complete('wu-reentrant-renew-complete',reentrantRenewToken,[]);
+  const reentrantRenewAfter=reentrantRenewStore.inspect('wu-reentrant-renew-complete');
+  tests.push(['complete preserves reentrant authorization renewal and rejects stale outer commit',
+    reentrantRenewResult?.ok===true &&
+    reentrantRenewComplete.ok===false && reentrantRenewComplete.reason==='stale_fence' &&
+    reentrantRenewAfter.state==='running' &&
+    reentrantRenewAfter.stateRevision===reentrantRenewBefore.stateRevision+2 &&
+    reentrantRenewAfter.receipts.length===0 &&
+    reentrantRenewAfter.expiresAt>reentrantRenewBefore.expiresAt]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
