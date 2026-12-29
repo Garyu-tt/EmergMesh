@@ -1813,6 +1813,7 @@ export function runTaskLeaseTests() {
     deniedReentrantEffectAfter.stateRevision===deniedReentrantEffectBefore.stateRevision+1 &&
     deniedReentrantEffectAfter.receipts.length===0]);
 
+  let throwingEffectAuthorizationCalls=0;
   let throwingEffectReentrantNow=900;
   let throwingEffectReentrantStore;
   let throwingEffectReentrantCancel=null;
@@ -1821,6 +1822,7 @@ export function runTaskLeaseTests() {
     leaseMs:10,
     authorize:(record,phase)=>{
       if (phase==='effect') {
+        throwingEffectAuthorizationCalls++;
         throwingEffectReentrantCancel=throwingEffectReentrantStore.cancel(record.workUnitId,record.stateRevision);
         throw new Error('effect authorization failed after reentrant cancellation');
       }
@@ -1835,7 +1837,7 @@ export function runTaskLeaseTests() {
     throwingEffectReentrantStart.token,'cap-effect-reentrant-throw','receipt-effect-reentrant-throw');
   const throwingEffectReentrantAfter=throwingEffectReentrantStore.inspect('wu-effect-reentrant-throw');
   tests.push(['reentrant cancellation fences effect authorization exception',
-    throwingEffectReentrantCancel?.ok===true &&
+    throwingEffectAuthorizationCalls===1 && throwingEffectReentrantCancel?.ok===true &&
     throwingEffectReentrantCommit.ok===false && throwingEffectReentrantCommit.reason==='stale_fence' &&
     throwingEffectReentrantAfter.state==='cancelled' &&
     throwingEffectReentrantAfter.stateRevision===throwingEffectReentrantBefore.stateRevision+1 &&
