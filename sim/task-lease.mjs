@@ -308,6 +308,13 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
       return {ok:false,reason:'stale_or_not_expired'};
     if (outcome!=='no_effect' && outcome!=='effect_confirmed')
       return {ok:false,reason:'uncertain_outcome'};
+    // Reconciliation is a privileged state transition. Re-check the revision
+    // after injected policy code because the callback may re-enter this store.
+    const authorizationRevision = r.stateRevision;
+    const permitted = authorized(r, 'reconcile');
+    if (r.stateRevision !== authorizationRevision)
+      return {ok:false,reason:'stale_or_not_expired'};
+    if (!permitted) return {ok:false,reason:'denied'};
     if (outcome==='effect_confirmed') {
       const receipt = ownReconciliationReceipt(reconciliation);
       if (!receipt) return {ok:false,reason:'verified_receipt_required'};
@@ -537,6 +544,53 @@ export function runTaskLeaseTests() {
   tests.push(['lease expires at exact boundary',expired.ok&&expired.lease.state==='expired']);
   const retried=store.reconcileRetry('wu-1',expired.lease.stateRevision,'no_effect',true);
   tests.push(['known no-effect permits retry',retried.ok&&retried.lease.state==='retry_wait']);
+
+  let deniedReconcileNow=1000;
+  const deniedReconcileStore=createTaskLeaseStore({
+    clock:()=>deniedReconcileNow,leaseMs:10,
+    authorize:(_record,phase)=>phase!=='reconcile'
+  });
+  deniedReconcileStore.enqueue({...base,workUnitId:'wu-reconcile-denied',deadline:2000});
+  const deniedReconcileLease=deniedReconcileStore.acquire('wu-reconcile-denied','worker-reconcile-denied',0);
+  const deniedReconcileStart=deniedReconcileStore.start('wu-reconcile-denied',deniedReconcileLease.token);
+  deniedReconcileNow=1010;
+  const deniedReconcileExpired=deniedReconcileStore.expire('wu-reconcile-denied');
+  const deniedReconcileBefore=deniedReconcileStore.inspect('wu-reconcile-denied');
+  const deniedReconcileResult=deniedReconcileStore.reconcileRetry(
+    'wu-reconcile-denied',deniedReconcileExpired.lease.stateRevision,'no_effect',true);
+  const deniedReconcileAfter=deniedReconcileStore.inspect('wu-reconcile-denied');
+  tests.push(['reconciliation policy denial preserves expired record without retry',
+    deniedReconcileStart.ok && !deniedReconcileResult.ok && deniedReconcileResult.reason==='denied' &&
+    deniedReconcileAfter.state==='expired' &&
+    deniedReconcileAfter.stateRevision===deniedReconcileBefore.stateRevision &&
+    deniedReconcileAfter.receipts.length===0]);
+
+  let reentrantReconcileNow=1100;
+  let reentrantReconcileStore;
+  let reentrantReconcileCancel=null;
+  reentrantReconcileStore=createTaskLeaseStore({
+    clock:()=>reentrantReconcileNow,leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='reconcile')
+        reentrantReconcileCancel=reentrantReconcileStore.cancel(record.workUnitId,record.stateRevision);
+      return true;
+    }
+  });
+  reentrantReconcileStore.enqueue({...base,workUnitId:'wu-reconcile-reentrant',deadline:2200});
+  const reentrantReconcileLease=reentrantReconcileStore.acquire('wu-reconcile-reentrant','worker-reconcile-reentrant',0);
+  const reentrantReconcileStart=reentrantReconcileStore.start('wu-reconcile-reentrant',reentrantReconcileLease.token);
+  reentrantReconcileNow=1110;
+  const reentrantReconcileExpired=reentrantReconcileStore.expire('wu-reconcile-reentrant');
+  const reentrantReconcileBefore=reentrantReconcileStore.inspect('wu-reconcile-reentrant');
+  const reentrantReconcileResult=reentrantReconcileStore.reconcileRetry(
+    'wu-reconcile-reentrant',reentrantReconcileExpired.lease.stateRevision,'no_effect',true);
+  const reentrantReconcileAfter=reentrantReconcileStore.inspect('wu-reconcile-reentrant');
+  tests.push(['reentrant cancellation fences reconciliation transition',
+    reentrantReconcileStart.ok && reentrantReconcileCancel?.ok===true &&
+    !reentrantReconcileResult.ok && reentrantReconcileResult.reason==='stale_or_not_expired' &&
+    reentrantReconcileAfter.state==='cancelled' &&
+    reentrantReconcileAfter.stateRevision===reentrantReconcileBefore.stateRevision+1 &&
+    reentrantReconcileAfter.receipts.length===0]);
   const second=store.acquire('wu-1','worker-b',retried.lease.stateRevision);
   tests.push(['retry allocates greater fence',second.ok&&second.lease.fencingToken===2&&second.lease.attempt===2]);
   tests.push(['stale worker cannot start',!store.start('wu-1',oldToken).ok]);
