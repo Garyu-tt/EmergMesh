@@ -2247,5 +2247,42 @@ export function runTaskLeaseTests() {
     reconcileThrowAfter.stateRevision===reconcileThrowBefore.stateRevision &&
     reconcileThrowAfter.receipts.length===0]);
 
+
+  let reconcileRetryThrowNow=5100;
+  let reconcileRetryThrowClockCalls=0;
+  let reconcileRetryThrowAuthCalls=0;
+  const reconcileRetryThrowStore=createTaskLeaseStore({
+    clock:()=>{reconcileRetryThrowClockCalls++;return reconcileRetryThrowNow;},
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile') {
+        reconcileRetryThrowAuthCalls++;
+        throw new Error('retry reconciliation policy unavailable');
+      }
+      return true;
+    }
+  });
+  reconcileRetryThrowStore.enqueue({...base,workUnitId:'wu-reconcile-retry-policy-throw',deadline:6000});
+  const reconcileRetryThrowLease=reconcileRetryThrowStore.acquire(
+    'wu-reconcile-retry-policy-throw','worker-reconcile-retry-policy-throw',0);
+  const reconcileRetryThrowStart=reconcileRetryThrowStore.start(
+    'wu-reconcile-retry-policy-throw',reconcileRetryThrowLease.token);
+  reconcileRetryThrowNow=5110;
+  const reconcileRetryThrowExpired=reconcileRetryThrowStore.expire('wu-reconcile-retry-policy-throw');
+  const reconcileRetryThrowBefore=reconcileRetryThrowStore.inspect('wu-reconcile-retry-policy-throw');
+  const reconcileRetryThrowClockBefore=reconcileRetryThrowClockCalls;
+  const reconcileRetryThrowResult=reconcileRetryThrowStore.reconcileRetry(
+    'wu-reconcile-retry-policy-throw',reconcileRetryThrowBefore.stateRevision,'no_effect',true);
+  const reconcileRetryThrowAfter=reconcileRetryThrowStore.inspect('wu-reconcile-retry-policy-throw');
+  tests.push(['reconciliation authorization exception denies retry without clock or state mutation',
+    reconcileRetryThrowLease.ok===true && reconcileRetryThrowStart.ok===true &&
+    reconcileRetryThrowExpired.ok===true && reconcileRetryThrowAuthCalls===1 &&
+    reconcileRetryThrowResult.ok===false && reconcileRetryThrowResult.reason==='denied' &&
+    reconcileRetryThrowClockCalls===reconcileRetryThrowClockBefore &&
+    reconcileRetryThrowAfter.state==='expired' &&
+    reconcileRetryThrowAfter.stateRevision===reconcileRetryThrowBefore.stateRevision &&
+    reconcileRetryThrowAfter.attempt===reconcileRetryThrowBefore.attempt &&
+    reconcileRetryThrowAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
