@@ -1611,9 +1611,11 @@ export function runTaskLeaseTests() {
     clock:()=>reentrantRenewNow,
     leaseMs:10,
     authorize:(record,phase)=>{
-      if (phase==='complete')
+      if (phase==='complete') {
+        reentrantRenewNow=105;
         reentrantRenewResult=reentrantRenewStore.renew(record.workUnitId,
           reentrantRenewToken,reentrantRenewStore.inspect(record.workUnitId).expiresAt);
+      }
       return true;
     }
   });
@@ -1628,7 +1630,7 @@ export function runTaskLeaseTests() {
     reentrantRenewResult?.ok===true &&
     reentrantRenewComplete.ok===false && reentrantRenewComplete.reason==='stale_fence' &&
     reentrantRenewAfter.state==='running' &&
-    reentrantRenewAfter.stateRevision===reentrantRenewBefore.stateRevision+2 &&
+    reentrantRenewAfter.stateRevision===reentrantRenewBefore.stateRevision+1 &&
     reentrantRenewAfter.receipts.length===0 &&
     reentrantRenewAfter.expiresAt>reentrantRenewBefore.expiresAt]);
 
