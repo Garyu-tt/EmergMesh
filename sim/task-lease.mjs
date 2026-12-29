@@ -2471,29 +2471,29 @@ export function runTaskLeaseTests() {
     hostileOwnKeysAfter.stateRevision===malformedReceiptBefore.stateRevision &&
     hostileOwnKeysAfter.receipts.length===0]);
 
-  const hostileGetDescriptorReceipt=new Proxy(
+  const taskLeaseDescriptorTrapCaseReceipt=new Proxy(
     {capabilityRequestId:'cap-hostile-descriptor',receiptId:'receipt-hostile-descriptor'},
     {getOwnPropertyDescriptor(){throw new Error('receipt descriptor trap executed');}}
   );
-  const hostileGetDescriptorCallsBefore=malformedReceiptAuthorizationCalls;
-  let hostileGetDescriptorThrew=false;
-  let hostileGetDescriptorResult;
+  const taskLeaseDescriptorTrapCaseCallsBefore=malformedReceiptAuthorizationCalls;
+  let taskLeaseDescriptorTrapCaseThrew=false;
+  let taskLeaseDescriptorTrapCaseResult;
   try {
-    hostileGetDescriptorResult=malformedReceiptStore.reconcileRetry(
+    taskLeaseDescriptorTrapCaseResult=malformedReceiptStore.reconcileRetry(
       'wu-malformed-reconcile-receipt',malformedReceiptBefore.stateRevision,
-      'effect_confirmed',false,hostileGetDescriptorReceipt);
+      'effect_confirmed',false,taskLeaseDescriptorTrapCaseReceipt);
   } catch {
-    hostileGetDescriptorThrew=true;
+    taskLeaseDescriptorTrapCaseThrew=true;
   }
-  const hostileGetDescriptorAfter=malformedReceiptStore.inspect('wu-malformed-reconcile-receipt');
+  const taskLeaseDescriptorTrapCaseAfter=malformedReceiptStore.inspect('wu-malformed-reconcile-receipt');
   tests.push(['reconciliation rejects receipt descriptor trap without authorization or mutation',
-    !hostileGetDescriptorThrew &&
-    hostileGetDescriptorResult?.ok===false &&
-    hostileGetDescriptorResult.reason==='verified_receipt_required' &&
-    malformedReceiptAuthorizationCalls===hostileGetDescriptorCallsBefore &&
-    hostileGetDescriptorAfter.state==='expired' &&
-    hostileGetDescriptorAfter.stateRevision===malformedReceiptBefore.stateRevision &&
-    hostileGetDescriptorAfter.receipts.length===0]);
+    !taskLeaseDescriptorTrapCaseThrew &&
+    taskLeaseDescriptorTrapCaseResult?.ok===false &&
+    taskLeaseDescriptorTrapCaseResult.reason==='verified_receipt_required' &&
+    malformedReceiptAuthorizationCalls===taskLeaseDescriptorTrapCaseCallsBefore &&
+    taskLeaseDescriptorTrapCaseAfter.state==='expired' &&
+    taskLeaseDescriptorTrapCaseAfter.stateRevision===malformedReceiptBefore.stateRevision &&
+    taskLeaseDescriptorTrapCaseAfter.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
