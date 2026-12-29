@@ -1964,5 +1964,41 @@ export function runTaskLeaseTests() {
     expireClockThrowAfter.expiresAt===expireClockThrowBefore.expiresAt &&
     expireClockThrowAfter.receipts.length===0]);
 
+  let reentrantThrowNow=2000;
+  let reentrantThrowStore;
+  let reentrantThrowCancel=null;
+  let reentrantThrowArmed=false;
+  reentrantThrowStore=createTaskLeaseStore({
+    clock:()=>{
+      if (reentrantThrowArmed) {
+        reentrantThrowArmed=false;
+        const observed=reentrantThrowStore.inspect('wu-expire-reentrant-clock-throws');
+        reentrantThrowCancel=reentrantThrowStore.cancel(
+          'wu-expire-reentrant-clock-throws',observed.stateRevision);
+        throw new Error('clock failed after reentrant cancellation');
+      }
+      return reentrantThrowNow;
+    },
+    leaseMs:10
+  });
+  reentrantThrowStore.enqueue({...base,workUnitId:'wu-expire-reentrant-clock-throws',deadline:2300});
+  const reentrantThrowLease=reentrantThrowStore.acquire(
+    'wu-expire-reentrant-clock-throws','worker-expire-reentrant-clock-throws',0);
+  const reentrantThrowStart=reentrantThrowStore.start(
+    'wu-expire-reentrant-clock-throws',reentrantThrowLease.token);
+  const reentrantThrowBefore=reentrantThrowStore.inspect('wu-expire-reentrant-clock-throws');
+  reentrantThrowArmed=true;
+  let reentrantThrowObserved=false;
+  try { reentrantThrowStore.expire('wu-expire-reentrant-clock-throws'); }
+  catch (error) {
+    reentrantThrowObserved=error.message==='clock failed after reentrant cancellation';
+  }
+  const reentrantThrowAfter=reentrantThrowStore.inspect('wu-expire-reentrant-clock-throws');
+  tests.push(['clock exception after reentrant cancellation preserves nested state',
+    reentrantThrowStart.ok===true && reentrantThrowCancel?.ok===true &&
+    reentrantThrowObserved && reentrantThrowAfter.state==='cancelled' &&
+    reentrantThrowAfter.stateRevision===reentrantThrowBefore.stateRevision+1 &&
+    reentrantThrowAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
