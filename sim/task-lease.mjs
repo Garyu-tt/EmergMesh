@@ -2295,5 +2295,48 @@ export function runTaskLeaseTests() {
     effectReconcileAfter.receipts.length===1 &&
     effectReconcileAfter.receipts[0].receiptId==='receipt-reconcile-effect']);
 
+
+  let reconcileNestedThrowNow=6100;
+  let reconcileNestedThrowStore;
+  let reconcileNestedThrowOnce=false;
+  let reconcileNestedThrowNested=null;
+  let reconcileNestedThrowCalls=0;
+  reconcileNestedThrowStore=createTaskLeaseStore({
+    clock:()=>reconcileNestedThrowNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile' && reconcileNestedThrowOnce) {
+        reconcileNestedThrowOnce=false;
+        reconcileNestedThrowCalls++;
+        reconcileNestedThrowNested=reconcileNestedThrowStore.reconcileRetry(
+          'wu-reconcile-nested-throw',3,'no_effect',false);
+        throw new Error('policy failed after nested transition');
+      }
+      return true;
+    }
+  });
+  reconcileNestedThrowStore.enqueue({...base,workUnitId:'wu-reconcile-nested-throw',deadline:6500});
+  const reconcileNestedThrowLease=reconcileNestedThrowStore.acquire(
+    'wu-reconcile-nested-throw','worker-reconcile-nested-throw',0);
+  const reconcileNestedThrowStart=reconcileNestedThrowStore.start(
+    'wu-reconcile-nested-throw',reconcileNestedThrowLease.token);
+  reconcileNestedThrowNow=reconcileNestedThrowStart.lease.expiresAt;
+  const reconcileNestedThrowExpired=reconcileNestedThrowStore.expire('wu-reconcile-nested-throw');
+  const reconcileNestedThrowBefore=reconcileNestedThrowStore.inspect('wu-reconcile-nested-throw');
+  reconcileNestedThrowOnce=true;
+  const reconcileNestedThrowOuter=reconcileNestedThrowStore.reconcileRetry(
+    'wu-reconcile-nested-throw',reconcileNestedThrowBefore.stateRevision,'no_effect',true);
+  const reconcileNestedThrowAfter=reconcileNestedThrowStore.inspect('wu-reconcile-nested-throw');
+  tests.push(['reentrant reconciliation fences nested transition even when policy then throws',
+    reconcileNestedThrowLease.ok===true && reconcileNestedThrowStart.ok===true &&
+    reconcileNestedThrowExpired.ok===true && reconcileNestedThrowCalls===1 &&
+    reconcileNestedThrowNested?.ok===false &&
+    reconcileNestedThrowNested.reason==='retry_not_permitted' &&
+    reconcileNestedThrowOuter.ok===false &&
+    reconcileNestedThrowOuter.reason==='stale_or_not_expired' &&
+    reconcileNestedThrowAfter.state==='failed' &&
+    reconcileNestedThrowAfter.stateRevision===reconcileNestedThrowBefore.stateRevision+1 &&
+    reconcileNestedThrowAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
