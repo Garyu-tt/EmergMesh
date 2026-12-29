@@ -1936,5 +1936,30 @@ export function runTaskLeaseTests() {
     reconcileReentrantAfter.attempt===reconcileReentrantBefore.attempt &&
     reconcileReentrantAfter.receipts.length===0 && reconcileReentrantClockCalls===1]);
 
+  let reconcileDeniedNow=31000;
+  const reconcileDeniedStore=createTaskLeaseStore({
+    clock:()=>reconcileDeniedNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>phase!=='reconcile'
+  });
+  reconcileDeniedStore.enqueue({...base,workUnitId:'wu-reconcile-denied',deadline:31200});
+  const reconcileDeniedLease=reconcileDeniedStore.acquire(
+    'wu-reconcile-denied','worker-reconcile-denied',0);
+  const reconcileDeniedStart=reconcileDeniedStore.start(
+    'wu-reconcile-denied',reconcileDeniedLease.token);
+  reconcileDeniedNow=reconcileDeniedStart.lease.expiresAt;
+  const reconcileDeniedExpired=reconcileDeniedStore.expire('wu-reconcile-denied');
+  const reconcileDeniedBefore=reconcileDeniedStore.inspect('wu-reconcile-denied');
+  const reconcileDeniedResult=reconcileDeniedStore.reconcileRetry(
+    'wu-reconcile-denied',reconcileDeniedBefore.stateRevision,'no_effect',true);
+  const reconcileDeniedAfter=reconcileDeniedStore.inspect('wu-reconcile-denied');
+  tests.push(['denied reconciliation preserves expired state and revision',
+    reconcileDeniedExpired.ok && !reconcileDeniedResult.ok &&
+    reconcileDeniedResult.reason==='denied' &&
+    reconcileDeniedAfter.state==='expired' &&
+    reconcileDeniedAfter.stateRevision===reconcileDeniedBefore.stateRevision &&
+    reconcileDeniedAfter.attempt===reconcileDeniedBefore.attempt &&
+    reconcileDeniedAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
