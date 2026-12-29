@@ -1876,5 +1876,33 @@ export function runTaskLeaseTests() {
     throwingCancelAfter.stateRevision===throwingCancelBefore.stateRevision &&
     throwingCancelAfter.receipts.length===0]);
 
+
+  let reentrantCancelNow=1100;
+  let reentrantCancelStore;
+  let reentrantCancelComplete=null;
+  reentrantCancelStore=createTaskLeaseStore({
+    clock:()=>reentrantCancelNow,
+    leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='cancel')
+        reentrantCancelComplete=reentrantCancelStore.complete(record.workUnitId,
+          reentrantCancelStore.inspect(record.workUnitId) && reentrantCancelToken, []);
+      return true;
+    }
+  });
+  reentrantCancelStore.enqueue({...base,workUnitId:'wu-cancel-reentrant-complete',deadline:1400});
+  const reentrantCancelLease=reentrantCancelStore.acquire('wu-cancel-reentrant-complete','worker-cancel-reentrant',0);
+  const reentrantCancelStart=reentrantCancelStore.start('wu-cancel-reentrant-complete',reentrantCancelLease.token);
+  const reentrantCancelToken=reentrantCancelStart.token;
+  const reentrantCancelBefore=reentrantCancelStore.inspect('wu-cancel-reentrant-complete');
+  const reentrantCancelResult=reentrantCancelStore.cancel('wu-cancel-reentrant-complete',reentrantCancelBefore.stateRevision);
+  const reentrantCancelAfter=reentrantCancelStore.inspect('wu-cancel-reentrant-complete');
+  tests.push(['reentrant completion fences outer cancellation', 
+    reentrantCancelComplete?.ok===true &&
+    reentrantCancelResult.ok===false && reentrantCancelResult.reason==='stale_revision' &&
+    reentrantCancelAfter.state==='succeeded' &&
+    reentrantCancelAfter.stateRevision===reentrantCancelBefore.stateRevision+1 &&
+    reentrantCancelAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
