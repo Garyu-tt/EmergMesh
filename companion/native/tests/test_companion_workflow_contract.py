@@ -61,8 +61,8 @@ class CompanionWorkflowContract(unittest.TestCase):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertEqual(text.count("EXOUI_READ_TOKEN: ${{ secrets.EXOUI_READ_TOKEN }}"), 2)
         self.assertEqual(text.count("git ls-tree HEAD companion/native/dependencies/exoui"), 2)
-        self.assertEqual(text.count("persist-credentials: false"), 4)
-        self.assertIn("No floating or vendored fallback is used", text)
+        self.assertEqual(text.count("persist-credentials: false"), 5)
+        self.assertIn("no floating or vendored fallback is used", text)
 
 
 if __name__ == "__main__":
