@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['companion/native/**', '.gitmodules', '.github/workflows/companion-native.yml']
   push:
-    branches: ['companion/native-win32-20261218', 'companion/exoui-visual-20261218', 'companion/native-060-live-topology', main]
+    branches: ['companion/**', 'chat/**', 'qa/**', main]
     paths: ['companion/native/**', '.gitmodules', '.github/workflows/companion-native.yml']
   workflow_dispatch:
 permissions:
@@ -20,8 +20,10 @@ jobs:
           persist-credentials: false
       - name: Compile bounded diagnostics tests without private ExoUI
         run: |
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -I companion/native/include companion/native/tests/ui_diagnostics_tests.cpp -o /tmp/em-ui-diagnostics-tests
-      - name: Run bounded diagnostics tests
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all -I companion/native/include companion/native/tests/ui_diagnostics_tests.cpp -o /tmp/em-ui-diagnostics-tests
+      - name: Run bounded diagnostics tests with address and undefined behavior sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
         run: /tmp/em-ui-diagnostics-tests
   portable:
     runs-on: ubuntu-latest
