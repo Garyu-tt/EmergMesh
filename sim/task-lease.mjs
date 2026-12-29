@@ -1897,5 +1897,44 @@ export function runTaskLeaseTests() {
     throwingEffectReentrantAfter.stateRevision===throwingEffectReentrantBefore.stateRevision+1 &&
     throwingEffectReentrantAfter.receipts.length===0]);
 
+
+  let reconcileReentrantNow=30000;
+  let reconcileReentrantClockCalls=0;
+  let reconcileReentrantStore;
+  let reconcileReentrantNested=null;
+  let reconcileReentrantNestedStarted=false;
+  reconcileReentrantStore=createTaskLeaseStore({
+    clock:()=>{reconcileReentrantClockCalls++;return reconcileReentrantNow;},
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile' && !reconcileReentrantNestedStarted) {
+        reconcileReentrantNestedStarted=true;
+        const before=reconcileReentrantStore.inspect('wu-reentrant-reconcile');
+        reconcileReentrantNested=reconcileReentrantStore.reconcileRetry(
+          'wu-reentrant-reconcile',before.stateRevision,'no_effect',true);
+      }
+      return true;
+    }
+  });
+  reconcileReentrantStore.enqueue({...base,workUnitId:'wu-reentrant-reconcile',deadline:30200});
+  const reconcileReentrantLease=reconcileReentrantStore.acquire(
+    'wu-reentrant-reconcile','worker-reentrant-reconcile',0);
+  const reconcileReentrantStart=reconcileReentrantStore.start(
+    'wu-reentrant-reconcile',reconcileReentrantLease.token);
+  reconcileReentrantNow=reconcileReentrantStart.lease.expiresAt;
+  const reconcileReentrantExpired=reconcileReentrantStore.expire('wu-reentrant-reconcile');
+  reconcileReentrantClockCalls=0;
+  const reconcileReentrantBefore=reconcileReentrantStore.inspect('wu-reentrant-reconcile');
+  const reconcileReentrantOuter=reconcileReentrantStore.reconcileRetry(
+    'wu-reentrant-reconcile',reconcileReentrantBefore.stateRevision,'no_effect',true);
+  const reconcileReentrantAfter=reconcileReentrantStore.inspect('wu-reentrant-reconcile');
+  tests.push(['reentrant reconciliation commits once and fences the stale outer retry',
+    reconcileReentrantExpired.ok && reconcileReentrantNested?.ok===true &&
+    !reconcileReentrantOuter.ok && reconcileReentrantOuter.reason==='stale_or_not_expired' &&
+    reconcileReentrantAfter.state==='retry_wait' &&
+    reconcileReentrantAfter.stateRevision===reconcileReentrantBefore.stateRevision+1 &&
+    reconcileReentrantAfter.attempt===reconcileReentrantBefore.attempt &&
+    reconcileReentrantAfter.receipts.length===0 && reconcileReentrantClockCalls===1]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
