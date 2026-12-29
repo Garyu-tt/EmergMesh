@@ -1787,6 +1787,7 @@ export function runTaskLeaseTests() {
     reentrantEffectAfter.receipts.length===0]);
 
 
+  let deniedReentrantEffectAuthorizationCalls=0;
   let deniedReentrantEffectNow=800;
   let deniedReentrantEffectStore;
   let deniedReentrantEffectCancel=null;
@@ -1794,8 +1795,10 @@ export function runTaskLeaseTests() {
     clock:()=>deniedReentrantEffectNow,
     leaseMs:10,
     authorize:(record,phase)=>{
-      if (phase==='effect')
+      if (phase==='effect') {
+        deniedReentrantEffectAuthorizationCalls++;
         deniedReentrantEffectCancel=deniedReentrantEffectStore.cancel(record.workUnitId,record.stateRevision);
+      }
       return phase !== 'effect';
     }
   });
@@ -1807,7 +1810,7 @@ export function runTaskLeaseTests() {
     deniedReentrantEffectStart.token,'cap-effect-reentrant-denial','receipt-effect-reentrant-denial');
   const deniedReentrantEffectAfter=deniedReentrantEffectStore.inspect('wu-effect-reentrant-denial');
   tests.push(['reentrant cancellation fences denied effect authorization',
-    deniedReentrantEffectCancel?.ok===true &&
+    deniedReentrantEffectAuthorizationCalls===1 && deniedReentrantEffectCancel?.ok===true &&
     deniedReentrantEffectCommit.ok===false && deniedReentrantEffectCommit.reason==='stale_fence' &&
     deniedReentrantEffectAfter.state==='cancelled' &&
     deniedReentrantEffectAfter.stateRevision===deniedReentrantEffectBefore.stateRevision+1 &&
