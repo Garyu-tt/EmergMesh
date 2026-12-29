@@ -296,8 +296,11 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     if (!['leased','running'].includes(r.state))
       return {ok:false,reason:'not_expired'};
     const clockRevision = r.stateRevision;
-    if (readNow()<r.expiresAt) return {ok:false,reason:'not_expired'};
+    const now = readNow();
+    // The injected clock may re-enter the store. A concurrent state change
+    // takes precedence over the time-based not-expired result.
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_revision'};
+    if (now < r.expiresAt) return {ok:false,reason:'not_expired'};
     r.state='expired'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
   }
@@ -1940,6 +1943,39 @@ export function runTaskLeaseTests() {
     reentrantExpireAfter.state==='cancelled' &&
     reentrantExpireAfter.stateRevision===reentrantExpireBefore.stateRevision+1 &&
     reentrantExpireAfter.receipts.length===0]);
+
+  let predeadlineExpireNow=2300;
+  let predeadlineExpireStore;
+  let predeadlineReenter=false;
+  let predeadlineCancel=null;
+  predeadlineExpireStore=createTaskLeaseStore({
+    clock:()=>{
+      if (predeadlineReenter) {
+        predeadlineReenter=false;
+        const observed=predeadlineExpireStore.inspect('wu-expire-predeadline-reentrant');
+        predeadlineCancel=predeadlineExpireStore.cancel(
+          'wu-expire-predeadline-reentrant',observed.stateRevision);
+      }
+      return predeadlineExpireNow;
+    },
+    leaseMs:10
+  });
+  predeadlineExpireStore.enqueue({...base,workUnitId:'wu-expire-predeadline-reentrant',deadline:2500});
+  const predeadlineLease=predeadlineExpireStore.acquire(
+    'wu-expire-predeadline-reentrant','worker-expire-predeadline',0);
+  const predeadlineStart=predeadlineExpireStore.start(
+    'wu-expire-predeadline-reentrant',predeadlineLease.token);
+  const predeadlineBefore=predeadlineExpireStore.inspect('wu-expire-predeadline-reentrant');
+  predeadlineExpireNow=predeadlineBefore.expiresAt-1;
+  predeadlineReenter=true;
+  const predeadlineResult=predeadlineExpireStore.expire('wu-expire-predeadline-reentrant');
+  const predeadlineAfter=predeadlineExpireStore.inspect('wu-expire-predeadline-reentrant');
+  tests.push(['reentrant cancellation before expiry fences time-based not-expired result',
+    predeadlineStart.ok===true && predeadlineCancel?.ok===true &&
+    predeadlineResult.ok===false && predeadlineResult.reason==='stale_revision' &&
+    predeadlineAfter.state==='cancelled' &&
+    predeadlineAfter.stateRevision===predeadlineBefore.stateRevision+1 &&
+    predeadlineAfter.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
