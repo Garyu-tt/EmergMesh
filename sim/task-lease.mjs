@@ -1904,12 +1904,14 @@ export function runTaskLeaseTests() {
     reentrantCancelAfter.stateRevision===reentrantCancelBefore.stateRevision+1 &&
     reentrantCancelAfter.receipts.length===0]);
 
+  let reentrantExpireClockCalls=0;
   let reentrantExpireNow=1300;
   let reentrantExpireStore;
   let reenterOnNextClock=false;
   let reentrantExpireCancel=null;
   reentrantExpireStore=createTaskLeaseStore({
     clock:()=>{
+      reentrantExpireClockCalls++;
       if (reenterOnNextClock) {
         reenterOnNextClock=false;
         const observed=reentrantExpireStore.inspect('wu-expire-reentrant-cancel');
@@ -1927,11 +1929,13 @@ export function runTaskLeaseTests() {
     'wu-expire-reentrant-cancel',reentrantExpireLease.token);
   const reentrantExpireBefore=reentrantExpireStore.inspect('wu-expire-reentrant-cancel');
   reentrantExpireNow=reentrantExpireBefore.expiresAt;
+  const reentrantExpireClockCallsBefore=reentrantExpireClockCalls;
   reenterOnNextClock=true;
   const reentrantExpireResult=reentrantExpireStore.expire('wu-expire-reentrant-cancel');
   const reentrantExpireAfter=reentrantExpireStore.inspect('wu-expire-reentrant-cancel');
   tests.push(['reentrant cancellation during clock read fences expiry',
     reentrantExpireStart.ok===true && reentrantExpireCancel?.ok===true &&
+    reentrantExpireClockCalls===reentrantExpireClockCallsBefore+1 &&
     reentrantExpireResult.ok===false && reentrantExpireResult.reason==='stale_revision' &&
     reentrantExpireAfter.state==='cancelled' &&
     reentrantExpireAfter.stateRevision===reentrantExpireBefore.stateRevision+1 &&
