@@ -12,6 +12,17 @@ concurrency:
   group: companion-native-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  diagnostics-portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile bounded diagnostics tests without private ExoUI
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -fsanitize=undefined -fno-sanitize-recover=all -I companion/native/include companion/native/tests/ui_diagnostics_tests.cpp -o /tmp/em-ui-diagnostics-tests
+      - name: Run bounded diagnostics tests
+        run: /tmp/em-ui-diagnostics-tests
   portable:
     runs-on: ubuntu-latest
     steps:
