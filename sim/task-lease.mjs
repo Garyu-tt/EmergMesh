@@ -1904,5 +1904,38 @@ export function runTaskLeaseTests() {
     reentrantCancelAfter.stateRevision===reentrantCancelBefore.stateRevision+1 &&
     reentrantCancelAfter.receipts.length===0]);
 
+  let reentrantExpireNow=1300;
+  let reentrantExpireStore;
+  let reenterOnNextClock=false;
+  let reentrantExpireCancel=null;
+  reentrantExpireStore=createTaskLeaseStore({
+    clock:()=>{
+      if (reenterOnNextClock) {
+        reenterOnNextClock=false;
+        const observed=reentrantExpireStore.inspect('wu-expire-reentrant-cancel');
+        reentrantExpireCancel=reentrantExpireStore.cancel(
+          'wu-expire-reentrant-cancel',observed.stateRevision);
+      }
+      return reentrantExpireNow;
+    },
+    leaseMs:10
+  });
+  reentrantExpireStore.enqueue({...base,workUnitId:'wu-expire-reentrant-cancel',deadline:1500});
+  const reentrantExpireLease=reentrantExpireStore.acquire(
+    'wu-expire-reentrant-cancel','worker-expire-reentrant',0);
+  const reentrantExpireStart=reentrantExpireStore.start(
+    'wu-expire-reentrant-cancel',reentrantExpireLease.token);
+  const reentrantExpireBefore=reentrantExpireStore.inspect('wu-expire-reentrant-cancel');
+  reentrantExpireNow=reentrantExpireBefore.expiresAt;
+  reenterOnNextClock=true;
+  const reentrantExpireResult=reentrantExpireStore.expire('wu-expire-reentrant-cancel');
+  const reentrantExpireAfter=reentrantExpireStore.inspect('wu-expire-reentrant-cancel');
+  tests.push(['reentrant cancellation during clock read fences expiry',
+    reentrantExpireStart.ok===true && reentrantExpireCancel?.ok===true &&
+    reentrantExpireResult.ok===false && reentrantExpireResult.reason==='stale_revision' &&
+    reentrantExpireAfter.state==='cancelled' &&
+    reentrantExpireAfter.stateRevision===reentrantExpireBefore.stateRevision+1 &&
+    reentrantExpireAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
