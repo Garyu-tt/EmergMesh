@@ -2338,5 +2338,55 @@ export function runTaskLeaseTests() {
     reconcileNestedThrowAfter.stateRevision===reconcileNestedThrowBefore.stateRevision+1 &&
     reconcileNestedThrowAfter.receipts.length===0]);
 
+
+  let reconcileEffectThrowNow=6200;
+  let reconcileEffectThrowStore;
+  let reconcileEffectThrowOnce=false;
+  let reconcileEffectThrowNested=null;
+  let reconcileEffectThrowCalls=0;
+  const reconcileEffectThrowReceipt={
+    capabilityRequestId:'cap-reconcile-effect-throw',
+    receiptId:'receipt-reconcile-effect-throw'
+  };
+  reconcileEffectThrowStore=createTaskLeaseStore({
+    clock:()=>reconcileEffectThrowNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile' && reconcileEffectThrowOnce) {
+        reconcileEffectThrowOnce=false;
+        reconcileEffectThrowCalls++;
+        reconcileEffectThrowNested=reconcileEffectThrowStore.reconcileRetry(
+          'wu-reconcile-effect-throw',3,'effect_confirmed',false,
+          reconcileEffectThrowReceipt);
+        throw new Error('policy failed after confirmed nested effect');
+      }
+      return true;
+    }
+  });
+  reconcileEffectThrowStore.enqueue({...base,workUnitId:'wu-reconcile-effect-throw',deadline:6600});
+  const reconcileEffectThrowLease=reconcileEffectThrowStore.acquire(
+    'wu-reconcile-effect-throw','worker-reconcile-effect-throw',0);
+  const reconcileEffectThrowStart=reconcileEffectThrowStore.start(
+    'wu-reconcile-effect-throw',reconcileEffectThrowLease.token);
+  reconcileEffectThrowNow=reconcileEffectThrowStart.lease.expiresAt;
+  const reconcileEffectThrowExpired=reconcileEffectThrowStore.expire('wu-reconcile-effect-throw');
+  const reconcileEffectThrowBefore=reconcileEffectThrowStore.inspect('wu-reconcile-effect-throw');
+  reconcileEffectThrowOnce=true;
+  const reconcileEffectThrowOuter=reconcileEffectThrowStore.reconcileRetry(
+    'wu-reconcile-effect-throw',reconcileEffectThrowBefore.stateRevision,
+    'effect_confirmed',false,reconcileEffectThrowReceipt);
+  const reconcileEffectThrowAfter=reconcileEffectThrowStore.inspect('wu-reconcile-effect-throw');
+  tests.push(['confirmed nested reconciliation remains authoritative when outer policy throws',
+    reconcileEffectThrowLease.ok===true && reconcileEffectThrowStart.ok===true &&
+    reconcileEffectThrowExpired.ok===true && reconcileEffectThrowCalls===1 &&
+    reconcileEffectThrowNested?.ok===true &&
+    reconcileEffectThrowNested.lease.state==='succeeded' &&
+    reconcileEffectThrowOuter.ok===false &&
+    reconcileEffectThrowOuter.reason==='stale_or_not_expired' &&
+    reconcileEffectThrowAfter.state==='succeeded' &&
+    reconcileEffectThrowAfter.stateRevision===reconcileEffectThrowBefore.stateRevision+1 &&
+    reconcileEffectThrowAfter.receipts.length===1 &&
+    reconcileEffectThrowAfter.receipts[0].receiptId==='receipt-reconcile-effect-throw']);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
