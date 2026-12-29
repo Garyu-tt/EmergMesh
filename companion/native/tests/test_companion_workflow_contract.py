@@ -17,20 +17,22 @@ EXPECTED_PATHS = {
 
 
 def trigger_block(text: str, name: str) -> str:
-    match = re.search(
+    matches = list(re.finditer(
         rf"(?ms)^  {re.escape(name)}:\n(.*?)(?=^  [A-Za-z_][A-Za-z0-9_-]*:|\Z)",
         text,
-    )
-    if not match:
-        raise AssertionError(f"missing top-level {name!r} trigger")
-    return match.group(1)
+    ))
+    if len(matches) != 1:
+        raise AssertionError(
+            f"expected exactly one {name!r} trigger, found {len(matches)}"
+        )
+    return matches[0].group(1)
 
 
 def inline_list(block: str, key: str) -> set[str]:
     match = re.search(rf"(?m)^    {re.escape(key)}:\s*\[([^]]*)\]\s*$", block)
     if not match:
         raise AssertionError(f"{key} must use the reviewed inline list form")
-    values = [item.strip().strip("\"'") for item in match.group(1).split(",")]
+    values = [item.strip().strip("\\"'") for item in match.group(1).split(",")]
     if len(values) != len(set(values)):
         raise AssertionError(f"{key} contains duplicate entries")
     return set(values)
@@ -45,9 +47,17 @@ class CompanionWorkflowContract(unittest.TestCase):
         self.assertEqual(inline_list(push, "paths"), EXPECTED_PATHS)
         self.assertEqual(inline_list(pull, "paths"), EXPECTED_PATHS)
 
+    def test_duplicate_event_sections_are_rejected(self):
+        duplicate = "on:\n  push:\n    branches: [main]\n  push:\n    branches: [chat/**]\n"
+        with self.assertRaisesRegex(AssertionError, "exactly one 'push'"):
+            trigger_block(duplicate, "push")
+        duplicate_pull = "on:\n  pull_request:\n    paths: [src/**]\n  pull_request:\n    paths: [tests/**]\n"
+        with self.assertRaisesRegex(AssertionError, "exactly one 'pull_request'"):
+            trigger_block(duplicate_pull, "pull_request")
+
     def test_diagnostics_gate_precedes_private_dependency_jobs(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        jobs = re.search(r"(?ms)^jobs:\n(.*)\Z", text)
+        jobs = re.search(r"(?ms)^jobs:\n(.*)\\Z", text)
         self.assertIsNotNone(jobs)
         section = jobs.group(1)
         positions = [section.find(f"  {job}:") for job in
