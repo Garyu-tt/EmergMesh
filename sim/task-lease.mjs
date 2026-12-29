@@ -2147,6 +2147,8 @@ export function runTaskLeaseTests() {
     expireReentrantRenewFenceExpire.ok===false &&
     expireReentrantRenewFenceExpire.reason==='stale_revision' &&
     expireReentrantRenewFenceAfter.state==='running' &&
+    expireReentrantRenewFenceNow===1801 &&
+    expireReentrantRenewFenceNow<expireReentrantRenewFenceAfter.expiresAt &&
     expireReentrantRenewFenceAfter.expiresAt===1811 &&
     expireReentrantRenewFenceAfter.stateRevision===expireReentrantRenewFenceBefore.stateRevision+1 &&
     expireReentrantRenewFenceAfter.receipts.length===0]);
