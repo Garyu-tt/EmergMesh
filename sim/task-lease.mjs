@@ -2229,5 +2229,44 @@ export function runTaskLeaseTests() {
     expireLeasedCancelAfter.stateRevision===expireLeasedCancelBefore.stateRevision+1 &&
     expireLeasedCancelAfter.receipts.length===0]);
 
+  let lateReentrantNow=1950;
+  let lateReentrantStore;
+  let lateReentrantEnabled=false;
+  let lateReentrantRenew=null;
+  let lateReentrantSample=0;
+  lateReentrantStore=createTaskLeaseStore({
+    clock:()=>{
+      if (lateReentrantEnabled) {
+        lateReentrantEnabled=false;
+        lateReentrantNow=1951;
+        lateReentrantRenew=lateReentrantStore.renew(
+          'wu-expire-late-reentrant-renew',lateReentrantToken,lateReentrantExpiry);
+        lateReentrantNow=1962;
+        lateReentrantSample=lateReentrantNow;
+      }
+      return lateReentrantNow;
+    },
+    leaseMs:10
+  });
+  lateReentrantStore.enqueue({...base,workUnitId:'wu-expire-late-reentrant-renew',deadline:2100});
+  const lateReentrantLease=lateReentrantStore.acquire(
+    'wu-expire-late-reentrant-renew','worker-late-reentrant-renew',0);
+  const lateReentrantStart=lateReentrantStore.start(
+    'wu-expire-late-reentrant-renew',lateReentrantLease.token);
+  const lateReentrantToken=lateReentrantStart.token;
+  const lateReentrantExpiry=lateReentrantStart.lease.expiresAt;
+  lateReentrantEnabled=true;
+  const lateReentrantExpire=lateReentrantStore.expire('wu-expire-late-reentrant-renew');
+  const lateReentrantAfter=lateReentrantStore.inspect('wu-expire-late-reentrant-renew');
+  tests.push(['revision fence takes precedence even when outer clock sample is beyond renewed expiry',
+    lateReentrantRenew?.ok===true &&
+    lateReentrantSample>lateReentrantRenew.lease.expiresAt &&
+    lateReentrantExpire.ok===false &&
+    lateReentrantExpire.reason==='stale_revision' &&
+    lateReentrantAfter.state==='running' &&
+    lateReentrantAfter.expiresAt===lateReentrantRenew.lease.expiresAt &&
+    lateReentrantAfter.stateRevision===lateReentrantStart.lease.stateRevision+1 &&
+    lateReentrantAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
