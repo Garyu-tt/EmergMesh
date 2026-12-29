@@ -2393,8 +2393,9 @@ export function runTaskLeaseTests() {
 
   let malformedReceiptGetterCalled=false;
   let malformedReceiptAuthorizationCalls=0;
+  let malformedReceiptNow=6300;
   const malformedReceiptStore=createTaskLeaseStore({
-    clock:()=>6300,
+    clock:()=>malformedReceiptNow,
     leaseMs:10,
     authorize:()=>{malformedReceiptAuthorizationCalls++;return true;}
   });
@@ -2403,6 +2404,7 @@ export function runTaskLeaseTests() {
     'wu-malformed-reconcile-receipt','worker-malformed-reconcile-receipt',0);
   const malformedReceiptStart=malformedReceiptStore.start(
     'wu-malformed-reconcile-receipt',malformedReceiptLease.token);
+  malformedReceiptNow=malformedReceiptStart.lease.expiresAt;
   const malformedReceiptExpired=malformedReceiptStore.expire(
     'wu-malformed-reconcile-receipt');
   const malformedReceiptBefore=malformedReceiptStore.inspect(
