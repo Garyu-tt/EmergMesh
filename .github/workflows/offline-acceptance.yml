@@ -6,6 +6,8 @@ on:
     branches:
       - main
       - architecture/r03-simulator
+      - 'chat/**'
+      - 'qa/**'
 
 permissions:
   contents: read
