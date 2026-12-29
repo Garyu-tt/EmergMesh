@@ -1634,5 +1634,31 @@ export function runTaskLeaseTests() {
     reentrantRenewAfter.receipts.length===0 &&
     reentrantRenewAfter.expiresAt>reentrantRenewBefore.expiresAt]);
 
+  let rejectedRenewNow=200;
+  let rejectedRenewStore;
+  let rejectedRenewResult=null;
+  rejectedRenewStore=createTaskLeaseStore({
+    clock:()=>rejectedRenewNow,
+    leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='complete')
+        rejectedRenewResult=rejectedRenewStore.renew(record.workUnitId,
+          rejectedRenewToken,rejectedRenewStore.inspect(record.workUnitId).expiresAt+1);
+      return true;
+    }
+  });
+  rejectedRenewStore.enqueue({...base,workUnitId:'wu-rejected-reentrant-renew',deadline:1200});
+  const rejectedRenewLease=rejectedRenewStore.acquire('wu-rejected-reentrant-renew','worker-rejected-renew',0);
+  const rejectedRenewStart=rejectedRenewStore.start('wu-rejected-reentrant-renew',rejectedRenewLease.token);
+  const rejectedRenewToken=rejectedRenewStart.token;
+  const rejectedRenewBefore=rejectedRenewStore.inspect('wu-rejected-reentrant-renew');
+  const rejectedRenewComplete=rejectedRenewStore.complete('wu-rejected-reentrant-renew',rejectedRenewToken,[]);
+  const rejectedRenewAfter=rejectedRenewStore.inspect('wu-rejected-reentrant-renew');
+  tests.push(['stale reentrant renewal cannot block an otherwise valid completion',
+    rejectedRenewResult?.ok===false && rejectedRenewResult.reason==='stale_fence' &&
+    rejectedRenewComplete.ok===true && rejectedRenewAfter.state==='succeeded' &&
+    rejectedRenewAfter.stateRevision===rejectedRenewBefore.stateRevision+1 &&
+    rejectedRenewAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
