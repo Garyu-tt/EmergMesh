@@ -308,6 +308,13 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
       return {ok:false,reason:'stale_or_not_expired'};
     if (outcome!=='no_effect' && outcome!=='effect_confirmed')
       return {ok:false,reason:'uncertain_outcome'};
+    // Reconciliation is an authority-bearing transition, not a recovery bypass.
+    // The callback may re-enter this store, so fence its decision before effects.
+    const authorizationRevision = r.stateRevision;
+    const permitted = authorized(r, 'reconcile');
+    if (r.stateRevision !== authorizationRevision || r.state !== 'expired')
+      return {ok:false,reason:'stale_or_not_expired'};
+    if (!permitted) return {ok:false,reason:'denied'};
     if (outcome==='effect_confirmed') {
       const receipt = ownReconciliationReceipt(reconciliation);
       if (!receipt) return {ok:false,reason:'verified_receipt_required'};
@@ -663,6 +670,17 @@ export function runTaskLeaseTests() {
   tests.push(['exact lease deadline expires',uncertain.ok&&uncertain.lease.state==='expired']);
   const unknown = store.reconcileRetry('wu-3',uncertain.lease.stateRevision,'ambiguous',true);
   tests.push(['ambiguous outcome is not retried',!unknown.ok&&unknown.reason==='uncertain_outcome'&&store.inspect('wu-3').state==='expired']);
+  allowed=false;
+  const deniedReconcileBefore=store.inspect('wu-3');
+  const deniedReconcile=store.reconcileRetry('wu-3',deniedReconcileBefore.stateRevision,'no_effect',true);
+  const deniedReconcileAfter=store.inspect('wu-3');
+  tests.push(['reconciliation authorization denial preserves expired lease without consuming retry',
+    !deniedReconcile.ok && deniedReconcile.reason==='denied' &&
+    deniedReconcileAfter.state==='expired' &&
+    deniedReconcileAfter.stateRevision===deniedReconcileBefore.stateRevision &&
+    deniedReconcileAfter.attempt===deniedReconcileBefore.attempt &&
+    deniedReconcileAfter.receipts.length===deniedReconcileBefore.receipts.length]);
+  allowed=true;
   const missingReceipt = store.reconcileRetry('wu-3',uncertain.lease.stateRevision,'effect_confirmed',false);
   tests.push(['effect confirmation requires a receipt',!missingReceipt.ok&&missingReceipt.reason==='verified_receipt_required']);
   const wrongDigest={...third.token,digest:'sha256:forged'};
