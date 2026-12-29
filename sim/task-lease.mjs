@@ -1815,5 +1815,33 @@ export function runTaskLeaseTests() {
     deniedReentrantEffectAfter.stateRevision===deniedReentrantEffectBefore.stateRevision+1 &&
     deniedReentrantEffectAfter.receipts.length===0]);
 
+  let throwingEffectReentrantNow=900;
+  let throwingEffectReentrantStore;
+  let throwingEffectReentrantCancel=null;
+  throwingEffectReentrantStore=createTaskLeaseStore({
+    clock:()=>throwingEffectReentrantNow,
+    leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='effect') {
+        throwingEffectReentrantCancel=throwingEffectReentrantStore.cancel(record.workUnitId,record.stateRevision);
+        throw new Error('effect authorization failed after reentrant cancellation');
+      }
+      return true;
+    }
+  });
+  throwingEffectReentrantStore.enqueue({...base,workUnitId:'wu-effect-reentrant-throw',deadline:1200});
+  const throwingEffectReentrantLease=throwingEffectReentrantStore.acquire('wu-effect-reentrant-throw','worker-effect-reentrant-throw',0);
+  const throwingEffectReentrantStart=throwingEffectReentrantStore.start('wu-effect-reentrant-throw',throwingEffectReentrantLease.token);
+  const throwingEffectReentrantBefore=throwingEffectReentrantStore.inspect('wu-effect-reentrant-throw');
+  const throwingEffectReentrantCommit=throwingEffectReentrantStore.commitReceipt('wu-effect-reentrant-throw',
+    throwingEffectReentrantStart.token,'cap-effect-reentrant-throw','receipt-effect-reentrant-throw');
+  const throwingEffectReentrantAfter=throwingEffectReentrantStore.inspect('wu-effect-reentrant-throw');
+  tests.push(['reentrant cancellation fences effect authorization exception',
+    throwingEffectReentrantCancel?.ok===true &&
+    throwingEffectReentrantCommit.ok===false && throwingEffectReentrantCommit.reason==='stale_fence' &&
+    throwingEffectReentrantAfter.state==='cancelled' &&
+    throwingEffectReentrantAfter.stateRevision===throwingEffectReentrantBefore.stateRevision+1 &&
+    throwingEffectReentrantAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
