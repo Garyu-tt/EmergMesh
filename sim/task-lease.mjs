@@ -1660,5 +1660,33 @@ export function runTaskLeaseTests() {
     rejectedRenewAfter.stateRevision===rejectedRenewBefore.stateRevision+1 &&
     rejectedRenewAfter.receipts.length===0]);
 
+  let deniedRenewNow=300;
+  let deniedRenewStore;
+  let deniedRenewToken=null;
+  let deniedRenewResult=null;
+  deniedRenewStore=createTaskLeaseStore({
+    clock:()=>deniedRenewNow,
+    leaseMs:10,
+    authorize:(record,phase)=>{
+      if (phase==='complete')
+        deniedRenewResult=deniedRenewStore.renew(record.workUnitId,
+          deniedRenewToken,deniedRenewStore.inspect(record.workUnitId).expiresAt);
+      return phase!=='renew';
+    }
+  });
+  deniedRenewStore.enqueue({...base,workUnitId:'wu-denied-reentrant-renew',deadline:1200});
+  const deniedRenewLease=deniedRenewStore.acquire('wu-denied-reentrant-renew','worker-denied-renew',0);
+  const deniedRenewStart=deniedRenewStore.start('wu-denied-reentrant-renew',deniedRenewLease.token);
+  deniedRenewToken=deniedRenewStart.token;
+  const deniedRenewBefore=deniedRenewStore.inspect('wu-denied-reentrant-renew');
+  const deniedRenewComplete=deniedRenewStore.complete('wu-denied-reentrant-renew',deniedRenewToken,[]);
+  const deniedRenewAfter=deniedRenewStore.inspect('wu-denied-reentrant-renew');
+  tests.push(['denied reentrant renewal fences the outer completion',
+    deniedRenewResult?.ok===false && deniedRenewResult.reason==='denied' &&
+    deniedRenewComplete.ok===false && deniedRenewComplete.reason==='stale_fence' &&
+    deniedRenewAfter.state==='denied' &&
+    deniedRenewAfter.stateRevision===deniedRenewBefore.stateRevision+1 &&
+    deniedRenewAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
