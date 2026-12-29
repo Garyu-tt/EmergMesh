@@ -1796,7 +1796,7 @@ export function runTaskLeaseTests() {
     authorize:(record,phase)=>{
       if (phase==='effect')
         deniedReentrantEffectCancel=deniedReentrantEffectStore.cancel(record.workUnitId,record.stateRevision);
-      return false;
+      return phase !== 'effect';
     }
   });
   deniedReentrantEffectStore.enqueue({...base,workUnitId:'wu-effect-reentrant-denial',deadline:1200});
