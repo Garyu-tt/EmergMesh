@@ -2446,5 +2446,30 @@ export function runTaskLeaseTests() {
     revokedMalformedAfter.stateRevision===malformedReceiptBefore.stateRevision &&
     revokedMalformedAfter.receipts.length===0]);
 
+
+  const hostileOwnKeysReceipt=new Proxy(
+    {capabilityRequestId:'cap-hostile-own-keys',receiptId:'receipt-hostile-own-keys'},
+    {ownKeys(){throw new Error('receipt ownKeys trap executed');}}
+  );
+  const hostileOwnKeysCallsBefore=malformedReceiptAuthorizationCalls;
+  let hostileOwnKeysThrew=false;
+  let hostileOwnKeysResult;
+  try {
+    hostileOwnKeysResult=malformedReceiptStore.reconcileRetry(
+      'wu-malformed-reconcile-receipt',malformedReceiptBefore.stateRevision,
+      'effect_confirmed',false,hostileOwnKeysReceipt);
+  } catch {
+    hostileOwnKeysThrew=true;
+  }
+  const hostileOwnKeysAfter=malformedReceiptStore.inspect('wu-malformed-reconcile-receipt');
+  tests.push(['reconciliation rejects receipt ownKeys trap without authorization or mutation',
+    !hostileOwnKeysThrew &&
+    hostileOwnKeysResult?.ok===false &&
+    hostileOwnKeysResult.reason==='verified_receipt_required' &&
+    malformedReceiptAuthorizationCalls===hostileOwnKeysCallsBefore &&
+    hostileOwnKeysAfter.state==='expired' &&
+    hostileOwnKeysAfter.stateRevision===malformedReceiptBefore.stateRevision &&
+    hostileOwnKeysAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
