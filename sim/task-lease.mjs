@@ -2854,45 +2854,45 @@ export function runTaskLeaseTests() {
     receiptCommitClockAfter.receipts.length===0]);
 
 
-  let clockCompleteFence_completeClockStore;
-  let clockCompleteFence_completeClockRevision=0;
-  let clockCompleteFence_completeClockReenter=false;
-  let clockCompleteFence_completeClockNested=null;
-  let clockCompleteFence_completeClockAuthorizationCalls=0;
-  clockCompleteFence_completeClockStore=createTaskLeaseStore({
+  let clockCompleteFence_completeClockStoreCancelCase;
+  let clockCompleteFence_completeClockRevisionCancelCase=0;
+  let clockCompleteFence_completeClockReenterCancelCase=false;
+  let clockCompleteFence_completeClockNestedCancelCase=null;
+  let clockCompleteFence_completeClockAuthorizationCallsCancelCase=0;
+  clockCompleteFence_completeClockStoreCancelCase=createTaskLeaseStore({
     clock:()=>{
-      if (clockCompleteFence_completeClockReenter) {
-        clockCompleteFence_completeClockReenter=false;
-        clockCompleteFence_completeClockNested=clockCompleteFence_completeClockStore.cancel(
-          'wu-clock-reentrant-complete',clockCompleteFence_completeClockRevision);
+      if (clockCompleteFence_completeClockReenterCancelCase) {
+        clockCompleteFence_completeClockReenterCancelCase=false;
+        clockCompleteFence_completeClockNestedCancelCase=clockCompleteFence_completeClockStoreCancelCase.cancel(
+          'wu-clock-reentrant-complete',clockCompleteFence_completeClockRevisionCancelCase);
       }
       return 16000;
     },
     leaseMs:10,
     authorize:(_record,phase)=>{
-      if (phase==='complete') clockCompleteFence_completeClockAuthorizationCalls++;
+      if (phase==='complete') clockCompleteFence_completeClockAuthorizationCallsCancelCase++;
       return true;
     }
   });
-  clockCompleteFence_completeClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-complete',deadline:16400});
-  const clockCompleteFence_completeClockLease=clockCompleteFence_completeClockStore.acquire(
+  clockCompleteFence_completeClockStoreCancelCase.enqueue({...base,workUnitId:'wu-clock-reentrant-complete',deadline:16400});
+  const clockCompleteFence_completeClockLeaseCancelCase=clockCompleteFence_completeClockStoreCancelCase.acquire(
     'wu-clock-reentrant-complete','worker-clock-reentrant-complete',0);
-  const clockCompleteFence_completeClockStarted=clockCompleteFence_completeClockStore.start(
-    'wu-clock-reentrant-complete',clockCompleteFence_completeClockLease.token);
-  const clockCompleteFence_completeClockBefore=clockCompleteFence_completeClockStore.inspect('wu-clock-reentrant-complete');
-  clockCompleteFence_completeClockRevision=clockCompleteFence_completeClockBefore.stateRevision;
-  clockCompleteFence_completeClockReenter=true;
-  const clockCompleteFence_completeClockOuter=clockCompleteFence_completeClockStore.complete(
-    'wu-clock-reentrant-complete',clockCompleteFence_completeClockStarted.token,[]);
-  const clockCompleteFence_completeClockAfter=clockCompleteFence_completeClockStore.inspect('wu-clock-reentrant-complete');
+  const clockCompleteFence_completeClockStartedCancelCase=clockCompleteFence_completeClockStoreCancelCase.start(
+    'wu-clock-reentrant-complete',clockCompleteFence_completeClockLeaseCancelCase.token);
+  const clockCompleteFence_completeClockBeforeCancelCase=clockCompleteFence_completeClockStoreCancelCase.inspect('wu-clock-reentrant-complete');
+  clockCompleteFence_completeClockRevisionCancelCase=clockCompleteFence_completeClockBeforeCancelCase.stateRevision;
+  clockCompleteFence_completeClockReenterCancelCase=true;
+  const clockCompleteFence_completeClockOuterCancelCase=clockCompleteFence_completeClockStoreCancelCase.complete(
+    'wu-clock-reentrant-complete',clockCompleteFence_completeClockStartedCancelCase.token,[]);
+  const clockCompleteFence_completeClockAfterCancelCase=clockCompleteFence_completeClockStoreCancelCase.inspect('wu-clock-reentrant-complete');
   tests.push(['reentrant clock cancellation fences completion before authorization',
-    clockCompleteFence_completeClockLease.ok===true && clockCompleteFence_completeClockStarted.ok===true &&
-    clockCompleteFence_completeClockNested?.ok===true &&
-    clockCompleteFence_completeClockOuter.ok===false && clockCompleteFence_completeClockOuter.reason==='stale_fence' &&
-    clockCompleteFence_completeClockAuthorizationCalls===0 &&
-    clockCompleteFence_completeClockAfter.state==='cancelled' &&
-    clockCompleteFence_completeClockAfter.stateRevision===clockCompleteFence_completeClockBefore.stateRevision+1 &&
-    clockCompleteFence_completeClockAfter.receipts.length===0]);
+    clockCompleteFence_completeClockLeaseCancelCase.ok===true && clockCompleteFence_completeClockStartedCancelCase.ok===true &&
+    clockCompleteFence_completeClockNestedCancelCase?.ok===true &&
+    clockCompleteFence_completeClockOuterCancelCase.ok===false && clockCompleteFence_completeClockOuterCancelCase.reason==='stale_fence' &&
+    clockCompleteFence_completeClockAuthorizationCallsCancelCase===0 &&
+    clockCompleteFence_completeClockAfterCancelCase.state==='cancelled' &&
+    clockCompleteFence_completeClockAfterCancelCase.stateRevision===clockCompleteFence_completeClockBeforeCancelCase.stateRevision+1 &&
+    clockCompleteFence_completeClockAfterCancelCase.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
