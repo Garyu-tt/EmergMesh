@@ -1514,24 +1514,24 @@ export function runTaskLeaseTests() {
   hostilePrototypeClockCalls=0;
   hostilePrototypeClockBlocked=true;
   const hostilePrototypeBefore=hostilePrototypeStore.inspect('wu-hostile-receipt-prototype');
-  const reconcileReceiptPrototypeTrapCaseReceipt=new Proxy({capabilityRequestId:'cap-prototype',receiptId:'receipt-prototype'},{
+  const hostilePrototypeReceipt=new Proxy({capabilityRequestId:'cap-prototype',receiptId:'receipt-prototype'},{
     getPrototypeOf(){throw new Error('receipt getPrototypeOf trap executed');}
   });
-  let reconcileReceiptPrototypeTrapCaseThrew=false;
-  let reconcileReceiptPrototypeTrapCaseResult;
+  let hostilePrototypeThrew=false;
+  let hostilePrototypeResult;
   try {
-    reconcileReceiptPrototypeTrapCaseResult=reconcileReceiptPrototypeTrapCaseStore.reconcileRetry('wu-hostile-receipt-prototype',
-      reconcileReceiptPrototypeTrapCaseBefore.stateRevision,'effect_confirmed',false,reconcileReceiptPrototypeTrapCaseReceipt);
+    hostilePrototypeResult=hostilePrototypeStore.reconcileRetry('wu-hostile-receipt-prototype',
+      hostilePrototypeBefore.stateRevision,'effect_confirmed',false,hostilePrototypeReceipt);
   } catch {
-    reconcileReceiptPrototypeTrapCaseThrew=true;
+    hostilePrototypeThrew=true;
   }
-  const reconcileReceiptPrototypeTrapCaseAfter=reconcileReceiptPrototypeTrapCaseStore.inspect('wu-hostile-receipt-prototype');
+  const hostilePrototypeAfter=hostilePrototypeStore.inspect('wu-hostile-receipt-prototype');
   tests.push(['confirmed reconciliation rejects hostile receipt prototype trap without leaking or mutating',
-    !reconcileReceiptPrototypeTrapCaseThrew && !reconcileReceiptPrototypeTrapCaseResult.ok &&
-    reconcileReceiptPrototypeTrapCaseResult.reason==='verified_receipt_required' &&
-    reconcileReceiptPrototypeTrapCaseAfter.state==='expired' &&
-    reconcileReceiptPrototypeTrapCaseAfter.stateRevision===reconcileReceiptPrototypeTrapCaseBefore.stateRevision &&
-    reconcileReceiptPrototypeTrapCaseAfter.receipts.length===0 && reconcileReceiptPrototypeTrapCaseClockCalls===0]);
+    !hostilePrototypeThrew && !hostilePrototypeResult.ok &&
+    hostilePrototypeResult.reason==='verified_receipt_required' &&
+    hostilePrototypeAfter.state==='expired' &&
+    hostilePrototypeAfter.stateRevision===hostilePrototypeBefore.stateRevision &&
+    hostilePrototypeAfter.receipts.length===0 && hostilePrototypeClockCalls===0]);
 
   let hostileDescriptorClockCalls=0;
   let hostileDescriptorNow=900;
@@ -2446,32 +2446,36 @@ export function runTaskLeaseTests() {
     revokedMalformedAfter.stateRevision===malformedReceiptBefore.stateRevision &&
     revokedMalformedAfter.receipts.length===0]);
 
-  const reconcileReceiptPrototypeTrapCaseReceipt=new Proxy(
-    {capabilityRequestId:'cap-hostile-prototype',receiptId:'receipt-hostile-prototype'},
-    {getPrototypeOf(){throw new Error('receipt prototype trap executed');}}
+  let receiptGetTrapCalled=false;
+  let receiptGetTrapNow=7000;
+  const receiptGetTrapStore=createTaskLeaseStore({
+    clock:()=>receiptGetTrapNow,
+    leaseMs:10,
+    authorize:()=>true
+  });
+  receiptGetTrapStore.enqueue({...base,workUnitId:'wu-receipt-get-trap'});
+  const receiptGetTrapLease=receiptGetTrapStore.acquire(
+    'wu-receipt-get-trap','worker-receipt-get-trap',0);
+  const receiptGetTrapStart=receiptGetTrapStore.start(
+    'wu-receipt-get-trap',receiptGetTrapLease.token);
+  receiptGetTrapNow=receiptGetTrapStart.lease.expiresAt;
+  const receiptGetTrapExpiry=receiptGetTrapStore.expire('wu-receipt-get-trap');
+  const receiptGetTrapBefore=receiptGetTrapStore.inspect('wu-receipt-get-trap');
+  const receiptGetTrapInput=new Proxy(
+    {capabilityRequestId:'cap-receipt-get-trap',receiptId:'receipt-get-trap'},
+    {get(){receiptGetTrapCalled=true;throw new Error('receipt get trap executed');}}
   );
-  const reconcileReceiptPrototypeTrapCaseCallsBefore=malformedReceiptAuthorizationCalls;
-  let reconcileReceiptPrototypeTrapCaseThrew=false;
-  let reconcileReceiptPrototypeTrapCaseResult;
-  try {
-    reconcileReceiptPrototypeTrapCaseResult=malformedReceiptStore.reconcileRetry(
-      'wu-malformed-reconcile-receipt',malformedReceiptBefore.stateRevision,
-      'effect_confirmed',false,reconcileReceiptPrototypeTrapCaseReceipt);
-  } catch {
-    reconcileReceiptPrototypeTrapCaseThrew=true;
-  }
-  const reconcileReceiptPrototypeTrapCaseAfter=malformedReceiptStore.inspect('wu-malformed-reconcile-receipt');
-  tests.push(['reconciliation rejects receipt getPrototypeOf trap without authorization or mutation',
-    !reconcileReceiptPrototypeTrapCaseThrew &&
-    reconcileReceiptPrototypeTrapCaseResult?.ok===false &&
-    reconcileReceiptPrototypeTrapCaseResult.reason==='verified_receipt_required' &&
-    malformedReceiptAuthorizationCalls===reconcileReceiptPrototypeTrapCaseCallsBefore &&
-    reconcileReceiptPrototypeTrapCaseAfter.state==='expired' &&
-    reconcileReceiptPrototypeTrapCaseAfter.stateRevision===malformedReceiptBefore.stateRevision &&
-    reconcileReceiptPrototypeTrapCaseAfter.receipts.length===0]);
-
-
-
+  const receiptGetTrapResult=receiptGetTrapStore.reconcileRetry(
+    'wu-receipt-get-trap',receiptGetTrapBefore.stateRevision,
+    'effect_confirmed',false,receiptGetTrapInput);
+  const receiptGetTrapAfter=receiptGetTrapStore.inspect('wu-receipt-get-trap');
+  tests.push(['reconciliation accepts data-only receipt Proxy without invoking get trap',
+    receiptGetTrapLease.ok && receiptGetTrapStart.ok && receiptGetTrapExpiry.ok &&
+    receiptGetTrapResult.ok && !receiptGetTrapCalled &&
+    receiptGetTrapAfter.state==='succeeded' &&
+    receiptGetTrapAfter.stateRevision===receiptGetTrapBefore.stateRevision+1 &&
+    receiptGetTrapAfter.receipts.length===1 &&
+    receiptGetTrapAfter.receipts[0].receiptId==='receipt-get-trap']);
   const hostileOwnKeysReceipt=new Proxy(
     {capabilityRequestId:'cap-hostile-own-keys',receiptId:'receipt-hostile-own-keys'},
     {ownKeys(){throw new Error('receipt ownKeys trap executed');}}
