@@ -2812,46 +2812,46 @@ export function runTaskLeaseTests() {
     startClockAfter.receipts.length===0]);
 
 
-  let receiptClockStore;
-  let receiptClockRevision=0;
-  let receiptClockReenter=false;
-  let receiptClockNested=null;
-  let receiptClockEffectAuthorizationCalls=0;
-  receiptClockStore=createTaskLeaseStore({
+  let receiptCommitClockStore;
+  let receiptCommitClockRevision=0;
+  let receiptCommitClockReenter=false;
+  let receiptCommitClockNested=null;
+  let receiptCommitClockEffectAuthorizationCalls=0;
+  receiptCommitClockStore=createTaskLeaseStore({
     clock:()=>{
-      if (receiptClockReenter) {
-        receiptClockReenter=false;
-        receiptClockNested=receiptClockStore.cancel(
-          'wu-clock-reentrant-receipt',receiptClockRevision);
+      if (receiptCommitClockReenter) {
+        receiptCommitClockReenter=false;
+        receiptCommitClockNested=receiptCommitClockStore.cancel(
+          'wu-clock-reentrant-receipt',receiptCommitClockRevision);
       }
       return 15000;
     },
     leaseMs:10,
     authorize:(_record,phase)=>{
-      if (phase==='effect') receiptClockEffectAuthorizationCalls++;
+      if (phase==='effect') receiptCommitClockEffectAuthorizationCalls++;
       return true;
     }
   });
-  receiptClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-receipt',deadline:15400});
-  const receiptClockLease=receiptClockStore.acquire(
+  receiptCommitClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-receipt',deadline:15400});
+  const receiptCommitClockLease=receiptCommitClockStore.acquire(
     'wu-clock-reentrant-receipt','worker-clock-reentrant-receipt',0);
-  const receiptClockStarted=receiptClockStore.start(
-    'wu-clock-reentrant-receipt',receiptClockLease.token);
-  const receiptClockBefore=receiptClockStore.inspect('wu-clock-reentrant-receipt');
-  receiptClockRevision=receiptClockBefore.stateRevision;
-  receiptClockReenter=true;
-  const receiptClockOuter=receiptClockStore.commitReceipt(
-    'wu-clock-reentrant-receipt',receiptClockStarted.token,
+  const receiptCommitClockStarted=receiptCommitClockStore.start(
+    'wu-clock-reentrant-receipt',receiptCommitClockLease.token);
+  const receiptCommitClockBefore=receiptCommitClockStore.inspect('wu-clock-reentrant-receipt');
+  receiptCommitClockRevision=receiptCommitClockBefore.stateRevision;
+  receiptCommitClockReenter=true;
+  const receiptCommitClockOuter=receiptCommitClockStore.commitReceipt(
+    'wu-clock-reentrant-receipt',receiptCommitClockStarted.token,
     'cap-clock-reentrant-receipt','receipt-clock-reentrant-receipt');
-  const receiptClockAfter=receiptClockStore.inspect('wu-clock-reentrant-receipt');
+  const receiptCommitClockAfter=receiptCommitClockStore.inspect('wu-clock-reentrant-receipt');
   tests.push(['reentrant clock cancellation fences receipt commit before authorization',
-    receiptClockLease.ok===true && receiptClockStarted.ok===true &&
-    receiptClockNested?.ok===true &&
-    receiptClockOuter.ok===false && receiptClockOuter.reason==='stale_fence' &&
-    receiptClockEffectAuthorizationCalls===0 &&
-    receiptClockAfter.state==='cancelled' &&
-    receiptClockAfter.stateRevision===receiptClockBefore.stateRevision+1 &&
-    receiptClockAfter.receipts.length===0]);
+    receiptCommitClockLease.ok===true && receiptCommitClockStarted.ok===true &&
+    receiptCommitClockNested?.ok===true &&
+    receiptCommitClockOuter.ok===false && receiptCommitClockOuter.reason==='stale_fence' &&
+    receiptCommitClockEffectAuthorizationCalls===0 &&
+    receiptCommitClockAfter.state==='cancelled' &&
+    receiptCommitClockAfter.stateRevision===receiptCommitClockBefore.stateRevision+1 &&
+    receiptCommitClockAfter.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
