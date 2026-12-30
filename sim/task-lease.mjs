@@ -2453,7 +2453,7 @@ export function runTaskLeaseTests() {
     leaseMs:10,
     authorize:()=>true
   });
-  receiptGetTrapStore.enqueue({...base,workUnitId:'wu-receipt-get-trap'});
+  receiptGetTrapStore.enqueue({...base,workUnitId:'wu-receipt-get-trap',deadline:9000});
   const receiptGetTrapLease=receiptGetTrapStore.acquire(
     'wu-receipt-get-trap','worker-receipt-get-trap',0);
   const receiptGetTrapStart=receiptGetTrapStore.start(
