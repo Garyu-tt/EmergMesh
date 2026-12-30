@@ -1514,24 +1514,24 @@ export function runTaskLeaseTests() {
   hostilePrototypeClockCalls=0;
   hostilePrototypeClockBlocked=true;
   const hostilePrototypeBefore=hostilePrototypeStore.inspect('wu-hostile-receipt-prototype');
-  const hostilePrototypeReceipt=new Proxy({capabilityRequestId:'cap-prototype',receiptId:'receipt-prototype'},{
+  const reconcileReceiptPrototypeTrapCaseReceipt=new Proxy({capabilityRequestId:'cap-prototype',receiptId:'receipt-prototype'},{
     getPrototypeOf(){throw new Error('receipt getPrototypeOf trap executed');}
   });
-  let hostilePrototypeThrew=false;
-  let hostilePrototypeResult;
+  let reconcileReceiptPrototypeTrapCaseThrew=false;
+  let reconcileReceiptPrototypeTrapCaseResult;
   try {
-    hostilePrototypeResult=hostilePrototypeStore.reconcileRetry('wu-hostile-receipt-prototype',
-      hostilePrototypeBefore.stateRevision,'effect_confirmed',false,hostilePrototypeReceipt);
+    reconcileReceiptPrototypeTrapCaseResult=reconcileReceiptPrototypeTrapCaseStore.reconcileRetry('wu-hostile-receipt-prototype',
+      reconcileReceiptPrototypeTrapCaseBefore.stateRevision,'effect_confirmed',false,reconcileReceiptPrototypeTrapCaseReceipt);
   } catch {
-    hostilePrototypeThrew=true;
+    reconcileReceiptPrototypeTrapCaseThrew=true;
   }
-  const hostilePrototypeAfter=hostilePrototypeStore.inspect('wu-hostile-receipt-prototype');
+  const reconcileReceiptPrototypeTrapCaseAfter=reconcileReceiptPrototypeTrapCaseStore.inspect('wu-hostile-receipt-prototype');
   tests.push(['confirmed reconciliation rejects hostile receipt prototype trap without leaking or mutating',
-    !hostilePrototypeThrew && !hostilePrototypeResult.ok &&
-    hostilePrototypeResult.reason==='verified_receipt_required' &&
-    hostilePrototypeAfter.state==='expired' &&
-    hostilePrototypeAfter.stateRevision===hostilePrototypeBefore.stateRevision &&
-    hostilePrototypeAfter.receipts.length===0 && hostilePrototypeClockCalls===0]);
+    !reconcileReceiptPrototypeTrapCaseThrew && !reconcileReceiptPrototypeTrapCaseResult.ok &&
+    reconcileReceiptPrototypeTrapCaseResult.reason==='verified_receipt_required' &&
+    reconcileReceiptPrototypeTrapCaseAfter.state==='expired' &&
+    reconcileReceiptPrototypeTrapCaseAfter.stateRevision===reconcileReceiptPrototypeTrapCaseBefore.stateRevision &&
+    reconcileReceiptPrototypeTrapCaseAfter.receipts.length===0 && reconcileReceiptPrototypeTrapCaseClockCalls===0]);
 
   let hostileDescriptorClockCalls=0;
   let hostileDescriptorNow=900;
@@ -2446,29 +2446,29 @@ export function runTaskLeaseTests() {
     revokedMalformedAfter.stateRevision===malformedReceiptBefore.stateRevision &&
     revokedMalformedAfter.receipts.length===0]);
 
-  const hostilePrototypeReceipt=new Proxy(
+  const reconcileReceiptPrototypeTrapCaseReceipt=new Proxy(
     {capabilityRequestId:'cap-hostile-prototype',receiptId:'receipt-hostile-prototype'},
     {getPrototypeOf(){throw new Error('receipt prototype trap executed');}}
   );
-  const hostilePrototypeCallsBefore=malformedReceiptAuthorizationCalls;
-  let hostilePrototypeThrew=false;
-  let hostilePrototypeResult;
+  const reconcileReceiptPrototypeTrapCaseCallsBefore=malformedReceiptAuthorizationCalls;
+  let reconcileReceiptPrototypeTrapCaseThrew=false;
+  let reconcileReceiptPrototypeTrapCaseResult;
   try {
-    hostilePrototypeResult=malformedReceiptStore.reconcileRetry(
+    reconcileReceiptPrototypeTrapCaseResult=malformedReceiptStore.reconcileRetry(
       'wu-malformed-reconcile-receipt',malformedReceiptBefore.stateRevision,
-      'effect_confirmed',false,hostilePrototypeReceipt);
+      'effect_confirmed',false,reconcileReceiptPrototypeTrapCaseReceipt);
   } catch {
-    hostilePrototypeThrew=true;
+    reconcileReceiptPrototypeTrapCaseThrew=true;
   }
-  const hostilePrototypeAfter=malformedReceiptStore.inspect('wu-malformed-reconcile-receipt');
+  const reconcileReceiptPrototypeTrapCaseAfter=malformedReceiptStore.inspect('wu-malformed-reconcile-receipt');
   tests.push(['reconciliation rejects receipt getPrototypeOf trap without authorization or mutation',
-    !hostilePrototypeThrew &&
-    hostilePrototypeResult?.ok===false &&
-    hostilePrototypeResult.reason==='verified_receipt_required' &&
-    malformedReceiptAuthorizationCalls===hostilePrototypeCallsBefore &&
-    hostilePrototypeAfter.state==='expired' &&
-    hostilePrototypeAfter.stateRevision===malformedReceiptBefore.stateRevision &&
-    hostilePrototypeAfter.receipts.length===0]);
+    !reconcileReceiptPrototypeTrapCaseThrew &&
+    reconcileReceiptPrototypeTrapCaseResult?.ok===false &&
+    reconcileReceiptPrototypeTrapCaseResult.reason==='verified_receipt_required' &&
+    malformedReceiptAuthorizationCalls===reconcileReceiptPrototypeTrapCaseCallsBefore &&
+    reconcileReceiptPrototypeTrapCaseAfter.state==='expired' &&
+    reconcileReceiptPrototypeTrapCaseAfter.stateRevision===malformedReceiptBefore.stateRevision &&
+    reconcileReceiptPrototypeTrapCaseAfter.receipts.length===0]);
 
 
 
