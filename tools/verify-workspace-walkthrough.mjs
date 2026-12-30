@@ -13,7 +13,7 @@ if (process.argv.length !== 2) {
 
 async function walkthrough() {
  const GET = 'workspace.get', FREEZE = 'workspace.freeze', THAW = 'workspace.thaw', LIST = 'workspace.list';
- const red = Object.freeze({}), blue = Object.freeze({});
+ const red = Object.freeze({}), blue = Object.freeze({}), throwingVerifier = Object.freeze({});
  const grants = (workspaceId, kinds) => kinds.map(kind => ({kind, workspaceId}));
  const principals = new Map([
   [red, {id:'operator-red', tenant:'red', grants:grants('lab-red',[GET,FREEZE])}],
@@ -25,7 +25,12 @@ async function walkthrough() {
  const redBefore = {workspaceId:'lab-red', epoch:1, active:true};
  const redAfter = {workspaceId:'lab-red', epoch:2, active:false};
  const blueBefore = {workspaceId:'lab-blue', epoch:5, active:true};
- const verifyPrincipal = context => principals.get(context);
+ let verifierCalls = 0;
+ const verifyPrincipal = context => {
+  verifierCalls++;
+  if(context===throwingVerifier)throw Error('host verifier unavailable');
+  return principals.get(context);
+ };
  const tempRoot = realpathSync(tmpdir());
  const prefix = 'emergmesh-walkthrough-';
  const dir = realpathSync(mkdtempSync(join(tempRoot,prefix)));
@@ -38,6 +43,51 @@ async function walkthrough() {
    'lab-red':{tenant:'red', epoch:1, active:true, owner:'internal-lab-host'},
    'lab-blue':{tenant:'blue', epoch:5, active:true, owner:'internal-lab-host'},
   }}});
+  // Untrusted request shapes must be rejected before the host verifier runs.
+  const invalid = {ok:false,reason:'invalid_request'};
+  const callsBeforeInvalid = verifierCalls;
+  const accessorRequest = {version:1, workspaceId:'lab-red'};
+  Object.defineProperty(accessorRequest,'kind',{enumerable:true,get(){throw Error('must not invoke accessor')}});
+  assert.deepEqual(await gateway.handle(red,accessorRequest),invalid);
+  const forgedTenant = {...get('lab-red'),tenant:'blue'};
+  assert.deepEqual(await gateway.handle(red,forgedTenant),invalid);
+  const proxyRequest = new Proxy(get('lab-red'),{
+   ownKeys(){throw Error('request proxy trap must not run')},
+   getPrototypeOf(){throw Error('request proxy prototype trap must not run')}
+  });
+  assert.deepEqual(await gateway.handle(red,proxyRequest),invalid);
+  assert.equal(verifierCalls,callsBeforeInvalid);
+
+  // A host verifier returning a Proxy principal fails closed as denied.
+  const trustedRed = principals.get(red);
+  principals.set(red,new Proxy(trustedRed,{get(){throw Error('principal getter must not run')}}));
+  assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:false,reason:'denied'});
+  principals.set(red,trustedRed);
+
+  // Malformed trusted-principal envelopes must fail closed without invoking
+  // accessors or Proxy traps embedded in the grants collection.
+  const accessorGrant = {};
+  Object.defineProperty(accessorGrant,'kind',{enumerable:true,get(){throw Error('grant accessor must not run')}});
+  const hostileGrantProxy = new Proxy([grants('lab-red',[GET])[0]],{
+   get(){throw Error('grant proxy trap must not run')},
+   ownKeys(){throw Error('grant proxy ownKeys must not run')}
+  });
+  const malformedPrincipals = [
+   {...trustedRed,grants:new Proxy([], {get(){throw Error('grants proxy trap must not run')}})},
+   {...trustedRed,grants:[accessorGrant]},
+   {...trustedRed,grants:new Array(257)},
+   {...trustedRed,grants:[hostileGrantProxy]},
+   {...trustedRed,grants:[{kind:'workspace.delete',workspaceId:'lab-red'}]},
+   {...trustedRed,grants:[Object.create(null)]},
+   {...trustedRed,tenant:'not a tenant'}
+  ];
+  for(const malformed of malformedPrincipals){
+   principals.set(red,malformed);
+   assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:false,reason:'denied'});
+  }
+  principals.set(red,trustedRed);
+  assert.deepEqual(await gateway.handle(throwingVerifier,get('lab-red')),{ok:false,reason:'denied'});
+
   const read = await gateway.handle(red,get('lab-red'));
   assert.deepEqual(read,{ok:true,workspace:redBefore});
   assert.deepEqual(await gateway.handle(blue,get('lab-blue')),{ok:true,workspace:blueBefore});
