@@ -450,3 +450,22 @@ test('concurrent identical request IDs commit once and replay durably after reop
  });
  assert.deepEqual(counts(),[1,1]);
 });
+
+test('altered idempotent retries remain conflicts after durable reopen',async t=>{
+ const {api,counts,close,reopen,grants}=setup(t);
+ grants.set(ctxA,{...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]});
+ const original=freeze('a','durable-key',7);
+ const changed={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,original),{
+  ok:true,replayed:false,workspace:changed
+ });
+ close(api);
+ const next=reopen();
+ assert.deepEqual(await next.handle(ctxA,freeze('a','durable-key',8)),conflict);
+ assert.deepEqual(await next.handle(ctxA,freeze('c','durable-key',7)),conflict);
+ assert.deepEqual(await next.handle(ctxA,freeze('a','durable-key',7)),{
+  ok:true,replayed:true,workspace:changed
+ });
+ assert.deepEqual(await next.handle(ctxA,get()),{ok:true,workspace:changed});
+ assert.deepEqual(counts(),[1,1]);
+});
