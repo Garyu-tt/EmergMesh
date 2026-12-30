@@ -320,28 +320,36 @@ test('revoked verifier proxies fail closed without invoking revoked traps',async
 });
 
 
-test('revocation during asynchronous principal verification fails closed',async t=>{
+test('revocation during asynchronous principal verification fails closed for every command',async t=>{
  const {api,counts,grants}=setup(t);
- let release;
- grants.set(ctxA,new Promise(resolve=>{release=resolve}));
- const pending=api.handle(ctxA,freeze());
  let calls=0;
- const candidate=Proxy.revocable(who('red','a'),{
-  getPrototypeOf(){calls++;throw Error('late revoked principal trap')},
-  ownKeys(){calls++;throw Error('late revoked principal trap')},
-  getOwnPropertyDescriptor(){calls++;throw Error('late revoked principal trap')}
- });
- release(candidate.proxy);
- candidate.revoke();
- assert.deepEqual(await pending,denial);
- assert.equal(calls,0);
- assert.deepEqual(counts(),[0,0]);
+ const requests=[get(),freeze(),{...freeze('a','thaw-r1',7),kind:'workspace.thaw'},
+  {version:1,kind:'workspace.list'}];
+ for(const request of requests){
+  let release;
+  grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+  const pending=api.handle(ctxA,request);
+  const candidate=Proxy.revocable(who('red','a'),{
+   getPrototypeOf(){calls++;throw Error('late revoked principal trap')},
+   ownKeys(){calls++;throw Error('late revoked principal trap')},
+   getOwnPropertyDescriptor(){calls++;throw Error('late revoked principal trap')}
+  });
+  release(candidate.proxy);
+  candidate.revoke();
+  assert.deepEqual(await pending,denial);
+  assert.equal(calls,0);
+  assert.deepEqual(counts(),[0,0]);
+ }
 });
 
 
-test('asynchronous verifier rejection fails closed without persistence effects',async t=>{
+test('asynchronous verifier rejection fails closed for every command without persistence effects',async t=>{
  const {api,counts,grants}=setup(t);
- grants.set(ctxA,Promise.reject(Error('trusted verifier unavailable')));
- assert.deepEqual(await api.handle(ctxA,freeze()),denial);
- assert.deepEqual(counts(),[0,0]);
+ const requests=[get(),freeze(),{...freeze('a','thaw-r1',7),kind:'workspace.thaw'},
+  {version:1,kind:'workspace.list'}];
+ for(const request of requests){
+  grants.set(ctxA,Promise.reject(Error('trusted verifier unavailable')));
+  assert.deepEqual(await api.handle(ctxA,request),denial);
+  assert.deepEqual(counts(),[0,0]);
+ }
 });
