@@ -44,8 +44,12 @@ returns `stale_or_not_expired` and must not overwrite it.
 | Boundary | Required observation |
 | --- | --- |
 | Accessor receipt | Rejected before getter and authorization |
+| Data-only Proxy with throwing get trap | Accepted without invoking get; one receipt committed |
 | Revoked Proxy | Rejected without throw or mutation |
+| Throwing getPrototypeOf trap | Rejected without throw or mutation |
 | Throwing ownKeys trap | Rejected without throw or mutation |
+| Throwing property-descriptor trap | Rejected without throw or mutation |
+| Custom prototype / unexpected key | Rejected before authorization |
 | Policy denial | No receipt or state mutation |
 | Re-entrant retry | Outer operation fenced; nested state preserved |
 | Re-entrant confirmed effect | Exactly one receipt; outer operation fenced |
