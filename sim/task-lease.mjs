@@ -2771,5 +2771,45 @@ export function runTaskLeaseTests() {
       after.receipts.length === 0]);
   }
 
+
+  let startClockNow=9000;
+  let startClockStore;
+  let startClockRevision=0;
+  let startClockReenter=false;
+  let startClockNested=null;
+  let startClockAuthorizationCalls=0;
+  startClockStore=createTaskLeaseStore({
+    clock:()=>{
+      if (startClockReenter) {
+        startClockReenter=false;
+        startClockNested=startClockStore.cancel(
+          'wu-clock-reentrant-start',startClockRevision);
+      }
+      return startClockNow;
+    },
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='start') startClockAuthorizationCalls++;
+      return true;
+    }
+  });
+  startClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-start',deadline:9400});
+  const startClockLease=startClockStore.acquire(
+    'wu-clock-reentrant-start','worker-clock-reentrant-start',0);
+  const startClockBefore=startClockStore.inspect('wu-clock-reentrant-start');
+  startClockRevision=startClockBefore.stateRevision;
+  startClockReenter=true;
+  const startClockOuter=startClockStore.start(
+    'wu-clock-reentrant-start',startClockLease.token);
+  const startClockAfter=startClockStore.inspect('wu-clock-reentrant-start');
+  tests.push(['reentrant clock cancellation fences outer start before authorization',
+    startClockLease.ok===true &&
+    startClockNested?.ok===true &&
+    startClockOuter.ok===false && startClockOuter.reason==='stale_fence' &&
+    startClockAuthorizationCalls===0 &&
+    startClockAfter.state==='cancelled' &&
+    startClockAfter.stateRevision===startClockBefore.stateRevision+1 &&
+    startClockAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
