@@ -388,3 +388,15 @@ test('verifier thenable settlement is single-shot when it throws after resolving
  assert.equal(thenCalls,1);
  assert.deepEqual(counts(),[1,1]);
 });
+
+
+test('closing the gateway while principal verification is pending prevents later effects',async t=>{
+ const {api,close,counts,grants}=setup(t);
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,freeze());
+ close(api);
+ release(who('red','a'));
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[0,0]);
+});
