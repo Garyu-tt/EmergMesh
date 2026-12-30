@@ -256,7 +256,12 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    // Array inspection can execute caller-controlled Proxy traps. Fence it
+    // before allowing validation to influence the completion decision.
+    const inputRevision = r.stateRevision;
     const requiredIds = ownStringArray(requiredCapabilityRequestIds);
+    if (r.stateRevision !== inputRevision || r.state !== 'running')
+      return {ok:false,reason:'stale_fence'};
     if (!requiredIds) return {ok:false,reason:'invalid_required_effects'};
     const clockRevision = r.stateRevision;
     const now = readNow();
@@ -2528,6 +2533,42 @@ export function runTaskLeaseTests() {
     hostileOwnKeysAfter.state==='expired' &&
     hostileOwnKeysAfter.stateRevision===malformedReceiptBefore.stateRevision &&
     hostileOwnKeysAfter.receipts.length===0]);
+
+  let completeProxyNow=8000;
+  let completeProxyStore;
+  let completeProxyNested=null;
+  let completeProxyAuthorizationCalls=0;
+  completeProxyStore=createTaskLeaseStore({
+    clock:()=>completeProxyNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='complete') completeProxyAuthorizationCalls++;
+      return true;
+    }
+  });
+  completeProxyStore.enqueue({...base,workUnitId:'wu-complete-proxy-reentry',deadline:8400});
+  const completeProxyLease=completeProxyStore.acquire(
+    'wu-complete-proxy-reentry','worker-complete-proxy-reentry',0);
+  const completeProxyStart=completeProxyStore.start(
+    'wu-complete-proxy-reentry',completeProxyLease.token);
+  const completeProxyBefore=completeProxyStore.inspect('wu-complete-proxy-reentry');
+  const completeProxyRequired=new Proxy([],{
+    getPrototypeOf(){
+      completeProxyNested=completeProxyStore.cancel(
+        'wu-complete-proxy-reentry',completeProxyBefore.stateRevision);
+      return Array.prototype;
+    }
+  });
+  const completeProxyOuter=completeProxyStore.complete(
+    'wu-complete-proxy-reentry',completeProxyStart.token,completeProxyRequired);
+  const completeProxyAfter=completeProxyStore.inspect('wu-complete-proxy-reentry');
+  tests.push(['complete fences reentrant required-effects Proxy before authorization',
+    completeProxyLease.ok===true && completeProxyStart.ok===true &&
+    completeProxyNested?.ok===true && completeProxyNested.lease.state==='cancelled' &&
+    completeProxyOuter.ok===false && completeProxyOuter.reason==='stale_fence' &&
+    completeProxyAuthorizationCalls===0 && completeProxyAfter.state==='cancelled' &&
+    completeProxyAfter.stateRevision===completeProxyBefore.stateRevision+1 &&
+    completeProxyAfter.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
