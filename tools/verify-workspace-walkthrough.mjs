@@ -60,7 +60,11 @@ async function walkthrough() {
 
   // A host verifier returning a Proxy principal fails closed as denied.
   const trustedRed = principals.get(red);
-  principals.set(red,new Proxy(trustedRed,{get(){throw Error('principal getter must not run')}}));
+  principals.set(red,new Proxy(trustedRed,{
+   get(){throw Error('principal getter must not run')},
+   ownKeys(){throw Error('principal ownKeys trap must not run')},
+   getPrototypeOf(){throw Error('principal prototype trap must not run')}
+  }));
   assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:false,reason:'denied'});
   principals.set(red,trustedRed);
 
@@ -82,6 +86,16 @@ async function walkthrough() {
   Object.defineProperty(hiddenKindGrant,'kind',{value:GET,enumerable:false});
   const hiddenWorkspaceGrant = {kind:GET};
   Object.defineProperty(hiddenWorkspaceGrant,'workspaceId',{value:'lab-red',enumerable:false});
+  const hiddenAccessorTenantPrincipal = {...trustedRed};
+  Object.defineProperty(hiddenAccessorTenantPrincipal,'tenant',{enumerable:false,get(){throw Error('hidden tenant accessor must not run')}});
+  const hiddenAccessorIdPrincipal = {...trustedRed};
+  Object.defineProperty(hiddenAccessorIdPrincipal,'id',{enumerable:false,get(){throw Error('hidden id accessor must not run')}});
+  const hiddenAccessorGrantsPrincipal = {...trustedRed};
+  Object.defineProperty(hiddenAccessorGrantsPrincipal,'grants',{enumerable:false,get(){throw Error('hidden grants accessor must not run')}});
+  const hiddenAccessorKindGrant = {workspaceId:'lab-red'};
+  Object.defineProperty(hiddenAccessorKindGrant,'kind',{enumerable:false,get(){throw Error('hidden kind accessor must not run')}});
+  const hiddenAccessorWorkspaceGrant = {kind:GET};
+  Object.defineProperty(hiddenAccessorWorkspaceGrant,'workspaceId',{enumerable:false,get(){throw Error('hidden workspace accessor must not run')}});
   const symbolGrant = {kind:GET,workspaceId:'lab-red'};
   Object.defineProperty(symbolGrant,Symbol('unexpected'),{value:true});
   const symbolGrants = grants('lab-red',[GET]);
@@ -102,6 +116,11 @@ async function walkthrough() {
    hiddenGrantsPrincipal,
    {...trustedRed,grants:[hiddenKindGrant]},
    {...trustedRed,grants:[hiddenWorkspaceGrant]},
+   hiddenAccessorTenantPrincipal,
+   hiddenAccessorIdPrincipal,
+   hiddenAccessorGrantsPrincipal,
+   {...trustedRed,grants:[hiddenAccessorKindGrant]},
+   {...trustedRed,grants:[hiddenAccessorWorkspaceGrant]},
    {...trustedRed,grants:[symbolGrant]},
    {...trustedRed,grants:symbolGrants}
   ];
