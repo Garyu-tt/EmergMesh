@@ -2570,5 +2570,43 @@ export function runTaskLeaseTests() {
     completeProxyAfter.stateRevision===completeProxyBefore.stateRevision+1 &&
     completeProxyAfter.receipts.length===0]);
 
+
+  let completeOwnKeysNow=9000;
+  let completeOwnKeysStore;
+  let completeOwnKeysNested=null;
+  let completeOwnKeysAuthorizationCalls=0;
+  completeOwnKeysStore=createTaskLeaseStore({
+    clock:()=>completeOwnKeysNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='complete') completeOwnKeysAuthorizationCalls++;
+      return true;
+    }
+  });
+  completeOwnKeysStore.enqueue({...base,workUnitId:'wu-complete-ownkeys-reentry',deadline:9400});
+  const completeOwnKeysLease=completeOwnKeysStore.acquire(
+    'wu-complete-ownkeys-reentry','worker-complete-ownkeys-reentry',0);
+  const completeOwnKeysStart=completeOwnKeysStore.start(
+    'wu-complete-ownkeys-reentry',completeOwnKeysLease.token);
+  const completeOwnKeysBefore=completeOwnKeysStore.inspect('wu-complete-ownkeys-reentry');
+  const completeOwnKeysRequired=new Proxy([],{
+    getPrototypeOf(){return Array.prototype;},
+    ownKeys(target){
+      completeOwnKeysNested=completeOwnKeysStore.cancel(
+        'wu-complete-ownkeys-reentry',completeOwnKeysBefore.stateRevision);
+      return Reflect.ownKeys(target);
+    }
+  });
+  const completeOwnKeysOuter=completeOwnKeysStore.complete(
+    'wu-complete-ownkeys-reentry',completeOwnKeysStart.token,completeOwnKeysRequired);
+  const completeOwnKeysAfter=completeOwnKeysStore.inspect('wu-complete-ownkeys-reentry');
+  tests.push(['complete fences reentrant required-effects ownKeys Proxy before authorization',
+    completeOwnKeysLease.ok===true && completeOwnKeysStart.ok===true &&
+    completeOwnKeysNested?.ok===true && completeOwnKeysNested.lease.state==='cancelled' &&
+    completeOwnKeysOuter.ok===false && completeOwnKeysOuter.reason==='stale_fence' &&
+    completeOwnKeysAuthorizationCalls===0 && completeOwnKeysAfter.state==='cancelled' &&
+    completeOwnKeysAfter.stateRevision===completeOwnKeysBefore.stateRevision+1 &&
+    completeOwnKeysAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
