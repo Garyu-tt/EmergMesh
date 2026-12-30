@@ -74,6 +74,14 @@ async function walkthrough() {
   });
   const hiddenTenantPrincipal = {...trustedRed};
   Object.defineProperty(hiddenTenantPrincipal,'tenant',{value:'red',enumerable:false});
+  const hiddenIdPrincipal = {...trustedRed};
+  Object.defineProperty(hiddenIdPrincipal,'id',{value:'operator-red',enumerable:false});
+  const hiddenGrantsPrincipal = {...trustedRed};
+  Object.defineProperty(hiddenGrantsPrincipal,'grants',{value:trustedRed.grants,enumerable:false});
+  const hiddenKindGrant = {workspaceId:'lab-red'};
+  Object.defineProperty(hiddenKindGrant,'kind',{value:GET,enumerable:false});
+  const hiddenWorkspaceGrant = {kind:GET};
+  Object.defineProperty(hiddenWorkspaceGrant,'workspaceId',{value:'lab-red',enumerable:false});
   const symbolGrant = {kind:GET,workspaceId:'lab-red'};
   Object.defineProperty(symbolGrant,Symbol('unexpected'),{value:true});
   const symbolGrants = grants('lab-red',[GET]);
@@ -90,6 +98,10 @@ async function walkthrough() {
    {...trustedRed,grants:[{kind:GET,workspaceId:'lab-red',admin:true}]},
    {...trustedRed,grants:Object.assign(grants('lab-red',[GET]),{admin:true})},
    hiddenTenantPrincipal,
+   hiddenIdPrincipal,
+   hiddenGrantsPrincipal,
+   {...trustedRed,grants:[hiddenKindGrant]},
+   {...trustedRed,grants:[hiddenWorkspaceGrant]},
    {...trustedRed,grants:[symbolGrant]},
    {...trustedRed,grants:symbolGrants}
   ];
