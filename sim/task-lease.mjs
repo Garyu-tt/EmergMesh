@@ -2446,7 +2446,36 @@ export function runTaskLeaseTests() {
     revokedMalformedAfter.stateRevision===malformedReceiptBefore.stateRevision &&
     revokedMalformedAfter.receipts.length===0]);
 
-
+  let receiptGetTrapCalled=false;
+  let receiptGetTrapNow=7000;
+  const receiptGetTrapStore=createTaskLeaseStore({
+    clock:()=>receiptGetTrapNow,
+    leaseMs:10,
+    authorize:()=>true
+  });
+  receiptGetTrapStore.enqueue({...base,workUnitId:'wu-receipt-get-trap',deadline:9000});
+  const receiptGetTrapLease=receiptGetTrapStore.acquire(
+    'wu-receipt-get-trap','worker-receipt-get-trap',0);
+  const receiptGetTrapStart=receiptGetTrapStore.start(
+    'wu-receipt-get-trap',receiptGetTrapLease.token);
+  receiptGetTrapNow=receiptGetTrapStart.lease.expiresAt;
+  const receiptGetTrapExpiry=receiptGetTrapStore.expire('wu-receipt-get-trap');
+  const receiptGetTrapBefore=receiptGetTrapStore.inspect('wu-receipt-get-trap');
+  const receiptGetTrapInput=new Proxy(
+    {capabilityRequestId:'cap-receipt-get-trap',receiptId:'receipt-get-trap'},
+    {get(){receiptGetTrapCalled=true;throw new Error('receipt get trap executed');}}
+  );
+  const receiptGetTrapResult=receiptGetTrapStore.reconcileRetry(
+    'wu-receipt-get-trap',receiptGetTrapBefore.stateRevision,
+    'effect_confirmed',false,receiptGetTrapInput);
+  const receiptGetTrapAfter=receiptGetTrapStore.inspect('wu-receipt-get-trap');
+  tests.push(['reconciliation accepts data-only receipt Proxy without invoking get trap',
+    receiptGetTrapLease.ok && receiptGetTrapStart.ok && receiptGetTrapExpiry.ok &&
+    receiptGetTrapResult.ok && !receiptGetTrapCalled &&
+    receiptGetTrapAfter.state==='succeeded' &&
+    receiptGetTrapAfter.stateRevision===receiptGetTrapBefore.stateRevision+1 &&
+    receiptGetTrapAfter.receipts.length===1 &&
+    receiptGetTrapAfter.receipts[0].receiptId==='receipt-get-trap']);
   const hostileOwnKeysReceipt=new Proxy(
     {capabilityRequestId:'cap-hostile-own-keys',receiptId:'receipt-hostile-own-keys'},
     {ownKeys(){throw new Error('receipt ownKeys trap executed');}}
