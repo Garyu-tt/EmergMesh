@@ -318,3 +318,30 @@ test('revoked verifier proxies fail closed without invoking revoked traps',async
  assert.equal(calls,0);
  assert.deepEqual(counts(),[0,0]);
 });
+
+
+test('revocation during asynchronous principal verification fails closed',async t=>{
+ const {api,counts,grants}=setup(t);
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,freeze());
+ let calls=0;
+ const candidate=Proxy.revocable(who('red','a'),{
+  getPrototypeOf(){calls++;throw Error('late revoked principal trap')},
+  ownKeys(){calls++;throw Error('late revoked principal trap')},
+  getOwnPropertyDescriptor(){calls++;throw Error('late revoked principal trap')}
+ });
+ release(candidate.proxy);
+ candidate.revoke();
+ assert.deepEqual(await pending,denial);
+ assert.equal(calls,0);
+ assert.deepEqual(counts(),[0,0]);
+});
+
+
+test('asynchronous verifier rejection fails closed without persistence effects',async t=>{
+ const {api,counts,grants}=setup(t);
+ grants.set(ctxA,Promise.reject(Error('trusted verifier unavailable')));
+ assert.deepEqual(await api.handle(ctxA,freeze()),denial);
+ assert.deepEqual(counts(),[0,0]);
+});
