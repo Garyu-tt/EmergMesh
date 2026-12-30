@@ -329,7 +329,7 @@ test('revocation during asynchronous principal verification fails closed for eve
   let release;
   grants.set(ctxA,new Promise(resolve=>{release=resolve}));
   const pending=api.handle(ctxA,request);
-  const candidate=Proxy.revocable(who('red','a'),{
+  const candidate=Proxy.revocable(who('red','a',[G,F,'workspace.thaw']),{
    getPrototypeOf(){calls++;throw Error('late revoked principal trap')},
    ownKeys(){calls++;throw Error('late revoked principal trap')},
    getOwnPropertyDescriptor(){calls++;throw Error('late revoked principal trap')}
