@@ -1224,16 +1224,16 @@ export function runTaskLeaseTests() {
     clockFenceReceiptCommitRun202612280831After.state==='expired' && clockFenceReceiptCommitRun202612280831After.receipts.length===0 &&
     clockFenceReceiptCommitRun202612280831After.stateRevision===clockFenceReceiptCommitRun202612280831Started.lease.stateRevision+1]);
   let completeClockNow=3000;
-  let completeClockStore;
-  let completeClockReenter=false;
+  let clockCompleteFence_completeClockStore;
+  let clockCompleteFence_completeClockReenter=false;
   let completeClockToken=null;
   let completeClockExpiry=0;
-  completeClockStore=createTaskLeaseStore({
+  clockCompleteFence_completeClockStore=createTaskLeaseStore({
     clock:()=>{
-      if (completeClockReenter) {
-        completeClockReenter=false;
+      if (clockCompleteFence_completeClockReenter) {
+        clockCompleteFence_completeClockReenter=false;
         completeClockNow=3050;
-        const renewed=completeClockStore.renew(
+        const renewed=clockCompleteFence_completeClockStore.renew(
           'wu-clock-reentrant-complete',completeClockToken,completeClockExpiry);
         if (!renewed.ok) throw new Error('clock reentrant completion renewal failed');
       }
@@ -1241,24 +1241,24 @@ export function runTaskLeaseTests() {
     },
     leaseMs:100
   });
-  completeClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-complete',deadline:4000});
-  const completeClockLease=completeClockStore.acquire(
+  clockCompleteFence_completeClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-complete',deadline:4000});
+  const clockCompleteFence_completeClockLease=clockCompleteFence_completeClockStore.acquire(
     'wu-clock-reentrant-complete','worker-complete-clock',0);
-  const completeClockStarted=completeClockStore.start(
-    'wu-clock-reentrant-complete',completeClockLease.token);
-  const completeClockReceipt=completeClockStore.commitReceipt(
-    'wu-clock-reentrant-complete',completeClockStarted.token,'cap-clock-complete','receipt-clock-complete');
+  const clockCompleteFence_completeClockStarted=clockCompleteFence_completeClockStore.start(
+    'wu-clock-reentrant-complete',clockCompleteFence_completeClockLease.token);
+  const completeClockReceipt=clockCompleteFence_completeClockStore.commitReceipt(
+    'wu-clock-reentrant-complete',clockCompleteFence_completeClockStarted.token,'cap-clock-complete','receipt-clock-complete');
   completeClockToken=completeClockReceipt.token;
   completeClockExpiry=completeClockReceipt.lease.expiresAt;
-  completeClockReenter=true;
-  const completeClockResult=completeClockStore.complete(
+  clockCompleteFence_completeClockReenter=true;
+  const completeClockResult=clockCompleteFence_completeClockStore.complete(
     'wu-clock-reentrant-complete',completeClockToken,['cap-clock-complete']);
-  const completeClockAfter=completeClockStore.inspect('wu-clock-reentrant-complete');
+  const clockCompleteFence_completeClockAfter=clockCompleteFence_completeClockStore.inspect('wu-clock-reentrant-complete');
   tests.push(['reentrant clock renewal fences stale outer completion',
     !completeClockResult.ok && completeClockResult.reason==='stale_fence' &&
-    completeClockAfter.state==='running' && completeClockAfter.receipts.length===1 &&
-    completeClockAfter.expiresAt>completeClockExpiry &&
-    completeClockAfter.stateRevision===completeClockReceipt.lease.stateRevision+1]);
+    clockCompleteFence_completeClockAfter.state==='running' && clockCompleteFence_completeClockAfter.receipts.length===1 &&
+    clockCompleteFence_completeClockAfter.expiresAt>completeClockExpiry &&
+    clockCompleteFence_completeClockAfter.stateRevision===completeClockReceipt.lease.stateRevision+1]);
   let completeExpireNow=5000;
   let completeExpireStore;
   let completeExpireReenter=false;
@@ -2852,6 +2852,47 @@ export function runTaskLeaseTests() {
     receiptCommitClockAfter.state==='cancelled' &&
     receiptCommitClockAfter.stateRevision===receiptCommitClockBefore.stateRevision+1 &&
     receiptCommitClockAfter.receipts.length===0]);
+
+
+  let clockCompleteFence_completeClockStoreCancelCase;
+  let clockCompleteFence_completeClockRevisionCancelCase=0;
+  let clockCompleteFence_completeClockReenterCancelCase=false;
+  let clockCompleteFence_completeClockNestedCancelCase=null;
+  let clockCompleteFence_completeClockAuthorizationCallsCancelCase=0;
+  clockCompleteFence_completeClockStoreCancelCase=createTaskLeaseStore({
+    clock:()=>{
+      if (clockCompleteFence_completeClockReenterCancelCase) {
+        clockCompleteFence_completeClockReenterCancelCase=false;
+        clockCompleteFence_completeClockNestedCancelCase=clockCompleteFence_completeClockStoreCancelCase.cancel(
+          'wu-clock-reentrant-complete',clockCompleteFence_completeClockRevisionCancelCase);
+      }
+      return 16000;
+    },
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='complete') clockCompleteFence_completeClockAuthorizationCallsCancelCase++;
+      return true;
+    }
+  });
+  clockCompleteFence_completeClockStoreCancelCase.enqueue({...base,workUnitId:'wu-clock-reentrant-complete',deadline:16400});
+  const clockCompleteFence_completeClockLeaseCancelCase=clockCompleteFence_completeClockStoreCancelCase.acquire(
+    'wu-clock-reentrant-complete','worker-clock-reentrant-complete',0);
+  const clockCompleteFence_completeClockStartedCancelCase=clockCompleteFence_completeClockStoreCancelCase.start(
+    'wu-clock-reentrant-complete',clockCompleteFence_completeClockLeaseCancelCase.token);
+  const clockCompleteFence_completeClockBeforeCancelCase=clockCompleteFence_completeClockStoreCancelCase.inspect('wu-clock-reentrant-complete');
+  clockCompleteFence_completeClockRevisionCancelCase=clockCompleteFence_completeClockBeforeCancelCase.stateRevision;
+  clockCompleteFence_completeClockReenterCancelCase=true;
+  const clockCompleteFence_completeClockOuterCancelCase=clockCompleteFence_completeClockStoreCancelCase.complete(
+    'wu-clock-reentrant-complete',clockCompleteFence_completeClockStartedCancelCase.token,[]);
+  const clockCompleteFence_completeClockAfterCancelCase=clockCompleteFence_completeClockStoreCancelCase.inspect('wu-clock-reentrant-complete');
+  tests.push(['reentrant clock cancellation fences completion before authorization',
+    clockCompleteFence_completeClockLeaseCancelCase.ok===true && clockCompleteFence_completeClockStartedCancelCase.ok===true &&
+    clockCompleteFence_completeClockNestedCancelCase?.ok===true &&
+    clockCompleteFence_completeClockOuterCancelCase.ok===false && clockCompleteFence_completeClockOuterCancelCase.reason==='stale_fence' &&
+    clockCompleteFence_completeClockAuthorizationCallsCancelCase===0 &&
+    clockCompleteFence_completeClockAfterCancelCase.state==='cancelled' &&
+    clockCompleteFence_completeClockAfterCancelCase.stateRevision===clockCompleteFence_completeClockBeforeCancelCase.stateRevision+1 &&
+    clockCompleteFence_completeClockAfterCancelCase.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
