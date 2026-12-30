@@ -337,3 +337,11 @@ test('revocation during asynchronous principal verification fails closed',async 
  assert.equal(calls,0);
  assert.deepEqual(counts(),[0,0]);
 });
+
+
+test('asynchronous verifier rejection fails closed without persistence effects',async t=>{
+ const {api,counts,grants}=setup(t);
+ grants.set(ctxA,Promise.reject(Error('trusted verifier unavailable')));
+ assert.deepEqual(await api.handle(ctxA,freeze()),denial);
+ assert.deepEqual(counts(),[0,0]);
+});
