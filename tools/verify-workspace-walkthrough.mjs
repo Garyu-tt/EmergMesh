@@ -13,7 +13,7 @@ if (process.argv.length !== 2) {
 
 async function walkthrough() {
  const GET = 'workspace.get', FREEZE = 'workspace.freeze', THAW = 'workspace.thaw', LIST = 'workspace.list';
- const red = Object.freeze({}), blue = Object.freeze({});
+ const red = Object.freeze({}), blue = Object.freeze({}), throwingVerifier = Object.freeze({});
  const grants = (workspaceId, kinds) => kinds.map(kind => ({kind, workspaceId}));
  const principals = new Map([
   [red, {id:'operator-red', tenant:'red', grants:grants('lab-red',[GET,FREEZE])}],
@@ -26,7 +26,11 @@ async function walkthrough() {
  const redAfter = {workspaceId:'lab-red', epoch:2, active:false};
  const blueBefore = {workspaceId:'lab-blue', epoch:5, active:true};
  let verifierCalls = 0;
- const verifyPrincipal = context => { verifierCalls++; return principals.get(context); };
+ const verifyPrincipal = context => {
+  verifierCalls++;
+  if(context===throwingVerifier)throw Error('host verifier unavailable');
+  return principals.get(context);
+ };
  const tempRoot = realpathSync(tmpdir());
  const prefix = 'emergmesh-walkthrough-';
  const dir = realpathSync(mkdtempSync(join(tempRoot,prefix)));
@@ -59,6 +63,30 @@ async function walkthrough() {
   principals.set(red,new Proxy(trustedRed,{get(){throw Error('principal getter must not run')}}));
   assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:false,reason:'denied'});
   principals.set(red,trustedRed);
+
+  // Malformed trusted-principal envelopes must fail closed without invoking
+  // accessors or Proxy traps embedded in the grants collection.
+  const accessorGrant = {};
+  Object.defineProperty(accessorGrant,'kind',{enumerable:true,get(){throw Error('grant accessor must not run')}});
+  const hostileGrantProxy = new Proxy([grants('lab-red',[GET])[0]],{
+   get(){throw Error('grant proxy trap must not run')},
+   ownKeys(){throw Error('grant proxy ownKeys must not run')}
+  });
+  const malformedPrincipals = [
+   {...trustedRed,grants:new Proxy([], {get(){throw Error('grants proxy trap must not run')}})},
+   {...trustedRed,grants:[accessorGrant]},
+   {...trustedRed,grants:new Array(257)},
+   {...trustedRed,grants:[hostileGrantProxy]},
+   {...trustedRed,grants:[{kind:'workspace.delete',workspaceId:'lab-red'}]},
+   {...trustedRed,grants:[Object.create(null)]},
+   {...trustedRed,tenant:'not a tenant'}
+  ];
+  for(const malformed of malformedPrincipals){
+   principals.set(red,malformed);
+   assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:false,reason:'denied'});
+  }
+  principals.set(red,trustedRed);
+  assert.deepEqual(await gateway.handle(throwingVerifier,get('lab-red')),{ok:false,reason:'denied'});
 
   const read = await gateway.handle(red,get('lab-red'));
   assert.deepEqual(read,{ok:true,workspace:redBefore});
