@@ -426,3 +426,20 @@ test('concurrent writes remain single-commit when the second verifier resolves f
   ok:true,workspace:{workspaceId:'a',epoch:8,active:false}
  });
 });
+
+
+test('concurrent identical request IDs commit once and replay the durable result',async t=>{
+ const {api,counts}=setup(t);
+ const request=freeze('a','same-concurrent-request',7);
+ const first=api.handle(ctxA,{...request});
+ const second=api.handle(ctxA,{...request});
+ const results=await Promise.all([first,second]);
+ assert.equal(results.filter(result=>result.ok&&!result.replayed).length,1);
+ assert.equal(results.filter(result=>result.ok&&result.replayed).length,1);
+ assert.deepEqual(results[0].workspace,{workspaceId:'a',epoch:8,active:false});
+ assert.deepEqual(results[1].workspace,{workspaceId:'a',epoch:8,active:false});
+ assert.deepEqual(await api.handle(ctxA,get()),{
+  ok:true,workspace:{workspaceId:'a',epoch:8,active:false}
+ });
+ assert.deepEqual(counts(),[1,1]);
+});
