@@ -289,7 +289,7 @@ test('revoked verifier proxies fail closed without invoking revoked traps',async
  });
  revokedPrincipal.revoke();
  grants.set(ctxA,revokedPrincipal.proxy);
- for(const request of [get(),freeze(),{version:1,kind:'workspace.list'}])
+ for(const request of [get(),freeze(),{...freeze(),kind:'workspace.thaw'},{version:1,kind:'workspace.list'}])
   assert.deepEqual(await api.handle(ctxA,request),denial);
  assert.equal(calls,0);
  assert.deepEqual(counts(),[0,0]);
@@ -301,7 +301,7 @@ test('revoked verifier proxies fail closed without invoking revoked traps',async
  });
  revokedGrant.revoke();
  grants.set(ctxA,{...valid,grants:[revokedGrant.proxy]});
- for(const request of [get(),freeze(),{version:1,kind:'workspace.list'}])
+ for(const request of [get(),freeze(),{...freeze(),kind:'workspace.thaw'},{version:1,kind:'workspace.list'}])
   assert.deepEqual(await api.handle(ctxA,request),denial);
  assert.equal(calls,0);
  assert.deepEqual(counts(),[0,0]);
@@ -313,7 +313,7 @@ test('revoked verifier proxies fail closed without invoking revoked traps',async
  });
  revokedArray.revoke();
  grants.set(ctxA,{...valid,grants:revokedArray.proxy});
- for(const request of [get(),freeze(),{version:1,kind:'workspace.list'}])
+ for(const request of [get(),freeze(),{...freeze(),kind:'workspace.thaw'},{version:1,kind:'workspace.list'}])
   assert.deepEqual(await api.handle(ctxA,request),denial);
  assert.equal(calls,0);
  assert.deepEqual(counts(),[0,0]);
