@@ -29,6 +29,14 @@ function sameTuple(record, token) {
   }
 }
 
+
+function sameTupleFenced(record, token) {
+  // Inspecting a caller-supplied token can execute Proxy traps. A matching
+  // tuple is not sufficient if those traps re-entered and changed the record.
+  const revision = record.stateRevision;
+  const matches = sameTuple(record, token);
+  return matches && record.stateRevision === revision;
+}
 function canonicalReceiptId(value) {
   return typeof value === 'string' && value.length > 0 &&
     value === value.trim() && value.normalize('NFC') === value &&
@@ -173,7 +181,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function transition(id, supplied, from, to, phase) {
     const r = current(id);
-    if (!sameTuple(r, supplied)) return {ok:false,reason:'stale_fence'};
+    if (!sameTupleFenced(r, supplied)) return {ok:false,reason:'stale_fence'};
     const clockRevision = r.stateRevision;
     const now = readNow();
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
@@ -192,7 +200,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function renew(id, supplied, expectedExpiry) {
     const r=current(id);
-    if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    if (!sameTupleFenced(r, supplied)) return {ok:false,reason:'stale_fence'};
     const clockRevision = r.stateRevision;
     const now=readNow();
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
@@ -210,7 +218,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function commitReceipt(id, supplied, capabilityRequestId, receiptId) {
     const r=current(id);
-    if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    if (!sameTupleFenced(r, supplied)) return {ok:false,reason:'stale_fence'};
     if (!canonicalReceiptId(capabilityRequestId) || !canonicalReceiptId(receiptId))
       return {ok:false,reason:'invalid_receipt'};
     const clockRevision = r.stateRevision;
@@ -255,7 +263,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
 function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const r=current(id);
-    if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    if (!sameTupleFenced(r, supplied)) return {ok:false,reason:'stale_fence'};
     // Array inspection can execute caller-controlled Proxy traps. Fence it
     // before allowing validation to influence the completion decision.
     const inputRevision = r.stateRevision;
@@ -2569,6 +2577,51 @@ export function runTaskLeaseTests() {
     completeProxyAuthorizationCalls===0 && completeProxyAfter.state==='cancelled' &&
     completeProxyAfter.stateRevision===completeProxyBefore.stateRevision+1 &&
     completeProxyAfter.receipts.length===0]);
+
+  let tokenProxyNow=10000;
+  let tokenProxyStore;
+  let tokenProxyNested=null;
+  let tokenProxyAuthorizationCalls=0;
+  tokenProxyStore=createTaskLeaseStore({
+    clock:()=>tokenProxyNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='complete') tokenProxyAuthorizationCalls++;
+      return true;
+    }
+  });
+  tokenProxyStore.enqueue({...base,workUnitId:'wu-token-proxy-reentry',deadline:10400});
+  const tokenProxyLease=tokenProxyStore.acquire(
+    'wu-token-proxy-reentry','worker-token-proxy-reentry',0);
+  const tokenProxyStart=tokenProxyStore.start(
+    'wu-token-proxy-reentry',tokenProxyLease.token);
+  const tokenProxyBefore=tokenProxyStore.inspect('wu-token-proxy-reentry');
+  const tokenProxyKeys=['workUnitId','digest','leaseId','fencingToken','stateRevision'];
+  const tokenProxySupplied=new Proxy({}, {
+    getPrototypeOf(){
+      tokenProxyNested=tokenProxyStore.cancel(
+        'wu-token-proxy-reentry',tokenProxyBefore.stateRevision);
+      return Object.prototype;
+    },
+    ownKeys(){return tokenProxyKeys;},
+    getOwnPropertyDescriptor(_target,key){
+      const current=tokenProxyStore.inspect('wu-token-proxy-reentry');
+      const values={...tokenProxyStart.token,stateRevision:current.stateRevision};
+      return tokenProxyKeys.includes(key)
+        ? {configurable:true,enumerable:true,value:values[key]}
+        : undefined;
+    }
+  });
+  const tokenProxyOuter=tokenProxyStore.complete(
+    'wu-token-proxy-reentry',tokenProxySupplied,[]);
+  const tokenProxyAfter=tokenProxyStore.inspect('wu-token-proxy-reentry');
+  tests.push(['complete fences reentrant token Proxy even when it reflects the new revision',
+    tokenProxyLease.ok===true && tokenProxyStart.ok===true &&
+    tokenProxyNested?.ok===true && tokenProxyNested.lease.state==='cancelled' &&
+    tokenProxyOuter.ok===false && tokenProxyOuter.reason==='stale_fence' &&
+    tokenProxyAuthorizationCalls===0 && tokenProxyAfter.state==='cancelled' &&
+    tokenProxyAfter.stateRevision===tokenProxyBefore.stateRevision+1 &&
+    tokenProxyAfter.receipts.length===0]);
 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
