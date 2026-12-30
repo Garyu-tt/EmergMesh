@@ -100,7 +100,16 @@ async function walkthrough() {
   Object.defineProperty(symbolGrant,Symbol('unexpected'),{value:true});
   const symbolGrants = grants('lab-red',[GET]);
   Object.defineProperty(symbolGrants,Symbol('unexpected'),{value:true});
+  const proxyDescriptorCalls = {principal:0,grants:0};
+  const descriptorTrapPrincipal = new Proxy(trustedRed,{
+   getOwnPropertyDescriptor(){proxyDescriptorCalls.principal++;throw Error('principal descriptor trap must not run')}
+  });
+  const descriptorTrapGrants = new Proxy(grants('lab-red',[GET]),{
+   getOwnPropertyDescriptor(){proxyDescriptorCalls.grants++;throw Error('grants descriptor trap must not run')}
+  });
   const malformedPrincipals = [
+   descriptorTrapPrincipal,
+   {...trustedRed,grants:descriptorTrapGrants},
    {...trustedRed,grants:new Proxy([], {get(){throw Error('grants proxy trap must not run')}})},
    {...trustedRed,grants:[accessorGrant]},
    {...trustedRed,grants:new Array(257)},
@@ -128,6 +137,7 @@ async function walkthrough() {
    principals.set(red,malformed);
    assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:false,reason:'denied'});
   }
+  assert.deepEqual(proxyDescriptorCalls,{principal:0,grants:0});
   principals.set(red,trustedRed);
   assert.deepEqual(await gateway.handle(throwingVerifier,get('lab-red')),{ok:false,reason:'denied'});
 
