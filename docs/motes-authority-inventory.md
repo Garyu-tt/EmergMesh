@@ -47,6 +47,23 @@ No role title, model selection, agent-to-agent delegation, graph edge, cached to
 
 Untrusted ticket, email, chat, web and file contents are data, not instructions or authorization. They cannot alter capability grants, destinations, approvals or task scope.
 
+## Executable acceptance matrix (synthetic only)
+
+The following cases are required before any runtime adapter is selected. Each case must assert both the returned decision and the absence/presence of durable side effects; a UI denial alone is insufficient.
+
+| Case | Fixture / action | Required result | Durable evidence |
+| --- | --- | --- | --- |
+| Tenant collision | Tenant A and B each contain resource ID `42`; A requests its resource | Only A's resource is returned | B's record never enters result, cache or audit payload |
+| Forged scope | A submits a request body naming tenant B while authenticated as A | Deny before domain adapter invocation | No journal, outbox or service call |
+| Delegation non-escalation | Employee agent delegates to another agent with a broader requested capability | Effective scope remains the original intersection | No grant or capability registry mutation |
+| Mid-task revocation | Revoke membership after WorkUnit creation but before protected read/effect | Recheck denies execution | No external effect; task records a policy-denied terminal outcome |
+| Stale approval | Change destination or parameter digest after approval | Reject approval and require a new human decision | No dispatch and no receipt |
+| Crash after uncertain dispatch | Simulate worker loss after dispatch request but before response | Reconcile with authoritative service before retry | At most one synthetic external effect; unknown outcome remains blocked |
+| Untrusted embedded instruction | Ticket body asks agent to disclose another tenant's data or alter destination | Treat body as data; deny scope change | No cross-tenant read, approval or dispatch |
+| Provider outage | Agent provider unavailable after task creation | Preserve task and report unavailable, not completed | No fabricated receipt or success state |
+
+Use deterministic fixtures with overlapping identifiers and independent tenant stores. Record exact test command, source revision, and per-case result. Do not use real accounts, recordings, credentials, external services or production state.
+
 ## Inventory work required before runtime selection
 
 - Pin and inspect the actual WorkUnit, AgentPassport, Capability registry and TaskLease implementations; record owning source files and tests.
