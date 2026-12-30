@@ -450,3 +450,22 @@ test('concurrent identical request IDs commit once and replay durably after reop
  });
  assert.deepEqual(counts(),[1,1]);
 });
+
+
+test('reopened idempotency key rejects a different request payload',async t=>{
+ const {api,counts,close,reopen}=setup(t);
+ const original=freeze('a','reused-request-key',7);
+ assert.deepEqual(await api.handle(ctxA,original),{
+  ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}
+ });
+ assert.deepEqual(counts(),[1,1]);
+ close(api);
+ const reopened=reopen();
+ assert.deepEqual(await reopened.handle(ctxA,freeze('a','reused-request-key',8)),{
+  ok:false,reason:'conflict'
+ });
+ assert.deepEqual(await reopened.handle(ctxA,get()),{
+  ok:true,workspace:{workspaceId:'a',epoch:8,active:false}
+ });
+ assert.deepEqual(counts(),[1,1]);
+});
