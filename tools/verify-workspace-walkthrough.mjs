@@ -72,7 +72,18 @@ async function walkthrough() {
    get(){throw Error('grant proxy trap must not run')},
    ownKeys(){throw Error('grant proxy ownKeys must not run')}
   });
+  const accessorPrincipal = {};
+  for(const key of ['id','tenant','grants']){
+   Object.defineProperty(accessorPrincipal,key,{enumerable:true,get(){throw Error('principal accessor must not run')}});
+  }
+  const symbolPrincipal = {...trustedRed,[Symbol('unexpected')]:true};
+  const accessorGrantArray = [];
+  Object.defineProperty(accessorGrantArray,'0',{enumerable:true,get(){throw Error('grant-array accessor must not run')}});
+  accessorGrantArray.length = 1;
   const malformedPrincipals = [
+   accessorPrincipal,
+   symbolPrincipal,
+   {...trustedRed,grants:accessorGrantArray},
    {...trustedRed,grants:new Proxy([], {get(){throw Error('grants proxy trap must not run')}})},
    {...trustedRed,grants:[accessorGrant]},
    {...trustedRed,grants:new Array(257)},
