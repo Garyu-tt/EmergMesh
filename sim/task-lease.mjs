@@ -2667,5 +2667,67 @@ export function runTaskLeaseTests() {
     startTokenAfter.stateRevision===startTokenBefore.stateRevision+1 &&
     startTokenAfter.receipts.length===0]);
 
+
+  function reentrantTokenScenario(workUnitId, startFirst, operation) {
+    let nested = null;
+    let renewCalls = 0;
+    let effectCalls = 0;
+    const scenario = createTaskLeaseStore({
+      clock: () => 12000,
+      leaseMs: 10,
+      authorize: (_record, phase) => {
+        if (phase === 'renew') renewCalls++;
+        if (phase === 'effect') effectCalls++;
+        return true;
+      }
+    });
+    scenario.enqueue({...base, workUnitId, deadline:12400});
+    const acquired = scenario.acquire(workUnitId, 'worker-' + workUnitId, 0);
+    const running = startFirst ? scenario.start(workUnitId, acquired.token) : null;
+    const validLease = running || acquired;
+    const before = scenario.inspect(workUnitId);
+    const keys = ['workUnitId','digest','leaseId','fencingToken','stateRevision'];
+    const supplied = new Proxy({}, {
+      getPrototypeOf() {
+        nested = scenario.cancel(workUnitId, before.stateRevision);
+        return Object.prototype;
+      },
+      ownKeys() { return keys; },
+      getOwnPropertyDescriptor(_target, key) {
+        const current = scenario.inspect(workUnitId);
+        const values = {...validLease.token, stateRevision:current.stateRevision};
+        return keys.includes(key)
+          ? {configurable:true, enumerable:true, value:values[key]}
+          : undefined;
+      }
+    });
+    const result = operation(scenario, workUnitId, supplied, validLease);
+    const after = scenario.inspect(workUnitId);
+    return {acquired,running,nested,result,after,before,renewCalls,effectCalls};
+  }
+  const renewReentry = reentrantTokenScenario(
+    'wu-renew-token-reentry', false,
+    (scenario, id, supplied, lease) => scenario.renew(id, supplied, lease.lease.expiresAt)
+  );
+  tests.push(['renew fences reentrant token Proxy before authorization',
+    renewReentry.acquired.ok === true &&
+    renewReentry.nested?.ok === true &&
+    renewReentry.result.ok === false && renewReentry.result.reason === 'stale_fence' &&
+    renewReentry.renewCalls === 0 &&
+    renewReentry.after.state === 'cancelled' &&
+    renewReentry.after.stateRevision === renewReentry.before.stateRevision + 1]);
+  const receiptReentry = reentrantTokenScenario(
+    'wu-receipt-token-reentry', true,
+    (scenario, id, supplied) => scenario.commitReceipt(id, supplied, 'cap-token-reentry', 'receipt-token-reentry')
+  );
+  tests.push(['commitReceipt fences reentrant token Proxy before authorization',
+    receiptReentry.acquired.ok === true && receiptReentry.running?.ok === true &&
+    receiptReentry.nested?.ok === true &&
+    receiptReentry.result.ok === false && receiptReentry.result.reason === 'stale_fence' &&
+    receiptReentry.effectCalls === 0 &&
+    receiptReentry.after.state === 'cancelled' &&
+    receiptReentry.after.stateRevision === receiptReentry.before.stateRevision + 1 &&
+    receiptReentry.after.receipts.length === 0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
