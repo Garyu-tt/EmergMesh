@@ -25,7 +25,8 @@ async function walkthrough() {
  const redBefore = {workspaceId:'lab-red', epoch:1, active:true};
  const redAfter = {workspaceId:'lab-red', epoch:2, active:false};
  const blueBefore = {workspaceId:'lab-blue', epoch:5, active:true};
- const verifyPrincipal = context => principals.get(context);
+ let verifierCalls = 0;
+ const verifyPrincipal = context => { verifierCalls++; return principals.get(context); };
  const tempRoot = realpathSync(tmpdir());
  const prefix = 'emergmesh-walkthrough-';
  const dir = realpathSync(mkdtempSync(join(tempRoot,prefix)));
@@ -38,6 +39,27 @@ async function walkthrough() {
    'lab-red':{tenant:'red', epoch:1, active:true, owner:'internal-lab-host'},
    'lab-blue':{tenant:'blue', epoch:5, active:true, owner:'internal-lab-host'},
   }}});
+  // Untrusted request shapes must be rejected before the host verifier runs.
+  const invalid = {ok:false,reason:'invalid_request'};
+  const callsBeforeInvalid = verifierCalls;
+  const accessorRequest = {version:1, workspaceId:'lab-red'};
+  Object.defineProperty(accessorRequest,'kind',{enumerable:true,get(){throw Error('must not invoke accessor')}});
+  assert.deepEqual(await gateway.handle(red,accessorRequest),invalid);
+  const forgedTenant = {...get('lab-red'),tenant:'blue'};
+  assert.deepEqual(await gateway.handle(red,forgedTenant),invalid);
+  const proxyRequest = new Proxy(get('lab-red'),{
+   ownKeys(){throw Error('request proxy trap must not run')},
+   getPrototypeOf(){throw Error('request proxy prototype trap must not run')}
+  });
+  assert.deepEqual(await gateway.handle(red,proxyRequest),invalid);
+  assert.equal(verifierCalls,callsBeforeInvalid);
+
+  // A host verifier returning a Proxy principal fails closed as denied.
+  const trustedRed = principals.get(red);
+  principals.set(red,new Proxy(trustedRed,{get(){throw Error('principal getter must not run')}}));
+  assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:false,reason:'denied'});
+  principals.set(red,trustedRed);
+
   const read = await gateway.handle(red,get('lab-red'));
   assert.deepEqual(read,{ok:true,workspace:redBefore});
   assert.deepEqual(await gateway.handle(blue,get('lab-blue')),{ok:true,workspace:blueBefore});
