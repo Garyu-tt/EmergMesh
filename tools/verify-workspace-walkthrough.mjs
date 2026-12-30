@@ -79,7 +79,10 @@ async function walkthrough() {
    {...trustedRed,grants:[hostileGrantProxy]},
    {...trustedRed,grants:[{kind:'workspace.delete',workspaceId:'lab-red'}]},
    {...trustedRed,grants:[Object.create(null)]},
-   {...trustedRed,tenant:'not a tenant'}
+   {...trustedRed,tenant:'not a tenant'},
+   {...trustedRed,admin:true},
+   {...trustedRed,grants:[{kind:GET,workspaceId:'lab-red',admin:true}]},
+   {...trustedRed,grants:Object.assign(grants('lab-red',[GET]),{admin:true})}
   ];
   for(const malformed of malformedPrincipals){
    principals.set(red,malformed);
