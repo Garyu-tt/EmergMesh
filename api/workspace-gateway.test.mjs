@@ -276,3 +276,45 @@ test('thaw refuses epoch exhaustion without new journal or outbox entries',async
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
 });
+
+
+test('revoked verifier proxies fail closed without invoking revoked traps',async t=>{
+ const {api,counts,grants}=setup(t);
+ const valid=who('red','a');
+ let calls=0;
+ const revokedPrincipal=Proxy.revocable(valid,{
+  getPrototypeOf(){calls++;throw Error('revoked principal trap')},
+  ownKeys(){calls++;throw Error('revoked principal trap')},
+  getOwnPropertyDescriptor(){calls++;throw Error('revoked principal trap')}
+ });
+ revokedPrincipal.revoke();
+ grants.set(ctxA,revokedPrincipal.proxy);
+ for(const request of [get(),freeze(),{version:1,kind:'workspace.list'}])
+  assert.deepEqual(await api.handle(ctxA,request),denial);
+ assert.equal(calls,0);
+ assert.deepEqual(counts(),[0,0]);
+
+ const revokedGrant=Proxy.revocable(valid.grants[0],{
+  getPrototypeOf(){calls++;throw Error('revoked grant trap')},
+  ownKeys(){calls++;throw Error('revoked grant trap')},
+  getOwnPropertyDescriptor(){calls++;throw Error('revoked grant trap')}
+ });
+ revokedGrant.revoke();
+ grants.set(ctxA,{...valid,grants:[revokedGrant.proxy]});
+ for(const request of [get(),freeze(),{version:1,kind:'workspace.list'}])
+  assert.deepEqual(await api.handle(ctxA,request),denial);
+ assert.equal(calls,0);
+ assert.deepEqual(counts(),[0,0]);
+
+ const revokedArray=Proxy.revocable(valid.grants,{
+  get(){calls++;throw Error('revoked grants trap')},
+  ownKeys(){calls++;throw Error('revoked grants trap')},
+  getOwnPropertyDescriptor(){calls++;throw Error('revoked grants trap')}
+ });
+ revokedArray.revoke();
+ grants.set(ctxA,{...valid,grants:revokedArray.proxy});
+ for(const request of [get(),freeze(),{version:1,kind:'workspace.list'}])
+  assert.deepEqual(await api.handle(ctxA,request),denial);
+ assert.equal(calls,0);
+ assert.deepEqual(counts(),[0,0]);
+});
