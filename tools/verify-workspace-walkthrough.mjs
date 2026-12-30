@@ -82,6 +82,14 @@ async function walkthrough() {
   Object.defineProperty(hiddenKindGrant,'kind',{value:GET,enumerable:false});
   const hiddenWorkspaceGrant = {kind:GET};
   Object.defineProperty(hiddenWorkspaceGrant,'workspaceId',{value:'lab-red',enumerable:false});
+  const hiddenAccessorIdPrincipal = {...trustedRed};
+  Object.defineProperty(hiddenAccessorIdPrincipal,'id',{enumerable:false,get(){throw Error('hidden id accessor must not run')}});
+  const hiddenAccessorGrantsPrincipal = {...trustedRed};
+  Object.defineProperty(hiddenAccessorGrantsPrincipal,'grants',{enumerable:false,get(){throw Error('hidden grants accessor must not run')}});
+  const hiddenAccessorKindGrant = {workspaceId:'lab-red'};
+  Object.defineProperty(hiddenAccessorKindGrant,'kind',{enumerable:false,get(){throw Error('hidden kind accessor must not run')}});
+  const hiddenAccessorWorkspaceGrant = {kind:GET};
+  Object.defineProperty(hiddenAccessorWorkspaceGrant,'workspaceId',{enumerable:false,get(){throw Error('hidden workspace accessor must not run')}});
   const symbolGrant = {kind:GET,workspaceId:'lab-red'};
   Object.defineProperty(symbolGrant,Symbol('unexpected'),{value:true});
   const symbolGrants = grants('lab-red',[GET]);
@@ -102,6 +110,10 @@ async function walkthrough() {
    hiddenGrantsPrincipal,
    {...trustedRed,grants:[hiddenKindGrant]},
    {...trustedRed,grants:[hiddenWorkspaceGrant]},
+   hiddenAccessorIdPrincipal,
+   hiddenAccessorGrantsPrincipal,
+   {...trustedRed,grants:[hiddenAccessorKindGrant]},
+   {...trustedRed,grants:[hiddenAccessorWorkspaceGrant]},
    {...trustedRed,grants:[symbolGrant]},
    {...trustedRed,grants:symbolGrants}
   ];
