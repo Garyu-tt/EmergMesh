@@ -2729,5 +2729,47 @@ export function runTaskLeaseTests() {
     receiptReentry.after.stateRevision === receiptReentry.before.stateRevision + 1 &&
     receiptReentry.after.receipts.length === 0]);
 
+
+  for (const operationName of ['start','renew','commitReceipt','complete']) {
+    let nested = null;
+    let targetAuthorizationCalls = 0;
+    const phase = operationName === 'start' ? 'start' :
+                  operationName === 'renew' ? 'renew' :
+                  operationName === 'commitReceipt' ? 'effect' : 'complete';
+    const store = createTaskLeaseStore({
+      clock: () => 14000,
+      leaseMs: 20,
+      authorize: (_record, currentPhase) => {
+        if (currentPhase === phase) targetAuthorizationCalls++;
+        return true;
+      }
+    });
+    const id = 'wu-token-throw-' + operationName;
+    store.enqueue({...base, workUnitId:id, deadline:14400});
+    const acquired = store.acquire(id, 'worker-' + operationName, 0);
+    const started = operationName === 'commitReceipt' || operationName === 'complete'
+      ? store.start(id, acquired.token) : null;
+    const valid = started || acquired;
+    const before = store.inspect(id);
+    const hostile = new Proxy({}, {
+      getPrototypeOf() {
+        nested = store.cancel(id, before.stateRevision);
+        throw new Error('untrusted token inspection failed');
+      }
+    });
+    const result = operationName === 'start' ? store.start(id, hostile) :
+      operationName === 'renew' ? store.renew(id, hostile, valid.lease.expiresAt) :
+      operationName === 'commitReceipt' ? store.commitReceipt(id, hostile, 'cap-' + operationName, 'receipt-' + operationName) :
+      store.complete(id, hostile, []);
+    const after = store.inspect(id);
+    tests.push([operationName + ' rejects throwing reentrant token Proxy before authorization',
+      acquired.ok === true &&
+      ((operationName !== 'commitReceipt' && operationName !== 'complete') || started?.ok === true) &&
+      nested?.ok === true && result.ok === false && result.reason === 'stale_fence' &&
+      targetAuthorizationCalls === 0 && after.state === 'cancelled' &&
+      after.stateRevision === before.stateRevision + 1 &&
+      after.receipts.length === 0]);
+  }
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
