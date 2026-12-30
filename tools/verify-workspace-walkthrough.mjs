@@ -60,7 +60,11 @@ async function walkthrough() {
 
   // A host verifier returning a Proxy principal fails closed as denied.
   const trustedRed = principals.get(red);
-  principals.set(red,new Proxy(trustedRed,{get(){throw Error('principal getter must not run')}}));
+  principals.set(red,new Proxy(trustedRed,{
+   get(){throw Error('principal getter must not run')},
+   ownKeys(){throw Error('principal ownKeys trap must not run')},
+   getPrototypeOf(){throw Error('principal prototype trap must not run')}
+  }));
   assert.deepEqual(await gateway.handle(red,get('lab-red')),{ok:false,reason:'denied'});
   principals.set(red,trustedRed);
 
