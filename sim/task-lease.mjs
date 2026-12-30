@@ -2853,5 +2853,46 @@ export function runTaskLeaseTests() {
     receiptCommitClockAfter.stateRevision===receiptCommitClockBefore.stateRevision+1 &&
     receiptCommitClockAfter.receipts.length===0]);
 
+
+  let completeClockStore;
+  let completeClockRevision=0;
+  let completeClockReenter=false;
+  let completeClockNested=null;
+  let completeClockAuthorizationCalls=0;
+  completeClockStore=createTaskLeaseStore({
+    clock:()=>{
+      if (completeClockReenter) {
+        completeClockReenter=false;
+        completeClockNested=completeClockStore.cancel(
+          'wu-clock-reentrant-complete',completeClockRevision);
+      }
+      return 16000;
+    },
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='complete') completeClockAuthorizationCalls++;
+      return true;
+    }
+  });
+  completeClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-complete',deadline:16400});
+  const completeClockLease=completeClockStore.acquire(
+    'wu-clock-reentrant-complete','worker-clock-reentrant-complete',0);
+  const completeClockStarted=completeClockStore.start(
+    'wu-clock-reentrant-complete',completeClockLease.token);
+  const completeClockBefore=completeClockStore.inspect('wu-clock-reentrant-complete');
+  completeClockRevision=completeClockBefore.stateRevision;
+  completeClockReenter=true;
+  const completeClockOuter=completeClockStore.complete(
+    'wu-clock-reentrant-complete',completeClockStarted.token,[]);
+  const completeClockAfter=completeClockStore.inspect('wu-clock-reentrant-complete');
+  tests.push(['reentrant clock cancellation fences completion before authorization',
+    completeClockLease.ok===true && completeClockStarted.ok===true &&
+    completeClockNested?.ok===true &&
+    completeClockOuter.ok===false && completeClockOuter.reason==='stale_fence' &&
+    completeClockAuthorizationCalls===0 &&
+    completeClockAfter.state==='cancelled' &&
+    completeClockAfter.stateRevision===completeClockBefore.stateRevision+1 &&
+    completeClockAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
