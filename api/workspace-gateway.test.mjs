@@ -368,3 +368,35 @@ test('throwing thenable verifier results fail closed for every command',async t=
  }
  assert.equal(thenReads,requests.length);
 });
+
+
+test('verifier thenable settlement is single-shot when it throws after resolving',async t=>{
+ const {api,counts,grants}=setup(t);
+ let thenCalls=0;
+ const accepted=who('red','a');
+ grants.set(ctxA,{
+  then(resolve,reject){
+   thenCalls++;
+   resolve(accepted);
+   reject(Error('late rejection must be ignored'));
+   throw Error('late throw must be ignored');
+  }
+ });
+ assert.deepEqual(await api.handle(ctxA,freeze()),{
+  ok:true,replayed:false,workspace:{workspaceId:'a',epoch:8,active:false}
+ });
+ assert.equal(thenCalls,1);
+ assert.deepEqual(counts(),[1,1]);
+});
+
+
+test('closing the gateway while principal verification is pending prevents later effects',async t=>{
+ const {api,close,counts,grants}=setup(t);
+ let release;
+ grants.set(ctxA,new Promise(resolve=>{release=resolve}));
+ const pending=api.handle(ctxA,freeze());
+ close(api);
+ release(who('red','a'));
+ assert.deepEqual(await pending,{ok:false,reason:'unavailable'});
+ assert.deepEqual(counts(),[0,0]);
+});
