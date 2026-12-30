@@ -2811,5 +2811,45 @@ export function runTaskLeaseTests() {
     startClockAfter.stateRevision===startClockBefore.stateRevision+1 &&
     startClockAfter.receipts.length===0]);
 
+
+  let renewClockNow=15000;
+  let renewClockStore;
+  let renewClockRevision=0;
+  let renewClockReenter=false;
+  let renewClockNested=null;
+  let renewClockAuthorizationCalls=0;
+  renewClockStore=createTaskLeaseStore({
+    clock:()=>{
+      if (renewClockReenter) {
+        renewClockReenter=false;
+        renewClockNested=renewClockStore.cancel(
+          'wu-clock-reentrant-renew',renewClockRevision);
+      }
+      return renewClockNow;
+    },
+    leaseMs:20,
+    authorize:(_record,phase)=>{
+      if (phase==='renew') renewClockAuthorizationCalls++;
+      return true;
+    }
+  });
+  renewClockStore.enqueue({...base,workUnitId:'wu-clock-reentrant-renew',deadline:15400});
+  const renewClockLease=renewClockStore.acquire(
+    'wu-clock-reentrant-renew','worker-clock-reentrant-renew',0);
+  const renewClockBefore=renewClockStore.inspect('wu-clock-reentrant-renew');
+  renewClockRevision=renewClockBefore.stateRevision;
+  renewClockReenter=true;
+  const renewClockOuter=renewClockStore.renew(
+    'wu-clock-reentrant-renew',renewClockLease.token,renewClockLease.lease.expiresAt);
+  const renewClockAfter=renewClockStore.inspect('wu-clock-reentrant-renew');
+  tests.push(['reentrant clock cancellation fences outer renew before authorization',
+    renewClockLease.ok===true &&
+    renewClockNested?.ok===true &&
+    renewClockOuter.ok===false && renewClockOuter.reason==='stale_fence' &&
+    renewClockAuthorizationCalls===0 &&
+    renewClockAfter.state==='cancelled' &&
+    renewClockAfter.stateRevision===renewClockBefore.stateRevision+1 &&
+    renewClockAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
