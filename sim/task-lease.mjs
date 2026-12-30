@@ -2623,5 +2623,49 @@ export function runTaskLeaseTests() {
     tokenProxyAfter.stateRevision===tokenProxyBefore.stateRevision+1 &&
     tokenProxyAfter.receipts.length===0]);
 
+
+  let startTokenNow=11000;
+  let startTokenStore;
+  let startTokenNested=null;
+  let startTokenAuthorizationCalls=0;
+  startTokenStore=createTaskLeaseStore({
+    clock:()=>startTokenNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='start') startTokenAuthorizationCalls++;
+      return true;
+    }
+  });
+  startTokenStore.enqueue({...base,workUnitId:'wu-start-token-proxy-reentry',deadline:11400});
+  const startTokenLease=startTokenStore.acquire(
+    'wu-start-token-proxy-reentry','worker-start-token-proxy-reentry',0);
+  const startTokenBefore=startTokenStore.inspect('wu-start-token-proxy-reentry');
+  const startTokenKeys=['workUnitId','digest','leaseId','fencingToken','stateRevision'];
+  const startTokenSupplied=new Proxy({}, {
+    getPrototypeOf(){
+      startTokenNested=startTokenStore.cancel(
+        'wu-start-token-proxy-reentry',startTokenBefore.stateRevision);
+      return Object.prototype;
+    },
+    ownKeys(){return startTokenKeys;},
+    getOwnPropertyDescriptor(_target,key){
+      const current=startTokenStore.inspect('wu-start-token-proxy-reentry');
+      const values={...startTokenLease.token,stateRevision:current.stateRevision};
+      return startTokenKeys.includes(key)
+        ? {configurable:true,enumerable:true,value:values[key]}
+        : undefined;
+    }
+  });
+  const startTokenOuter=startTokenStore.start(
+    'wu-start-token-proxy-reentry',startTokenSupplied);
+  const startTokenAfter=startTokenStore.inspect('wu-start-token-proxy-reentry');
+  tests.push(['start fences reentrant token Proxy even when it reflects the new revision',
+    startTokenLease.ok===true &&
+    startTokenNested?.ok===true && startTokenNested.lease.state==='cancelled' &&
+    startTokenOuter.ok===false && startTokenOuter.reason==='stale_fence' &&
+    startTokenAuthorizationCalls===0 && startTokenAfter.state==='cancelled' &&
+    startTokenAfter.stateRevision===startTokenBefore.stateRevision+1 &&
+    startTokenAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
