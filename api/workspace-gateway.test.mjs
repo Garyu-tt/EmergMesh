@@ -388,3 +388,22 @@ test('verifier thenable settlement is single-shot when it throws after resolving
  assert.equal(thenCalls,1);
  assert.deepEqual(counts(),[1,1]);
 });
+
+
+test('concurrent writes at one expected epoch commit at most once',async t=>{
+ const {api,counts,grants}=setup(t);
+ let releaseA,releaseB;
+ grants.set(ctxA,new Promise(resolve=>{releaseA=resolve}));
+ grants.set(ctxB,new Promise(resolve=>{releaseB=resolve}));
+ const first=api.handle(ctxA,freeze('a','concurrent-a',7));
+ const second=api.handle(ctxB,freeze('a','concurrent-b',7));
+ releaseA(who('red','a'));
+ releaseB(who('red','a'));
+ const results=await Promise.all([first,second]);
+ assert.equal(results.filter(result=>result.ok).length,1);
+ assert.equal(results.filter(result=>result.reason==='conflict').length,1);
+ assert.deepEqual(counts(),[1,1]);
+ assert.deepEqual(await api.handle(ctxA,get()),{
+  ok:true,workspace:{workspaceId:'a',epoch:8,active:false}
+ });
+});
