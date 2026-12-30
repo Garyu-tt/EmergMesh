@@ -317,7 +317,13 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     let receipt = null;
     let receiptKey = null;
     if (outcome==='effect_confirmed') {
+      // Receipt validation invokes caller-controlled Proxy traps. Treat them
+      // as re-entrant code just like the authorization callback and fence any
+      // nested WorkUnit transition before policy evaluation.
+      const receiptValidationRevision = r.stateRevision;
       receipt = ownReconciliationReceipt(reconciliation);
+      if (r.stateRevision !== receiptValidationRevision || r.state !== 'expired')
+        return {ok:false,reason:'stale_or_not_expired'};
       if (!receipt) return {ok:false,reason:'verified_receipt_required'};
       receiptKey=stableIdempotencyKey(r.workUnitId,receipt.capabilityRequestId);
       if (r.receipts.some(x=>x.key===receiptKey))
@@ -2430,6 +2436,58 @@ export function runTaskLeaseTests() {
     malformedReceiptAfter.state==='expired' &&
     malformedReceiptAfter.stateRevision===malformedReceiptBefore.stateRevision &&
     malformedReceiptAfter.receipts.length===0]);
+
+  let reentrantReceiptNow=7000;
+  let reentrantReceiptStore;
+  let reentrantReceiptCalls=0;
+  let reentrantReceiptNested=null;
+  const reentrantReceiptNestedInput={
+    capabilityRequestId:'cap-reentrant-receipt-nested',
+    receiptId:'receipt-reentrant-receipt-nested'
+  };
+  reentrantReceiptStore=createTaskLeaseStore({
+    clock:()=>reentrantReceiptNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='reconcile') reentrantReceiptCalls++;
+      return true;
+    }
+  });
+  reentrantReceiptStore.enqueue({...base,workUnitId:'wu-reentrant-receipt-trap',deadline:7400});
+  const reentrantReceiptLease=reentrantReceiptStore.acquire(
+    'wu-reentrant-receipt-trap','worker-reentrant-receipt-trap',0);
+  const reentrantReceiptStart=reentrantReceiptStore.start(
+    'wu-reentrant-receipt-trap',reentrantReceiptLease.token);
+  reentrantReceiptNow=reentrantReceiptStart.lease.expiresAt;
+  const reentrantReceiptExpired=reentrantReceiptStore.expire('wu-reentrant-receipt-trap');
+  const reentrantReceiptBefore=reentrantReceiptStore.inspect('wu-reentrant-receipt-trap');
+  const reentrantReceiptOuterInput=new Proxy({
+    capabilityRequestId:'cap-reentrant-receipt-outer',
+    receiptId:'receipt-reentrant-receipt-outer'
+  },{
+    getPrototypeOf(){
+      reentrantReceiptNested=reentrantReceiptStore.reconcileRetry(
+        'wu-reentrant-receipt-trap',reentrantReceiptBefore.stateRevision,
+        'effect_confirmed',false,reentrantReceiptNestedInput);
+      return Object.prototype;
+    }
+  });
+  const reentrantReceiptOuter=reentrantReceiptStore.reconcileRetry(
+    'wu-reentrant-receipt-trap',reentrantReceiptBefore.stateRevision,
+    'effect_confirmed',false,reentrantReceiptOuterInput);
+  const reentrantReceiptAfter=reentrantReceiptStore.inspect('wu-reentrant-receipt-trap');
+  tests.push(['receipt Proxy re-entry fences outer reconciliation before authorization',
+    reentrantReceiptLease.ok===true && reentrantReceiptStart.ok===true &&
+    reentrantReceiptExpired.ok===true &&
+    reentrantReceiptNested?.ok===true &&
+    reentrantReceiptNested.lease.state==='succeeded' &&
+    reentrantReceiptOuter.ok===false &&
+    reentrantReceiptOuter.reason==='stale_or_not_expired' &&
+    reentrantReceiptCalls===1 &&
+    reentrantReceiptAfter.state==='succeeded' &&
+    reentrantReceiptAfter.stateRevision===reentrantReceiptBefore.stateRevision+1 &&
+    reentrantReceiptAfter.receipts.length===1 &&
+    reentrantReceiptAfter.receipts[0].receiptId==='receipt-reentrant-receipt-nested']);
 
   const revokedMalformedReceiptPair=Proxy.revocable({capabilityRequestId:'cap-revoked-malformed',receiptId:'receipt-revoked-malformed'},{});
   revokedMalformedReceiptPair.revoke();
