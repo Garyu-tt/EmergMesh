@@ -353,3 +353,18 @@ test('asynchronous verifier rejection fails closed for every command without per
   assert.deepEqual(counts(),[0,0]);
  }
 });
+
+
+test('throwing thenable verifier results fail closed for every command',async t=>{
+ const {api,counts,grants}=setup(t);
+ const requests=[get(),freeze(),{...freeze('a','thaw-thenable',7),kind:'workspace.thaw'},
+  {version:1,kind:'workspace.list'}];
+ let thenReads=0;
+ const unavailable={get then(){thenReads++;throw Error('verifier thenable unavailable')}};
+ for(const request of requests){
+  grants.set(ctxA,unavailable);
+  assert.deepEqual(await api.handle(ctxA,request),denial);
+  assert.deepEqual(counts(),[0,0]);
+ }
+ assert.equal(thenReads,requests.length);
+});
