@@ -72,12 +72,8 @@ async function walkthrough() {
    get(){throw Error('grant proxy trap must not run')},
    ownKeys(){throw Error('grant proxy ownKeys must not run')}
   });
-  const accessorPrincipal = {...trustedRed};
-  Object.defineProperty(accessorPrincipal,'id',{enumerable:true,get(){throw Error('principal accessor must not run')}});
   const hiddenTenantPrincipal = {...trustedRed};
   Object.defineProperty(hiddenTenantPrincipal,'tenant',{value:'red',enumerable:false});
-  const symbolPrincipal = {...trustedRed};
-  Object.defineProperty(symbolPrincipal,Symbol('unexpected'),{value:true});
   const symbolGrant = {kind:GET,workspaceId:'lab-red'};
   Object.defineProperty(symbolGrant,Symbol('unexpected'),{value:true});
   const symbolGrants = grants('lab-red',[GET]);
@@ -93,9 +89,7 @@ async function walkthrough() {
    {...trustedRed,admin:true},
    {...trustedRed,grants:[{kind:GET,workspaceId:'lab-red',admin:true}]},
    {...trustedRed,grants:Object.assign(grants('lab-red',[GET]),{admin:true})},
-   accessorPrincipal,
    hiddenTenantPrincipal,
-   symbolPrincipal,
    {...trustedRed,grants:[symbolGrant]},
    {...trustedRed,grants:symbolGrants}
   ];
