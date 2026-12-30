@@ -56,3 +56,30 @@ Untrusted ticket, email, chat, web and file contents are data, not instructions 
 - Prove two synthetic tenants with overlapping resource IDs, employee/manager/admin identities, forged-scope denial, delegation non-escalation, mid-task revocation, stale approval rejection and crash/retry without duplicate effect.
 
 Until these items are pinned and tested, the matrix is an architectural boundary and gap register—not an implementation claim or production-readiness statement.
+
+
+## R05 asynchronous verifier failure matrix
+
+The offline gateway regression exercises the same fail-closed contract across
+all four exposed commands:
+
+| Command | Revocation after verifier resolution | Verifier rejection |
+| --- | --- | --- |
+| `workspace.get` | Deny | Deny |
+| `workspace.freeze` | Deny | Deny |
+| `workspace.thaw` | Deny | Deny |
+| `workspace.list` | Deny | Deny |
+
+For each command, the deterministic test holds verifier completion behind a
+promise, supplies a revocable principal, then revokes it before gateway
+validation resumes. The rejection case supplies a rejected verifier promise.
+Both paths require the same observable boundary:
+
+- return the existing denial response;
+- do not execute traps on the revoked principal;
+- leave the operation journal and outbox counts unchanged.
+
+This matrix records the coverage in
+`api/workspace-gateway.test.mjs`; it does not establish a production identity
+provider, a distributed revocation service, or a race-free external adapter.
+The verifier remains injected and synthetic in this offline R05 workstream.
