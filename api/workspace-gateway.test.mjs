@@ -452,7 +452,8 @@ test('concurrent identical request IDs commit once and replay durably after reop
 });
 
 test('altered idempotent retries remain conflicts after durable reopen',async t=>{
- const {api,counts,close,reopen}=setup(t);
+ const {api,counts,close,reopen,grants}=setup(t);
+ grants.set(ctxA,{...who('red','a'),grants:[...who('red','a').grants,...who('red','c').grants]});
  const original=freeze('a','durable-key',7);
  const changed={workspaceId:'a',epoch:8,active:false};
  assert.deepEqual(await api.handle(ctxA,original),{
