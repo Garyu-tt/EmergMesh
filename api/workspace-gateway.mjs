@@ -35,16 +35,24 @@ function decode(input){
  if(!id(requestId)||!epoch(expectedEpoch))return null;
  return {kind,workspaceId,requestId,expectedEpoch};
 }
+function exactKeys(value,expected){
+ const keys=Reflect.ownKeys(value);
+ return keys.length===expected.length&&expected.every(key=>keys.includes(key));
+}
 function boundedPrincipal(value){
- if(!plain(value))return null;
+ if(!plain(value)||!exactKeys(value,['id','tenant','grants']))return null;
  const actor=field(value,'id'),tenant=field(value,'tenant'),grants=field(value,'grants');
- if(!id(actor)||!id(tenant)||isProxy(grants)||!Array.isArray(grants))return null;
+ if(!id(actor)||!id(tenant)||isProxy(grants)||!Array.isArray(grants)||
+    Object.getPrototypeOf(grants)!==Array.prototype)return null;
  const length=Object.getOwnPropertyDescriptor(grants,'length')?.value;
  if(!Number.isSafeInteger(length)||length<0||length>MAX_GRANTS)return null;
+ const keys=Reflect.ownKeys(grants);
+ if(keys.length!==length+1||!keys.includes('length'))return null;
  const result=[];
  for(let i=0;i<length;i++){
+  if(!keys.includes(String(i)))return null;
   const grant=field(grants,String(i));
-  if(!plain(grant))return null;
+  if(!plain(grant)||!exactKeys(grant,['kind','workspaceId']))return null;
   const kind=field(grant,'kind'),workspaceId=field(grant,'workspaceId');
   if((kind!==GET&&!isWrite(kind))||!id(workspaceId))return null;
   result.push({kind,workspaceId});
