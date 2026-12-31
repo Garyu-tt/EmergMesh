@@ -108,8 +108,11 @@ function validateWorkUnit(input) {
   try { canonical(input); } catch { return {ok:false, reason:'non_canonical_envelope'}; }
   if (hasUnknownKeys(input)) return {ok:false, reason:'unknown_field'};
   if (input.schema_version !== 1) return {ok:false, reason:'unsupported_schema'};
-  for (const key of ['work_unit_id','tenant_id','purpose','idempotency_key'])
+  const requiredFields = ['work_unit_id','tenant_id','purpose','idempotency_key'];
+  for (let index = 0; index < requiredFields.length; index++) {
+    const key = requiredFields[index];
     if (!nonEmpty(input[key])) return {ok:false, reason:'invalid_' + key};
+  }
   if (!object(input.requester) || !nonEmpty(input.requester.principal_id) ||
       !Number.isSafeInteger(input.requester.identity_revision) || input.requester.identity_revision < 1)
     return {ok:false, reason:'invalid_requester'};
