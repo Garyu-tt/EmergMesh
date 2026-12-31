@@ -1036,6 +1036,18 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.pending(),[]);
   const db=inspect(t,path);assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
  });
+ test('initial arrays with symbol accessors are rejected before database tagging',t=>{
+  const path=fixture(t);let reads=0;
+  const values=[1],symbol=Symbol('initial-hidden');
+  Object.defineProperty(values,symbol,{get(){reads++;return true},configurable:true});
+  assert.throws(()=>new ControlStore(path,{authorize:()=>true,transition:()=>({ok:true}),initial:{values}}),/invalid_json/);
+  assert.equal(reads,0);
+  const db=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+ });
  test('array accessor indices are rejected without invoking getters',t=>{
   const path=fixture(t);let reads=0,calls=0;
   const s=new ControlStore(path,{initial:{values:[]},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
