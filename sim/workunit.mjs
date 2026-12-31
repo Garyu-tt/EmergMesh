@@ -210,6 +210,22 @@ function runWorkUnitTests() {
        agent_passport_id:'agent-2',agent_passport_revision:3}))
     check('delegation subject change rejected: '+field,
       !attenuateDelegation(parent,{...child,[field]:value}));
+  for (const field of ['tenant_id','principal_id','agent_passport_id']) {
+    for (const value of ['', '   ', 7, 'x'.repeat(257), null]) {
+      check('malformed parent subject rejected: '+field+':'+String(value),
+        !attenuateDelegation({...parent,[field]:value},child));
+      check('malformed child subject rejected: '+field+':'+String(value),
+        !attenuateDelegation(parent,{...child,[field]:value}));
+    }
+  }
+  for (const field of ['identity_revision','agent_passport_revision']) {
+    for (const value of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '3', NaN, Infinity, null]) {
+      check('malformed parent revision rejected: '+field+':'+String(value),
+        !attenuateDelegation({...parent,[field]:value},child));
+      check('malformed child revision rejected: '+field+':'+String(value),
+        !attenuateDelegation(parent,{...child,[field]:value}));
+    }
+  }
   check('capability expansion rejected',!attenuateDelegation(parent,{...child,capabilities:['ticket.send']}));
   check('resource expansion rejected',!attenuateDelegation(parent,{capabilities:['ticket.read'],resources:['ticket-9'],expires_at:400}));
   check('delegation expiry extension rejected',!attenuateDelegation(parent,{capabilities:['ticket.read'],resources:['ticket-7'],expires_at:501}));
