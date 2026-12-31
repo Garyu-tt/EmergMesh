@@ -22,7 +22,7 @@ const boundedUniqueMembers = (values, limit) => {
   for (let index = 0; index < values.length; index++) {
     const member = values[index];
     if (!nonEmpty(member) || boundedContains(seen, member)) return false;
-    seen.push(member);
+    seen[seen.length] = member;
   }
   return true;
 };
@@ -32,7 +32,7 @@ function canonical(value, seen = []) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
   if (typeof value !== 'object' || boundedContains(seen, value) || (!Array.isArray(value) && !object(value))) throw new TypeError('non-canonical value');
-  seen.push(value);
+  seen[seen.length] = value;
   let result;
   if (Array.isArray(value)) {
     if (Object.getPrototypeOf(value) !== Array.prototype) throw new TypeError('non-ordinary array');
@@ -44,7 +44,7 @@ function canonical(value, seen = []) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
       if (!descriptor || !Object.hasOwn(descriptor, 'value') || !descriptor.enumerable)
         throw new TypeError('sparse, hidden or accessor array');
-      items.push(canonical(descriptor.value, seen));
+      items[items.length] = canonical(descriptor.value, seen);
     }
     result = '[' + items.join(',') + ']';
   }
@@ -108,7 +108,7 @@ function validateWorkUnit(input) {
     if (boundedContains(targets, key)) return {ok:false, reason:'duplicate_capability_target'};
     if (!boundedContains(grant.capabilities, request.capability_id) || !boundedContains(grant.resources, request.resource_id))
       return {ok:false, reason:'request_outside_delegation'};
-    targets.push(key);
+    targets[targets.length] = key;
   }
   if (!Number.isFinite(input.deadline) || input.deadline > grant.expires_at ||
       !Array.isArray(input.context_refs) || input.context_refs.length > 64)
@@ -181,6 +181,18 @@ function runWorkUnitTests() {
   } finally {
     Array.prototype.pop = originalPop;
   }
+  const originalPush = Array.prototype.push;
+  let pushSafeValidation, pushSafeAttenuation;
+  try {
+    Array.prototype.push = () => { throw new Error('mutable Array.prototype.push must not run'); };
+    pushSafeValidation = validateWorkUnit(envelope).ok;
+    pushSafeAttenuation = attenuateDelegation(envelope.delegation,
+      {...envelope.delegation,capabilities:['ticket.read'],resources:['ticket-7'],expires_at:450});
+  } finally {
+    Array.prototype.push = originalPush;
+  }
+  check('canonical validation avoids mutable Array.prototype.push',pushSafeValidation);
+  check('attenuation avoids mutable Array.prototype.push',pushSafeAttenuation);
   const originalEvery = Array.prototype.every;
   const originalIncludes = Array.prototype.includes;
   try {
