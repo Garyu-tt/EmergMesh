@@ -55,6 +55,31 @@ Re-evaluate authority at execution and at each data/side-effect boundary. Task c
 
 Cancellation is a state transition, not merely a client message. A worker must observe cancellation/fencing before beginning a new effect. A running external operation may be uncertain; cancellation must not fabricate rollback.
 
+## Task lifecycle state machine
+
+The task record is authoritative; client labels and provider callbacks are projections only. Transitions below must be compare-and-swap against the current task version and, after lease acquisition, the current fencing epoch.
+
+| State | Allowed next states | Transition guard | Durable evidence |
+|---|---|---|---|
+| `submitted` | `rejected`, `planned`, `cancelled` | Authenticated requester, tenant and organization resolved; schema version accepted | Request ID, principal binding, tenant and request digest |
+| `planned` | `rejected`, `awaiting_approval`, `ready`, `cancelled` | Capability schema and resource scope validated; policy evaluated against current entitlements | Plan digest, capability versions, policy revision and decision |
+| `awaiting_approval` | `rejected`, `ready`, `cancelled` | Required approver authorizes the exact plan digest, destination and policy revision | Approval identity, digest, expiry and policy revision |
+| `ready` | `running`, `cancelled`, `expired` | Fresh policy check passes; deadline and quota valid; no stale approval | Dispatch intent and policy decision |
+| `running` | `succeeded`, `failed`, `uncertain`, `cancelling` | Current lease epoch/fencing token; service adapter validates typed command and idempotency key | Attempt ID, lease epoch, adapter receipt or explicit error |
+| `cancelling` | `cancelled`, `uncertain` | Worker confirms no new effect can begin; in-flight external effect reconciled | Cancellation generation and final observation |
+| `uncertain` | `succeeded`, `failed`, `cancelled` | Owning service readback resolves the idempotency key; never blind-retry an external effect | Authoritative receipt/readback and reconciliation decision |
+| `succeeded`, `failed`, `rejected`, `cancelled`, `expired` | none | Terminal states are immutable; correction creates a new task linked to the prior task | Terminal result and audit reference |
+
+### Transition invariants
+
+- A state transition is persisted before it is reported to Companion. A client acknowledgement is never evidence of execution.
+- Every dispatch checks the current principal membership, agent passport lifecycle, capability grant, resource policy, task deadline and approval digest. A task's submission-time decision is not reusable authorization.
+- Lease renewal increments or preserves the authoritative epoch according to the TaskLease contract. A worker with an older epoch cannot begin another side effect, even if it still holds local task data.
+- Idempotency keys are stable across retries of the same logical effect and are scoped by tenant, service capability and task. A changed payload or destination must use a new approval and must not reuse the old key.
+- If dispatch may have reached a service but its receipt was lost, the task enters `uncertain`; reconcile by the service's idempotency/readback API before deciding whether another attempt is safe.
+- Cancellation prevents future dispatch. It does not claim rollback of an already accepted external send, call or provisioning operation.
+- Terminal result reporting requires an owning-service receipt or readback reference. Provider text, tool-call output and simulator-only evidence cannot produce `succeeded`.
+
 ## MVP capability slices
 
 | Slice | Initial operation | Explicit boundary |
