@@ -16,6 +16,25 @@ const boundedSubset = (child, parent) => {
     if (!boundedContains(parent, child[index])) return false;
   return true;
 };
+const hasUnknownKeys = value => {
+  const keys = Object.keys(value);
+  for (let index = 0; index < keys.length; index++)
+    if (!boundedContains(KEYS, keys[index])) return true;
+  return false;
+};
+const sortedEnumerableKeys = value => {
+  const keys = Object.keys(value);
+  for (let index = 1; index < keys.length; index++) {
+    const key = keys[index];
+    let position = index;
+    while (position > 0 && keys[position - 1] > key) {
+      keys[position] = keys[position - 1];
+      position--;
+    }
+    keys[position] = key;
+  }
+  return keys;
+};
 const boundedUniqueMembers = (values, limit) => {
   if (!Array.isArray(values) || values.length > limit) return false;
   const seen = [];
@@ -52,7 +71,7 @@ function canonical(value, seen = []) {
   }
   else {
     if (Reflect.ownKeys(value).some(key => typeof key === 'symbol')) throw new TypeError('symbol property');
-    const keys = Object.keys(value).sort();
+    const keys = sortedEnumerableKeys(value);
     if (Object.getOwnPropertyNames(value).length !== keys.length) throw new TypeError('non-enumerable property');
     for (const key of keys) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -80,7 +99,7 @@ function freezeDeep(value) {
 function validateWorkUnit(input) {
   if (!object(input)) return {ok:false, reason:'envelope_not_object'};
   try { canonical(input); } catch { return {ok:false, reason:'non_canonical_envelope'}; }
-  if (Object.keys(input).some(key => !boundedContains(KEYS, key))) return {ok:false, reason:'unknown_field'};
+  if (hasUnknownKeys(input)) return {ok:false, reason:'unknown_field'};
   if (input.schema_version !== 1) return {ok:false, reason:'unsupported_schema'};
   for (const key of ['work_unit_id','tenant_id','purpose','idempotency_key'])
     if (!nonEmpty(input[key])) return {ok:false, reason:'invalid_' + key};
@@ -179,6 +198,20 @@ function runWorkUnitTests() {
   } finally {
     Set.prototype.has = setHas; Set.prototype.add = setAdd; Set.prototype.delete = setDelete;
   }
+  const originalSome = Array.prototype.some;
+  const originalSort = Array.prototype.sort;
+  let intrinsicSafeValidation, intrinsicSafeSnapshot;
+  try {
+    Array.prototype.some = () => { throw new Error('mutable Array.prototype.some must not run'); };
+    Array.prototype.sort = () => { throw new Error('mutable Array.prototype.sort must not run'); };
+    intrinsicSafeValidation = validateWorkUnit(envelope).ok;
+    intrinsicSafeSnapshot = snapshotWorkUnit(envelope).ok;
+  } finally {
+    Array.prototype.some = originalSome;
+    Array.prototype.sort = originalSort;
+  }
+  check('canonical validation avoids mutable Array.prototype.some and sort', intrinsicSafeValidation);
+  check('snapshot avoids mutable Array.prototype.some and sort', intrinsicSafeSnapshot);
   const originalJoin = Array.prototype.join;
   let joinSafeValidation, joinSafeAttenuation;
   try {
