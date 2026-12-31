@@ -161,6 +161,17 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(path,{...handlers,initial:{...handlers.initial,[Symbol('hidden')]:1}}),/invalid_json/);
   const s=use(t,path);assert.equal(s.snapshot().revision,0);
  });
+ test('initial record accessors are rejected before database tagging without invoking getters',t=>{
+  const path=fixture(t);let reads=0;
+  const initial={};Object.defineProperty(initial,'hidden',{enumerable:true,get(){reads++;return 1}});
+  assert.throws(()=>new ControlStore(path,{...handlers,initial}),/invalid_json/);
+  assert.equal(reads,0);
+  const db=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+ });
  for(const location of ['state','result'])test('canonical records roll back malformed transition '+location,t=>{
   const path=fixture(t);
   const s=new ControlStore(path,{...handlers,transition:(state,kind,args,subject)=>{
