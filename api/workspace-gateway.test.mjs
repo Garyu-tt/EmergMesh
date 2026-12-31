@@ -197,7 +197,13 @@ test('all commands refuse malformed, sparse or excessive verifier grants as a wh
  const inheritedPrototype=Object.create(Array.prototype);
  Object.defineProperty(inheritedPrototype,'0',{enumerable:true,get(){reads++;return read}});
  Object.setPrototypeOf(inheritedAccessor,inheritedPrototype);
+ const namedPrincipal={...valid,metadata:'ignored'};
+ const symbolPrincipal={...valid,[Symbol('extra')]:true};
+ const hiddenPrincipal={...valid};Object.defineProperty(hiddenPrincipal,'metadata',{value:'hidden'});
+ const hiddenTenant={id:'operator',grants:valid.grants};Object.defineProperty(hiddenTenant,'tenant',{value:'red',enumerable:false});
+ const accessorTenant={id:'operator',grants:valid.grants};Object.defineProperty(accessorTenant,'tenant',{enumerable:true,get(){reads++;return 'red'}});
  const principals=[
+  namedPrincipal,symbolPrincipal,hiddenPrincipal,hiddenTenant,accessorTenant,
   {...valid,grants:oversized},
   {...valid,grants:namedExtra},
   {...valid,grants:symbolExtra},
