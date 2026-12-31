@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {runInNewContext} from 'node:vm';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -466,4 +467,40 @@ test('a delayed workspace list reads the committed view under the verified grant
   {ok:true,workspaces:[{workspaceId:'b',epoch:7,active:true}]});
  assert.deepEqual(counts(),[1,1]);
  assert.deepEqual(outboxKinds(),[F]);
+});
+
+
+test('verifier principal from another JavaScript realm is rejected before effects', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'emergmesh-cross-realm-principal-'));
+  const path = join(dir, 'db');
+  const context = Object.freeze({});
+  const foreignPrincipal = runInNewContext(
+    '({id: "operator", tenant: "red", grants: [{kind: "workspace.get", workspaceId: "a"}]})'
+  );
+  const api = openWorkspaceGateway(path, {
+    initial: {workspaces: {a: {tenant: 'red', active: true, epoch: 1}}},
+    verifyPrincipal: async candidate => candidate === context ? foreignPrincipal : null
+  });
+  t.after(() => {
+    api.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  assert.notEqual(Object.getPrototypeOf(foreignPrincipal), Object.prototype);
+  assert.deepEqual(
+    await api.handle(context, {version: 1, kind: 'workspace.get', workspaceId: 'a'}),
+    {ok: false, reason: 'denied'}
+  );
+  assert.deepEqual(
+    await api.handle(context, {version: 1, kind: 'workspace.list'}),
+    {ok: false, reason: 'denied'}
+  );
+
+  const db = new DatabaseSync(path, {readOnly: true});
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n, 0);
+  } finally {
+    db.close();
+  }
 });
