@@ -123,3 +123,29 @@ No live call, real user-data access, production provisioning or infrastructure c
 ## Residual risks
 
 This contract does not establish that existing Motes or Security Fabric implementations already satisfy these requirements. It does not prove distributed fencing, external exactly-once delivery, provider isolation, memory deletion, recording consent, or production recovery. Each remains an implementation and evidence gate.
+
+
+## Executable lifecycle conformance cases
+
+The following cases are release-blocking for a runtime implementation. They are intentionally expressed as observable state/evidence requirements so they can be implemented against the existing WorkUnit and TaskLease owners without introducing a second scheduler.
+
+| Case | Setup | Required outcome | Forbidden outcome |
+|---|---|---|---|
+| Stale task version | Two workers read version N; worker A commits N+1 before worker B | B's compare-and-swap fails; B reloads authoritative state | Both transitions commit |
+| Stale lease epoch | Worker A pauses; lease expires and worker B acquires a newer fencing epoch | A cannot begin another side effect after resuming | Local lease data authorizes A |
+| Revocation before dispatch | Capability or membership is revoked after planning but before dispatch | Fresh policy evaluation denies dispatch and records the decision | Submission-time grant is reused |
+| Approval drift | Plan arguments, destination, approval digest or policy revision changes | Approval is invalidated and task returns to an approval-required/rejected path | Old approval authorizes changed parameters |
+| Lost receipt | Adapter accepted an idempotent effect but caller lost the response | Task becomes uncertain; adapter readback resolves the same idempotency key | Blind second external send |
+| Cancellation race | Cancellation arrives while an adapter call is in flight | No later dispatch starts; in-flight outcome is reconciled | Cancellation is reported as rollback |
+| Terminal replay | A terminal task receives a delayed worker callback | Callback is rejected or recorded as stale evidence without changing terminal state | Terminal state is reopened |
+| Duplicate completion | Same adapter receipt is delivered twice | One terminal transition and one audit result are persisted | Duplicate operation/outbox result |
+
+### Required evidence per case
+
+- Assert the authoritative task version and TaskLease fencing epoch before and after the attempted transition.
+- Assert the owning service's effect count and idempotency record, not only the Companion response.
+- Assert the audit record identifies the actor, capability, resource scope, policy revision and adapter receipt without copying secrets or full prompt contents.
+- Run each concurrency case with both completion orders and with a restart between dispatch and reconciliation where the storage contract permits it.
+- Label simulator-only receipts as simulator evidence; they cannot satisfy production acceptance.
+
+These cases qualify transition behavior only. They do not establish distributed exactly-once delivery; that claim requires the owning adapter's durable idempotency/readback contract and fault-injection evidence.
