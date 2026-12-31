@@ -18,8 +18,10 @@ function canonical(v){
  if(Array.isArray(v)){
   // JSON arrays must have an own data value at every index. Never call map
   // on caller-owned arrays; it can skip holes or be overridden.
-  const length=v.length,items=[];
+  const length=v.length,keys=Reflect.ownKeys(v),items=[];
+  if(keys.length!==length+1||!keys.includes('length'))throw Error('invalid_json');
   for(let i=0;i<length;i++){
+   if(!keys.includes(String(i)))throw Error('invalid_json');
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
    items.push(canonical(entry.value));
