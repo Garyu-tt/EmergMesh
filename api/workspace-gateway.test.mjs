@@ -185,8 +185,14 @@ test('all commands refuse malformed, sparse or excessive verifier grants as a wh
  const trap=()=>{reads++;throw Error('unexpected trap')};
  const computed={kind:G,get workspaceId(){reads++;return 'a'}};
  const oversized=Array(257).fill(read);
+ const namedExtra=[read];namedExtra.metadata='ignored';
+ const symbolExtra=[read];symbolExtra[Symbol('extra')]='ignored';
+ const accessorGrant=[read];Object.defineProperty(accessorGrant,'0',{enumerable:true,get(){reads++;return read}});
  const principals=[
   {...valid,grants:oversized},
+  {...valid,grants:namedExtra},
+  {...valid,grants:symbolExtra},
+  {...valid,grants:accessorGrant},
   {...valid,grants:[read,,read]},
   {...valid,grants:[read,{kind:'unknown',workspaceId:'a'}]},
   {...valid,grants:[read,computed]},
