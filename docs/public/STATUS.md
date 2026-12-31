@@ -1,6 +1,6 @@
 # Status and evidence
 
-Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
+Snapshot: 31 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
 
 ## Source ledger
 
@@ -46,3 +46,16 @@ The 0.5.0 model has four synthetic roles, explicit modeled session consent and r
 Known candidate limits include scroll gutter overlap, immediate large-page/panel transitions, a secondary untranslated preset label, repeated Enter submit in a single-line input, incomplete Windows UI Automation, and physical coverage limited to one monitor at 125% scaling. Touch/gamepad and a Linux graphics host are separate work. See the [native guide](https://github.com/Garyu-tt/EmergMesh/blob/4be6f012ab45310113a9019e81b32fd0b968196f/companion/native/README.md) and [PR #1576](https://github.com/Garyu-tt/EmergMesh/pull/1576).
 
 Actual enrollment, trusted identity, consensus/ownership fencing, real VM actions, external outbox reconciliation, audio integration and independently measured recovery remain explicit gates. Passing the offline suite or drawing a network graph cannot establish these capabilities.
+
+
+## Motes design drafts — 31 December 2026
+
+The following open changes extend the design/acceptance record for issue [#1692](https://github.com/Garyu-tt/EmergMesh/issues/1692). They are **Draft, stacked review branches**, not merged implementation or production evidence:
+
+| Draft | Exact head | What it adds | Evidence boundary |
+| --- | --- | --- | --- |
+| [#2004](https://github.com/Garyu-tt/EmergMesh/pull/2004) | `be0e580b0b73000f356aad7b0c9f0407ee234239` | Durable Motes task lifecycle states, versioning, approval digest and lease fencing | Design contract only; no runtime implementation |
+| [#2005](https://github.com/Garyu-tt/EmergMesh/pull/2005) | `9fbfa660dc612975dc038d857b1f5b8fd9b2d258` | Lifecycle conformance cases for stale versions/leases, revocation, cancellation and replay | Acceptance criteria only; no independent acceptance recorded |
+| [#2006](https://github.com/Garyu-tt/EmergMesh/pull/2006) | `e749a66bd1b7e84c5fb6befb3cfc0bcb8a4d400c` | Tenant/user/agent/task memory isolation and retrieval-time authorization/cache rules | Design contract only; no production memory store or deletion pipeline claimed |
+
+These branches are stacked and must be reviewed in dependency order. Their presence does not change the audited implementation pins above. The default branch remains a presentation/design snapshot; the Motes drafts do not authorize live actions, production data access or deployment. No merge or independent approval is implied by this status entry.
