@@ -56,8 +56,11 @@ function canonical(value, seen = []) {
   if (Array.isArray(value)) {
     if (Object.getPrototypeOf(value) !== Array.prototype) throw new TypeError('non-ordinary array');
     const keys = Reflect.ownKeys(value);
-    if (keys.some(key => typeof key === 'symbol' || (key !== 'length' && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length))))
-      throw new TypeError('array has non-index properties');
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index];
+      if (typeof key === 'symbol' || (key !== 'length' && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length)))
+        throw new TypeError('array has non-index properties');
+    }
     const items = [];
     for (let index = 0; index < value.length; index++) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
@@ -70,7 +73,9 @@ function canonical(value, seen = []) {
     result = '[' + body + ']';
   }
   else {
-    if (Reflect.ownKeys(value).some(key => typeof key === 'symbol')) throw new TypeError('symbol property');
+    const ownKeys = Reflect.ownKeys(value);
+    for (let index = 0; index < ownKeys.length; index++)
+      if (typeof ownKeys[index] === 'symbol') throw new TypeError('symbol property');
     const keys = sortedEnumerableKeys(value);
     if (Object.getOwnPropertyNames(value).length !== keys.length) throw new TypeError('non-enumerable property');
     for (const key of keys) {
