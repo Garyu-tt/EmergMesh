@@ -6,8 +6,16 @@ const KEYS = new Set(['schema_version','work_unit_id','tenant_id','requester','a
 const object = value => !isProxy(value) && value !== null && typeof value === 'object' && !Array.isArray(value) &&
   (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256;
-const boundedUniqueMembers = (values, limit) => Array.isArray(values) && values.length <= limit &&
-  values.every(nonEmpty) && new Set(values).size === values.length;
+const boundedUniqueMembers = (values, limit) => {
+  if (!Array.isArray(values) || values.length > limit) return false;
+  const seen = new Set();
+  for (let index = 0; index < values.length; index++) {
+    const member = values[index];
+    if (!nonEmpty(member) || seen.has(member)) return false;
+    seen.add(member);
+  }
+  return true;
+};
 
 function canonical(value, seen = new Set()) {
   if (isProxy(value)) throw new TypeError('proxy value');
@@ -146,6 +154,13 @@ function runWorkUnitTests() {
     context_refs:[{ref_id:'ctx-1',tenant_id:'tenant-a',owner:'user-1',scope:'ticket.read'}]
   };
   check('valid envelope accepted',validateWorkUnit(envelope).ok);
+  const originalEvery = Array.prototype.every;
+  try {
+    Array.prototype.every = () => { throw new Error('mutable Array.prototype.every must not run'); };
+    check('grant validation avoids mutable Array.prototype.every',validateWorkUnit(envelope).ok);
+  } finally {
+    Array.prototype.every = originalEvery;
+  }
   const grantCap32 = ['ticket.read', ...Array.from({length:31}, (_, index) => 'capability.' + index)];
   const grantCap33 = [...grantCap32, 'capability.31'];
   const grantResource64 = ['ticket-7', ...Array.from({length:63}, (_, index) => 'resource-' + index)];
