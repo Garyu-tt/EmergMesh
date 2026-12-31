@@ -188,6 +188,9 @@ test('all commands refuse malformed, sparse or excessive verifier grants as a wh
  const namedExtra=[read];namedExtra.metadata='ignored';
  const symbolExtra=[read];symbolExtra[Symbol('extra')]='ignored';
  const accessorGrant=[read];Object.defineProperty(accessorGrant,'0',{enumerable:true,get(){reads++;return read}});
+ const namedGrant={...read,metadata:'ignored'};
+ const symbolGrant={...read,[Symbol('extra')]:true};
+ const accessorField={kind:G};Object.defineProperty(accessorField,'workspaceId',{enumerable:true,get(){reads++;return 'a'}});
  const inheritedAccessor=Array(1);
  const inheritedPrototype=Object.create(Array.prototype);
  Object.defineProperty(inheritedPrototype,'0',{enumerable:true,get(){reads++;return read}});
@@ -197,6 +200,9 @@ test('all commands refuse malformed, sparse or excessive verifier grants as a wh
   {...valid,grants:namedExtra},
   {...valid,grants:symbolExtra},
   {...valid,grants:accessorGrant},
+  {...valid,grants:[namedGrant]},
+  {...valid,grants:[symbolGrant]},
+  {...valid,grants:[accessorField]},
   {...valid,grants:inheritedAccessor},
   {...valid,grants:[read,,read]},
   {...valid,grants:[read,{kind:'unknown',workspaceId:'a'}]},
