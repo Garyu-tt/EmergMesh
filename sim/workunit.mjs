@@ -76,7 +76,8 @@ function validateWorkUnit(input) {
   if (grant.tenant_id !== input.tenant_id ||
       grant.principal_id !== input.requester.principal_id ||
       grant.identity_revision !== input.requester.identity_revision ||
-      grant.agent_passport_id !== input.agent.passport_id)
+      grant.agent_passport_id !== input.agent.passport_id ||
+      grant.agent_passport_revision !== input.agent.passport_revision)
     return {ok:false, reason:'delegation_subject_mismatch'};
   const targets = new Set();
   for (const request of input.capability_requests) {
@@ -129,7 +130,8 @@ function runWorkUnitTests() {
     agent:{passport_id:'agent-1',passport_revision:2},purpose:'prepare draft',
     capability_requests:[{capability_id:'ticket.read',version:1,resource_id:'ticket-7',arguments:{include_notes:false}}],
     delegation:{grant_id:'grant-1',tenant_id:'tenant-a',principal_id:'user-1',identity_revision:3,
-      agent_passport_id:'agent-1',capabilities:['ticket.read'],resources:['ticket-7'],expires_at:500,policy_revision:8},
+      agent_passport_id:'agent-1',agent_passport_revision:2,
+      capabilities:['ticket.read'],resources:['ticket-7'],expires_at:500,policy_revision:8},
     deadline:400,idempotency_key:'effect-1',
     context_refs:[{ref_id:'ctx-1',tenant_id:'tenant-a',owner:'user-1',scope:'ticket.read'}]
   };
@@ -173,6 +175,10 @@ function runWorkUnitTests() {
     validateWorkUnit({...envelope,delegation:{...envelope.delegation,identity_revision:2}}).reason==='delegation_subject_mismatch');
   check('grant for another agent passport rejected',
     validateWorkUnit({...envelope,delegation:{...envelope.delegation,agent_passport_id:'agent-2'}}).reason==='delegation_subject_mismatch');
+  check('grant for stale agent passport revision rejected',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,agent_passport_revision:1}}).reason==='delegation_subject_mismatch');
+  check('grant for newer agent passport revision rejected',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,agent_passport_revision:3}}).reason==='delegation_subject_mismatch');
   const snap=snapshotWorkUnit(envelope);
   envelope.capability_requests[0].arguments.include_notes=true;
   check('snapshot detached from caller mutation',snap.envelope.capability_requests[0].arguments.include_notes===false);
