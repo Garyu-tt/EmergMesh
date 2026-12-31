@@ -39,11 +39,21 @@ function boundedPrincipal(value){
  if(!plain(value))return null;
  const actor=field(value,'id'),tenant=field(value,'tenant'),grants=field(value,'grants');
  if(!id(actor)||!id(tenant)||isProxy(grants)||!Array.isArray(grants))return null;
- const length=Object.getOwnPropertyDescriptor(grants,'length')?.value;
- if(!Number.isSafeInteger(length)||length<0||length>MAX_GRANTS)return null;
+ const lengthDescriptor=Object.getOwnPropertyDescriptor(grants,'length');
+ const length=lengthDescriptor?.value;
+ if(!lengthDescriptor||!Object.hasOwn(lengthDescriptor,'value')||
+    !Number.isSafeInteger(length)||length<0||length>MAX_GRANTS)return null;
+ const keys=Reflect.ownKeys(grants);
+ if(keys.length!==length+1)return null;
+ for(const key of keys){
+  if(key==='length')continue;
+  if(typeof key!=='string'||! /^(0|[1-9][0-9]*)$/.test(key)||Number(key)>=length)return null;
+ }
  const result=[];
  for(let i=0;i<length;i++){
-  const grant=field(grants,String(i));
+  const descriptor=Object.getOwnPropertyDescriptor(grants,String(i));
+  if(!descriptor?.enumerable||!Object.hasOwn(descriptor,'value'))return null;
+  const grant=descriptor.value;
   if(!plain(grant))return null;
   const kind=field(grant,'kind'),workspaceId=field(grant,'workspaceId');
   if((kind!==GET&&!isWrite(kind))||!id(workspaceId))return null;
