@@ -109,6 +109,9 @@ function attenuateDelegation(parent, child) {
   try { canonical(parent); canonical(child); } catch { return false; }
   if (!Array.isArray(parent.capabilities) ||
       !Array.isArray(parent.resources) || !Array.isArray(child.capabilities) || !Array.isArray(child.resources)) return false;
+  // Attenuation may narrow authority, but it cannot change the execution subject.
+  for (const key of ['tenant_id','principal_id','identity_revision','agent_passport_id','agent_passport_revision'])
+    if (parent[key] !== child[key]) return false;
   return child.capabilities.every(v => parent.capabilities.includes(v)) &&
     child.resources.every(v => parent.resources.includes(v)) &&
     Number.isFinite(parent.expires_at) && Number.isFinite(child.expires_at) && child.expires_at <= parent.expires_at;
@@ -183,15 +186,22 @@ function runWorkUnitTests() {
   envelope.capability_requests[0].arguments.include_notes=true;
   check('snapshot detached from caller mutation',snap.envelope.capability_requests[0].arguments.include_notes===false);
   check('snapshot deeply immutable',Object.isFrozen(snap.envelope.capability_requests[0].arguments));
-  const parent={capabilities:['ticket.read','ticket.draft'],resources:['ticket-7','ticket-8'],expires_at:500};
+  const parent={tenant_id:'tenant-a',principal_id:'user-1',identity_revision:3,
+    agent_passport_id:'agent-1',agent_passport_revision:2,
+    capabilities:['ticket.read','ticket.draft'],resources:['ticket-7','ticket-8'],expires_at:500};
   const proxyCapabilities = new Proxy(['ticket.read'], {
     getPrototypeOf: trap, ownKeys: trap, get: trap, getOwnPropertyDescriptor: trap
   });
   check('proxy delegation arrays rejected before traps',
     !attenuateDelegation({capabilities:proxyCapabilities,resources:['ticket-7'],expires_at:500},
                          {capabilities:['ticket.read'],resources:['ticket-7'],expires_at:400}) && proxyTraps === 0);
-  check('attenuated delegation accepted',attenuateDelegation(parent,{capabilities:['ticket.read'],resources:['ticket-7'],expires_at:400}));
-  check('capability expansion rejected',!attenuateDelegation(parent,{capabilities:['ticket.send'],resources:['ticket-7'],expires_at:400}));
+  const child={...parent,capabilities:['ticket.read'],resources:['ticket-7'],expires_at:400};
+  check('attenuated delegation accepted',attenuateDelegation(parent,child));
+  for (const [field,value] of Object.entries({tenant_id:'tenant-b',principal_id:'user-2',identity_revision:4,
+       agent_passport_id:'agent-2',agent_passport_revision:3}))
+    check('delegation subject change rejected: '+field,
+      !attenuateDelegation(parent,{...child,[field]:value}));
+  check('capability expansion rejected',!attenuateDelegation(parent,{...child,capabilities:['ticket.send']}));
   check('resource expansion rejected',!attenuateDelegation(parent,{capabilities:['ticket.read'],resources:['ticket-9'],expires_at:400}));
   check('delegation expiry extension rejected',!attenuateDelegation(parent,{capabilities:['ticket.read'],resources:['ticket-7'],expires_at:501}));
   const approval=bindApproval({steps:['draft']},{body:'hello'},'ticket-7',8);
