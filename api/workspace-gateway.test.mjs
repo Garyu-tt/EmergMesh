@@ -584,3 +584,22 @@ test('frozen ordinary command envelopes remain valid read requests', async t => 
   });
   assert.deepEqual(counts(), [0, 0]);
 });
+
+test('frozen ordinary verifier principals and grant records remain valid', async t => {
+  const {api, grants, counts} = setup(t);
+  const principal = who('red', 'a');
+  const frozenPrincipal = Object.freeze({
+    id: principal.id,
+    tenant: principal.tenant,
+    grants: Object.freeze(principal.grants.map(grant => Object.freeze({...grant})))
+  });
+  grants.set(ctxA, frozenPrincipal);
+
+  assert.deepEqual(await api.handle(ctxA, get('a')), {
+    ok: true, workspace: {workspaceId: 'a', epoch: 7, active: true}
+  });
+  assert.deepEqual(await api.handle(ctxA, {version: 1, kind: 'workspace.list'}), {
+    ok: true, workspaces: [{workspaceId: 'a', epoch: 7, active: true}]
+  });
+  assert.deepEqual(counts(), [0, 0]);
+});
