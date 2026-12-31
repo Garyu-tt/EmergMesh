@@ -1,24 +1,29 @@
 import {createHash} from 'node:crypto';
+import {isProxy} from 'node:util/types';
+import {runInNewContext} from 'node:vm';
 
 const KEYS = new Set(['schema_version','work_unit_id','tenant_id','requester','agent','purpose','capability_requests','delegation','deadline','idempotency_key','context_refs']);
-const object = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+const object = value => !isProxy(value) && value !== null && typeof value === 'object' && !Array.isArray(value) &&
   (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256;
 
 function canonical(value, seen = new Set()) {
+  if (isProxy(value)) throw new TypeError('proxy value');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
   if (typeof value !== 'object' || seen.has(value) || (!Array.isArray(value) && !object(value))) throw new TypeError('non-canonical value');
   seen.add(value);
   let result;
   if (Array.isArray(value)) {
+    if (Object.getPrototypeOf(value) !== Array.prototype) throw new TypeError('non-ordinary array');
     const keys = Reflect.ownKeys(value);
     if (keys.some(key => typeof key === 'symbol' || (key !== 'length' && (!/^(0|[1-9][0-9]*)$/.test(key) || Number(key) >= value.length))))
       throw new TypeError('array has non-index properties');
     const items = [];
     for (let index = 0; index < value.length; index++) {
       const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-      if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('sparse or accessor array');
+      if (!descriptor || !Object.hasOwn(descriptor, 'value') || !descriptor.enumerable)
+        throw new TypeError('sparse, hidden or accessor array');
       items.push(canonical(descriptor.value, seen));
     }
     result = '[' + items.join(',') + ']';
@@ -92,7 +97,9 @@ function snapshotWorkUnit(input) {
   return {ok:true, envelope:freezeDeep(JSON.parse(canonical(input))), digest:checked.digest};
 }
 function attenuateDelegation(parent, child) {
-  if (!object(parent) || !object(child) || !Array.isArray(parent.capabilities) ||
+  if (!object(parent) || !object(child)) return false;
+  try { canonical(parent); canonical(child); } catch { return false; }
+  if (!Array.isArray(parent.capabilities) ||
       !Array.isArray(parent.resources) || !Array.isArray(child.capabilities) || !Array.isArray(child.resources)) return false;
   return child.capabilities.every(v => parent.capabilities.includes(v)) &&
     child.resources.every(v => parent.resources.includes(v)) &&
@@ -119,6 +126,30 @@ function runWorkUnitTests() {
     context_refs:[{ref_id:'ctx-1',tenant_id:'tenant-a',owner:'user-1',scope:'ticket.read'}]
   };
   check('valid envelope accepted',validateWorkUnit(envelope).ok);
+  let proxyTraps = 0;
+  const trap = () => { proxyTraps++; throw new Error('proxy trap must not run'); };
+  const proxyEnvelope = new Proxy(envelope, {
+    getPrototypeOf: trap, ownKeys: trap, get: trap, getOwnPropertyDescriptor: trap
+  });
+  check('proxy envelope rejected before traps',!validateWorkUnit(proxyEnvelope).ok && proxyTraps === 0);
+  const proxyRequests = new Proxy([...envelope.capability_requests], {
+    getPrototypeOf: trap, ownKeys: trap, get: trap, getOwnPropertyDescriptor: trap
+  });
+  check('nested proxy array rejected before traps',
+    !validateWorkUnit({...envelope,capability_requests:proxyRequests}).ok && proxyTraps === 0);
+  const proxyRequest = new Proxy(envelope.capability_requests[0], {
+    getPrototypeOf: trap, ownKeys: trap, get: trap, getOwnPropertyDescriptor: trap
+  });
+  check('nested proxy record rejected before traps',
+    !validateWorkUnit({...envelope,capability_requests:[proxyRequest]}).ok && proxyTraps === 0);
+  const hiddenIndex = [envelope.capability_requests[0]];
+  Object.defineProperty(hiddenIndex,'0',{value:envelope.capability_requests[0],enumerable:false});
+  check('non-enumerable array index rejected',
+    !validateWorkUnit({...envelope,capability_requests:hiddenIndex}).ok);
+  const foreignRequests = runInNewContext('[]');
+  foreignRequests.push(envelope.capability_requests[0]);
+  check('cross-realm arrays rejected',
+    !validateWorkUnit({...envelope,capability_requests:foreignRequests}).ok);
   check('unsupported schema rejected',validateWorkUnit({...envelope,schema_version:2}).reason==='unsupported_schema');
   check('unknown authority field rejected',validateWorkUnit({...envelope,is_admin:true}).reason==='unknown_field');
   check('duplicate capability target rejected',validateWorkUnit({...envelope,capability_requests:[...envelope.capability_requests,envelope.capability_requests[0]]}).reason==='duplicate_capability_target');
@@ -131,6 +162,12 @@ function runWorkUnitTests() {
   check('snapshot detached from caller mutation',snap.envelope.capability_requests[0].arguments.include_notes===false);
   check('snapshot deeply immutable',Object.isFrozen(snap.envelope.capability_requests[0].arguments));
   const parent={capabilities:['ticket.read','ticket.draft'],resources:['ticket-7','ticket-8'],expires_at:500};
+  const proxyCapabilities = new Proxy(['ticket.read'], {
+    getPrototypeOf: trap, ownKeys: trap, get: trap, getOwnPropertyDescriptor: trap
+  });
+  check('proxy delegation arrays rejected before traps',
+    !attenuateDelegation({capabilities:proxyCapabilities,resources:['ticket-7'],expires_at:500},
+                         {capabilities:['ticket.read'],resources:['ticket-7'],expires_at:400}) && proxyTraps === 0);
   check('attenuated delegation accepted',attenuateDelegation(parent,{capabilities:['ticket.read'],resources:['ticket-7'],expires_at:400}));
   check('capability expansion rejected',!attenuateDelegation(parent,{capabilities:['ticket.send'],resources:['ticket-7'],expires_at:400}));
   check('resource expansion rejected',!attenuateDelegation(parent,{capabilities:['ticket.read'],resources:['ticket-9'],expires_at:400}));
