@@ -464,6 +464,9 @@ test('reopened idempotency key rejects a different request payload',async t=>{
  assert.deepEqual(await reopened.handle(ctxA,freeze('a','reused-request-key',8)),{
   ok:false,reason:'conflict'
  });
+ assert.deepEqual(await reopened.handle(ctxA,original),{
+  ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}
+ });
  assert.deepEqual(await reopened.handle(ctxA,get()),{
   ok:true,workspace:{workspaceId:'a',epoch:8,active:false}
  });
