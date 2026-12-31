@@ -504,3 +504,36 @@ test('verifier principal from another JavaScript realm is rejected before effect
     db.close();
   }
 });
+
+test('request envelope from another JavaScript realm is rejected before verification', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'emergmesh-cross-realm-request-'));
+  const path = join(dir, 'db');
+  let verifierCalls = 0;
+  const api = openWorkspaceGateway(path, {
+    initial: {workspaces: {a: {tenant: 'red', active: true, epoch: 1}}},
+    verifyPrincipal: async () => {
+      verifierCalls++;
+      return who('red', 'a');
+    }
+  });
+  t.after(() => {
+    api.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  const foreignRequest = runInNewContext(
+    '({version: 1, kind: "workspace.get", workspaceId: "a"})'
+  );
+  assert.notEqual(Object.getPrototypeOf(foreignRequest), Object.prototype);
+  assert.deepEqual(await api.handle(ctxA, foreignRequest), invalid);
+  assert.equal(verifierCalls, 0);
+
+  const db = new DatabaseSync(path, {readOnly: true});
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n, 0);
+  } finally {
+    db.close();
+  }
+});
+
