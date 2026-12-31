@@ -113,3 +113,22 @@ Add these cases to the runtime acceptance matrix:
 | Receipt belongs to a prior epoch | Rejected for the current operation |
 
 These are design constraints, not evidence that any current adapter satisfies them.
+
+
+## Terminal fencing when an epoch is exhausted
+
+Revocation has one normal transition: the authority atomically marks the current lease revoked and advances the WorkUnit fencing epoch before any later claim can succeed. The old epoch is stale immediately; cancellation delivery is not part of the safety proof.
+
+The maximum representable epoch is a terminal boundary, not a value that may wrap or be reset. If the current epoch is already at that maximum, the authority must atomically place the WorkUnit generation in a durable `fencing_exhausted` state. Every effect adapter must reject all leases for that generation when it evaluates the same authoritative state used by its atomic compare-and-effect operation. Claims, renewals, releases and protected effects remain unavailable for that generation. Recovery requires a newly allocated, non-reusable WorkUnit generation namespace; copying the old identity with epoch one is forbidden.
+
+If the authority cannot durably record the terminal state, or an adapter cannot observe and enforce it atomically with the effect, revocation is not reported as complete and protected effects fail closed. An asynchronous cancellation message, local cache invalidation or worker acknowledgement cannot substitute for the authoritative transition.
+
+| Boundary case | Required result |
+| --- | --- |
+| Revoke below maximum epoch | Atomically mark revoked and advance epoch; stale effects fail |
+| Revoke at maximum epoch | Atomically mark generation fencing-exhausted; all effects for it fail |
+| Persist terminal state fails | No success response; authority unavailable; protected effects denied |
+| Adapter cannot atomically observe generation state | Adapter cannot perform the protected effect |
+| Recovery after exhaustion | New non-reusable generation namespace; no epoch reset under old identity |
+
+This terminal state is a contract requirement only. Its representation and transaction mechanism must be reconciled with the authoritative Motes/Agora owner before implementation.
