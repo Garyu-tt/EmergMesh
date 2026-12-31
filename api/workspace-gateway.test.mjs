@@ -537,3 +537,41 @@ test('request envelope from another JavaScript realm is rejected before verifica
   }
 });
 
+test('request envelope with inherited accessor is rejected without invoking it', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'emergmesh-inherited-request-accessor-'));
+  const path = join(dir, 'db');
+  let getterCalls = 0;
+  let verifierCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'version', {
+    get() {
+      getterCalls++;
+      return 1;
+    }
+  });
+  const request = Object.create(prototype);
+  Object.assign(request, {kind: 'workspace.get', workspaceId: 'a'});
+  const api = openWorkspaceGateway(path, {
+    initial: {workspaces: {a: {tenant: 'red', active: true, epoch: 1}}},
+    verifyPrincipal: async () => {
+      verifierCalls++;
+      return who('red', 'a');
+    }
+  });
+  t.after(() => {
+    api.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  assert.deepEqual(await api.handle(ctxA, request), invalid);
+  assert.equal(getterCalls, 0);
+  assert.equal(verifierCalls, 0);
+
+  const db = new DatabaseSync(path, {readOnly: true});
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n, 0);
+  } finally {
+    db.close();
+  }
+});
