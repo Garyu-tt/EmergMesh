@@ -37,6 +37,8 @@ function decode(input){
 }
 function boundedPrincipal(value){
  if(!plain(value))return null;
+ const keys=Reflect.ownKeys(value);
+ if(keys.length!==3||!['id','tenant','grants'].every(key=>keys.includes(key)))return null;
  const actor=field(value,'id'),tenant=field(value,'tenant'),grants=field(value,'grants');
  if(!id(actor)||!id(tenant)||isProxy(grants)||!Array.isArray(grants))return null;
  const lengthDescriptor=Object.getOwnPropertyDescriptor(grants,'length');
