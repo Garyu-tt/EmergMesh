@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {isProxy} from 'node:util/types';
 import {runInNewContext} from 'node:vm';
 
-const KEYS = new Set(['schema_version','work_unit_id','tenant_id','requester','agent','purpose','capability_requests','delegation','deadline','idempotency_key','context_refs']);
+const KEYS = Object.freeze(['schema_version','work_unit_id','tenant_id','requester','agent','purpose','capability_requests','delegation','deadline','idempotency_key','context_refs']);
 const object = value => !isProxy(value) && value !== null && typeof value === 'object' && !Array.isArray(value) &&
   (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256;
@@ -18,21 +18,21 @@ const boundedSubset = (child, parent) => {
 };
 const boundedUniqueMembers = (values, limit) => {
   if (!Array.isArray(values) || values.length > limit) return false;
-  const seen = new Set();
+  const seen = [];
   for (let index = 0; index < values.length; index++) {
     const member = values[index];
-    if (!nonEmpty(member) || seen.has(member)) return false;
-    seen.add(member);
+    if (!nonEmpty(member) || boundedContains(seen, member)) return false;
+    seen.push(member);
   }
   return true;
 };
 
-function canonical(value, seen = new Set()) {
+function canonical(value, seen = []) {
   if (isProxy(value)) throw new TypeError('proxy value');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return JSON.stringify(value);
   if (typeof value === 'number' && Number.isFinite(value)) return JSON.stringify(value);
-  if (typeof value !== 'object' || seen.has(value) || (!Array.isArray(value) && !object(value))) throw new TypeError('non-canonical value');
-  seen.add(value);
+  if (typeof value !== 'object' || boundedContains(seen, value) || (!Array.isArray(value) && !object(value))) throw new TypeError('non-canonical value');
+  seen.push(value);
   let result;
   if (Array.isArray(value)) {
     if (Object.getPrototypeOf(value) !== Array.prototype) throw new TypeError('non-ordinary array');
@@ -58,7 +58,7 @@ function canonical(value, seen = new Set()) {
     }
     result = '{' + keys.map(key => JSON.stringify(key) + ':' + canonical(value[key], seen)).join(',') + '}';
   }
-  seen.delete(value);
+  seen.pop();
   return result;
 }
 const digest = value => createHash('sha256').update(canonical(value), 'utf8').digest('hex');
@@ -73,7 +73,7 @@ function freezeDeep(value) {
 function validateWorkUnit(input) {
   if (!object(input)) return {ok:false, reason:'envelope_not_object'};
   try { canonical(input); } catch { return {ok:false, reason:'non_canonical_envelope'}; }
-  if (Object.keys(input).some(key => !KEYS.has(key))) return {ok:false, reason:'unknown_field'};
+  if (Object.keys(input).some(key => !boundedContains(KEYS, key))) return {ok:false, reason:'unknown_field'};
   if (input.schema_version !== 1) return {ok:false, reason:'unsupported_schema'};
   for (const key of ['work_unit_id','tenant_id','purpose','idempotency_key'])
     if (!nonEmpty(input[key])) return {ok:false, reason:'invalid_' + key};
@@ -99,16 +99,16 @@ function validateWorkUnit(input) {
       grant.agent_passport_id !== input.agent.passport_id ||
       grant.agent_passport_revision !== input.agent.passport_revision)
     return {ok:false, reason:'delegation_subject_mismatch'};
-  const targets = new Set();
+  const targets = [];
   for (const request of input.capability_requests) {
     if (!object(request) || !nonEmpty(request.capability_id) || !Number.isSafeInteger(request.version) ||
         request.version < 1 || !nonEmpty(request.resource_id) || !object(request.arguments))
       return {ok:false, reason:'invalid_capability_request'};
     const key = request.capability_id + '\0' + request.resource_id;
-    if (targets.has(key)) return {ok:false, reason:'duplicate_capability_target'};
+    if (boundedContains(targets, key)) return {ok:false, reason:'duplicate_capability_target'};
     if (!boundedContains(grant.capabilities, request.capability_id) || !boundedContains(grant.resources, request.resource_id))
       return {ok:false, reason:'request_outside_delegation'};
-    targets.add(key);
+    targets.push(key);
   }
   if (!Number.isFinite(input.deadline) || input.deadline > grant.expires_at ||
       !Array.isArray(input.context_refs) || input.context_refs.length > 64)
@@ -164,6 +164,14 @@ function runWorkUnitTests() {
     context_refs:[{ref_id:'ctx-1',tenant_id:'tenant-a',owner:'user-1',scope:'ticket.read'}]
   };
   check('valid envelope accepted',validateWorkUnit(envelope).ok);
+  const setHas = Set.prototype.has, setAdd = Set.prototype.add, setDelete = Set.prototype.delete;
+  try {
+    Set.prototype.has = Set.prototype.add = Set.prototype.delete = () => { throw new Error('mutable Set prototype must not run'); };
+    check('validation avoids mutable Set prototype',validateWorkUnit(envelope).ok);
+    check('attenuation avoids mutable Set prototype',attenuateDelegation(envelope.delegation,{...envelope.delegation,capabilities:['ticket.read'],resources:['ticket-7'],expires_at:450}));
+  } finally {
+    Set.prototype.has = setHas; Set.prototype.add = setAdd; Set.prototype.delete = setDelete;
+  }
   const originalEvery = Array.prototype.every;
   const originalIncludes = Array.prototype.includes;
   try {
