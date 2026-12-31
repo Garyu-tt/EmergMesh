@@ -467,10 +467,6 @@ test('reopened idempotency key rejects a different request payload',async t=>{
  assert.deepEqual(await reopened.handle(ctxA,get()),{
   ok:true,workspace:{workspaceId:'a',epoch:8,active:false}
  });
- assert.deepEqual(await reopened.handle(ctxA,original),{
-  ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}
- });
- assert.deepEqual(outboxKinds(),[F]);
  assert.deepEqual(counts(),[1,1]);
 });
 
@@ -490,5 +486,9 @@ test('reopened idempotency key rejects a different operation kind',async t=>{
  assert.deepEqual(await reopened.handle(ctxA,get()),{
   ok:true,workspace:{workspaceId:'a',epoch:8,active:false}
  });
+ assert.deepEqual(await reopened.handle(ctxA,original),{
+  ok:true,replayed:true,workspace:{workspaceId:'a',epoch:8,active:false}
+ });
+ assert.deepEqual(outboxKinds(),[F]);
  assert.deepEqual(counts(),[1,1]);
 });
