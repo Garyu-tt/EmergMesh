@@ -118,7 +118,7 @@ if(process.argv[2]==='race-child'){
   const path=fixture(t);let calls=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});cleanup.get(t).push(s);
   const values=[{b:2,a:1},[null,false],[]];
-  const guardedPrototype=Object.assign(Object.create(Array.prototype),{map(){throw Error('unexpected_map')}});
+  const guardedPrototype=Object.assign(Object.create(Array.prototype),{map(){throw Error('unexpected_map')},[Symbol.iterator](){throw Error('unexpected_iterator')}});
   Object.setPrototypeOf(values,guardedPrototype);
   const command={id:'array',kind:'array',expectedRevision:0,args:{values}};
   assert.equal(s.execute(actor,command).ok,true);
