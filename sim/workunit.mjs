@@ -58,7 +58,7 @@ function canonical(value, seen = []) {
     }
     result = '{' + keys.map(key => JSON.stringify(key) + ':' + canonical(value[key], seen)).join(',') + '}';
   }
-  seen.pop();
+  seen.length -= 1;
   return result;
 }
 const digest = value => createHash('sha256').update(canonical(value), 'utf8').digest('hex');
@@ -171,6 +171,15 @@ function runWorkUnitTests() {
     check('attenuation avoids mutable Set prototype',attenuateDelegation(envelope.delegation,{...envelope.delegation,capabilities:['ticket.read'],resources:['ticket-7'],expires_at:450}));
   } finally {
     Set.prototype.has = setHas; Set.prototype.add = setAdd; Set.prototype.delete = setDelete;
+  }
+  const originalPop = Array.prototype.pop;
+  try {
+    Array.prototype.pop = () => { throw new Error('mutable Array.prototype.pop must not run'); };
+    check('canonical traversal avoids mutable Array.prototype.pop',validateWorkUnit(envelope).ok);
+    check('attenuation canonical traversal avoids mutable Array.prototype.pop',
+      attenuateDelegation(envelope.delegation,{...envelope.delegation,capabilities:['ticket.read'],resources:['ticket-7'],expires_at:450}));
+  } finally {
+    Array.prototype.pop = originalPop;
   }
   const originalEvery = Array.prototype.every;
   const originalIncludes = Array.prototype.includes;
