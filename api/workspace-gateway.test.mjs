@@ -603,3 +603,44 @@ test('frozen ordinary verifier principals and grant records remain valid', async
   });
   assert.deepEqual(counts(), [0, 0]);
 });
+
+test('revoked proxy verifier principals are denied without invoking proxy traps', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'emergmesh-revoked-principal-proxy-'));
+  const path = join(dir, 'db');
+  const context = Object.freeze({});
+  let verifierCalls = 0;
+  let trapCalls = 0;
+  const revocable = Proxy.revocable(
+    {id: 'operator', tenant: 'red', grants: [{kind: G, workspaceId: 'a'}]},
+    {
+      getPrototypeOf() { trapCalls++; throw new Error('proxy trap executed'); },
+      ownKeys() { trapCalls++; throw new Error('proxy trap executed'); },
+      getOwnPropertyDescriptor() { trapCalls++; throw new Error('proxy trap executed'); },
+      get() { trapCalls++; throw new Error('proxy trap executed'); }
+    }
+  );
+  revocable.revoke();
+  const api = openWorkspaceGateway(path, {
+    initial: {workspaces: {a: {tenant: 'red', active: true, epoch: 1}}},
+    verifyPrincipal: async candidate => {
+      verifierCalls++;
+      return candidate === context ? revocable.proxy : null;
+    }
+  });
+  t.after(() => {
+    api.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  assert.deepEqual(await api.handle(context, get('a')), {ok: false, reason: 'denied'});
+  assert.equal(verifierCalls, 1);
+  assert.equal(trapCalls, 0);
+
+  const db = new DatabaseSync(path, {readOnly: true});
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n, 0);
+  } finally {
+    db.close();
+  }
+});
