@@ -193,6 +193,8 @@ test('all commands refuse malformed, sparse or excessive verifier grants as a wh
  const accessorField={kind:G};Object.defineProperty(accessorField,'workspaceId',{enumerable:true,get(){reads++;return 'a'}});
  const hiddenExtra={...read};Object.defineProperty(hiddenExtra,'metadata',{value:'hidden'});
  const hiddenKind={workspaceId:'a'};Object.defineProperty(hiddenKind,'kind',{value:G,enumerable:false});
+ const customPrototypeArray=[read];
+ Object.setPrototypeOf(customPrototypeArray,Object.create(Array.prototype));
  const inheritedAccessor=Array(1);
  const inheritedPrototype=Object.create(Array.prototype);
  Object.defineProperty(inheritedPrototype,'0',{enumerable:true,get(){reads++;return read}});
@@ -221,6 +223,7 @@ test('all commands refuse malformed, sparse or excessive verifier grants as a wh
   {...valid,grants:[hiddenExtra]},
   {...valid,grants:[hiddenKind]},
   {...valid,grants:inheritedAccessor},
+  {...valid,grants:customPrototypeArray},
   {...valid,grants:[read,,read]},
   {...valid,grants:[read,{kind:'unknown',workspaceId:'a'}]},
   {...valid,grants:[read,computed]},
