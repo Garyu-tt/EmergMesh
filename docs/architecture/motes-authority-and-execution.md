@@ -172,3 +172,25 @@ Memory retrieval is an independently authorized data access, not a side effect i
 - Audit the decision and stable memory reference without copying memory text, secrets or prompt contents into infrastructure logs.
 
 These cases define an acceptance boundary; they do not claim that the current repository contains a production memory store or that indexing, deletion and cryptographic erasure are already implemented.
+
+
+### Retrieval authorization and cache protocol
+
+A memory adapter must apply the following order for every retrieval request:
+
+1. Resolve the requester, tenant, agent passport, task and purpose from authenticated execution context. Ignore tenant or principal identifiers supplied only in the query payload.
+2. Ask the existing policy authority for the current read decision and sharing scope. A decision cached at task submission or index time is not reusable.
+3. Construct the storage partition from the authoritative tenant and owner scope. Apply task/resource filters before returning candidate identifiers to the caller.
+4. Revalidate the current grant for each candidate before materializing its content. A vector-search match is a candidate, never an authorization decision.
+5. Return only authorized records and attach a minimal provenance reference: memory ID, owner scope, policy revision and retrieval decision ID.
+6. Record denied cross-scope attempts without logging the memory text, embedding, prompt or secret-bearing metadata.
+
+Cache rules:
+
+- Cache keys must include the complete authoritative scope tuple and the policy/grant revision; a user ID or tenant ID alone is insufficient.
+- Revocation must invalidate or bypass positive authorization cache entries before the next retrieval. If the policy authority is unavailable and freshness cannot be established, fail closed.
+- Deletion creates an authoritative tombstone before asynchronous index cleanup begins. Retrieval checks the tombstone on both direct and semantic paths, including during index rebuild.
+- Rebuilt indexes must consume the tombstone/deletion watermark before becoming queryable. A stale replica or warm cache cannot resurrect a deleted record.
+- Cross-tenant deduplication may share immutable storage bytes only if access control, encryption-key scope, retention and deletion semantics remain tenant-isolated. Deduplication metadata must not disclose another tenant's existence.
+
+Acceptance must inject revocation and deletion between candidate selection and content materialization, then repeat against warm cache, cold cache, rebuilt index and process restart. The required result is denial with no content bytes exposed. If an adapter cannot enforce this ordering, persistent memory retrieval remains disabled.
