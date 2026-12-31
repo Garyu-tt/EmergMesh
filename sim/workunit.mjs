@@ -71,6 +71,13 @@ function validateWorkUnit(input) {
       !grant.resources.every(nonEmpty) || !Number.isSafeInteger(grant.policy_revision) ||
       grant.policy_revision < 1 || !Number.isFinite(grant.expires_at))
     return {ok:false, reason:'invalid_delegation'};
+  // A grant is a subject-bound authority, not a reusable capability bag.
+  // Bind it to the exact tenant, requester revision and selected agent.
+  if (grant.tenant_id !== input.tenant_id ||
+      grant.principal_id !== input.requester.principal_id ||
+      grant.identity_revision !== input.requester.identity_revision ||
+      grant.agent_passport_id !== input.agent.passport_id)
+    return {ok:false, reason:'delegation_subject_mismatch'};
   const targets = new Set();
   for (const request of input.capability_requests) {
     if (!object(request) || !nonEmpty(request.capability_id) || !Number.isSafeInteger(request.version) ||
@@ -121,7 +128,8 @@ function runWorkUnitTests() {
     requester:{principal_id:'user-1',identity_revision:3},
     agent:{passport_id:'agent-1',passport_revision:2},purpose:'prepare draft',
     capability_requests:[{capability_id:'ticket.read',version:1,resource_id:'ticket-7',arguments:{include_notes:false}}],
-    delegation:{grant_id:'grant-1',capabilities:['ticket.read'],resources:['ticket-7'],expires_at:500,policy_revision:8},
+    delegation:{grant_id:'grant-1',tenant_id:'tenant-a',principal_id:'user-1',identity_revision:3,
+      agent_passport_id:'agent-1',capabilities:['ticket.read'],resources:['ticket-7'],expires_at:500,policy_revision:8},
     deadline:400,idempotency_key:'effect-1',
     context_refs:[{ref_id:'ctx-1',tenant_id:'tenant-a',owner:'user-1',scope:'ticket.read'}]
   };
@@ -157,6 +165,14 @@ function runWorkUnitTests() {
   check('capability outside delegation rejected',validateWorkUnit({...envelope,capability_requests:[{...envelope.capability_requests[0],capability_id:'ticket.send'}]}).reason==='request_outside_delegation');
   check('resource outside delegation rejected',validateWorkUnit({...envelope,capability_requests:[{...envelope.capability_requests[0],resource_id:'ticket-8'}]}).reason==='request_outside_delegation');
   check('deadline beyond grant expiry rejected',validateWorkUnit({...envelope,deadline:501}).reason==='invalid_deadline_or_context');
+  check('grant from another tenant rejected',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,tenant_id:'tenant-b'}}).reason==='delegation_subject_mismatch');
+  check('grant for another requester rejected',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,principal_id:'user-2'}}).reason==='delegation_subject_mismatch');
+  check('grant for stale identity revision rejected',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,identity_revision:2}}).reason==='delegation_subject_mismatch');
+  check('grant for another agent passport rejected',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,agent_passport_id:'agent-2'}}).reason==='delegation_subject_mismatch');
   const snap=snapshotWorkUnit(envelope);
   envelope.capability_requests[0].arguments.include_notes=true;
   check('snapshot detached from caller mutation',snap.envelope.capability_requests[0].arguments.include_notes===false);
