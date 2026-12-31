@@ -216,6 +216,18 @@ function runWorkUnitTests() {
     check('valid child delegation member set retained: '+field,
       attenuateDelegation(parent,{...child,[field]:valid}));
   }
+  const cap32 = Array.from({length:32}, (_, index) => 'capability.' + index);
+  const cap33 = [...cap32, 'capability.32'];
+  const resource64 = Array.from({length:64}, (_, index) => 'resource-' + index);
+  const resource65 = [...resource64, 'resource-64'];
+  check('32 capability members accepted at exact limit',
+    attenuateDelegation({...parent,capabilities:cap32},{...child,capabilities:[cap32[0]]}));
+  check('33 capability members rejected above limit',
+    !attenuateDelegation({...parent,capabilities:cap33},child));
+  check('64 resource members accepted at exact limit',
+    attenuateDelegation({...parent,resources:resource64},{...child,resources:[resource64[0]]}));
+  check('65 resource members rejected above limit',
+    !attenuateDelegation({...parent,resources:resource65},child));
   for (const field of ['tenant_id','principal_id','identity_revision','agent_passport_id','agent_passport_revision']) {
     const incompleteParent={...parent}, incompleteChild={...child};
     delete incompleteParent[field]; delete incompleteChild[field];
