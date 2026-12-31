@@ -107,7 +107,9 @@ if(process.argv[2]==='race-child'){
   const command={id:'array',kind:'array',expectedRevision:0,args:{values:[]}};
   assert.equal(s.execute(actor,command).ok,true);
   const inherited=Array(1);Object.setPrototypeOf(inherited,Object.assign(Object.create(Array.prototype),{0:1}));
-  for(const values of [Array(1),[1,,2],inherited])
+  const extraNamed=[1];extraNamed.note='not-json';
+  const extraSymbol=[1];extraSymbol[Symbol('hidden')]=true;
+  for(const values of [Array(1),[1,,2],inherited,extraNamed,extraSymbol])
    assert.deepEqual(s.execute(actor,{...command,args:{values}}),{ok:false,reason:'invalid_payload'});
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(calls,1);assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
