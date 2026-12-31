@@ -109,9 +109,12 @@ function attenuateDelegation(parent, child) {
   try { canonical(parent); canonical(child); } catch { return false; }
   if (!Array.isArray(parent.capabilities) ||
       !Array.isArray(parent.resources) || !Array.isArray(child.capabilities) || !Array.isArray(child.resources)) return false;
-  // Attenuation may narrow authority, but it cannot change the execution subject.
-  for (const key of ['tenant_id','principal_id','identity_revision','agent_passport_id','agent_passport_revision'])
-    if (parent[key] !== child[key]) return false;
+  // Attenuation may narrow authority, but it cannot change or omit the execution subject.
+  for (const key of ['tenant_id','principal_id','agent_passport_id'])
+    if (!nonEmpty(parent[key]) || !nonEmpty(child[key]) || parent[key] !== child[key]) return false;
+  for (const key of ['identity_revision','agent_passport_revision'])
+    if (!Number.isSafeInteger(parent[key]) || parent[key] < 1 ||
+        !Number.isSafeInteger(child[key]) || child[key] < 1 || parent[key] !== child[key]) return false;
   return child.capabilities.every(v => parent.capabilities.includes(v)) &&
     child.resources.every(v => parent.resources.includes(v)) &&
     Number.isFinite(parent.expires_at) && Number.isFinite(child.expires_at) && child.expires_at <= parent.expires_at;
