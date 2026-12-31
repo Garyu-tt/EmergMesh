@@ -87,3 +87,29 @@ No active production contract is changed by this ADR. Before implementation:
 ## Non-goals
 
 This ADR does not implement consensus, distributed locking, a production worker, credentials, infrastructure control, or real external effects. It does not claim that a monotonically increasing integer alone provides fencing: the authoritative adapter must enforce it atomically with the effect.
+
+## Additional safety invariants for runtime design
+
+The v1 sketch must be interpreted with the following constraints before any implementation is promoted:
+
+- **No epoch reuse:** a WorkUnit identity is never recycled with its old epoch namespace. If identifiers can be recreated, the authority must include a non-reusable generation identifier in the fencing key. Epoch exhaustion or storage corruption fails closed; wraparound, truncation and reset are forbidden.
+- **Bounded lease duration:** the authority applies a configured maximum TTL to every claim and renewal. Callers cannot select or extend beyond that bound. The bound is policy-owned and versioned; this ADR intentionally does not invent a project-wide duration.
+- **Revocation is a serialized transition:** revocation must atomically supersede the current lease generation before a later claim can become valid. “Advance or invalidate” is not an implementation choice left to an adapter: the authoritative state machine must define one unambiguous transition and retain the previous epoch as stale.
+- **Atomic effect fencing:** checking an epoch and then performing an effect in two unrelated transactions is not fencing. The resource authority must compare the current generation/epoch and commit the protected mutation in one atomic transaction, or expose an equivalent conditional-write primitive. If a downstream system cannot enforce that property, the adapter must not claim fenced execution or perform that protected effect.
+- **Clock rollback:** expiry decisions use the lease authority's monotonic/ordered time source or a persisted clock discipline contract. A wall-clock rollback must not extend a lease or resurrect an expired one. Clock uncertainty fails closed for new claims and renewals.
+- **Receipt identity:** idempotency keys are scoped to tenant, WorkUnit generation, operation and fencing epoch. A receipt from an older epoch cannot satisfy a newer operation, and a timeout is reconciled against the authoritative receipt owner.
+
+Add these cases to the runtime acceptance matrix:
+
+| Scenario | Required result |
+| --- | --- |
+| Epoch reaches representable maximum | Claim/revoke fails closed; no wrap or reuse |
+| WorkUnit identifier is recreated | New non-reusable generation namespace; old epoch rejected |
+| Renewal exceeds configured maximum TTL | Denied without changing current lease |
+| Revocation races with claim | One serialized winner; no interval where both epochs are current |
+| Epoch check succeeds but effect transaction loses race | Conditional mutation fails; no side effect |
+| Downstream adapter cannot atomically enforce fencing | Protected effect is unavailable, not best-effort |
+| Clock moves backwards or becomes uncertain | No lease resurrection or extension |
+| Receipt belongs to a prior epoch | Rejected for the current operation |
+
+These are design constraints, not evidence that any current adapter satisfies them.
