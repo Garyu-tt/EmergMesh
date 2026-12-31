@@ -472,3 +472,27 @@ test('reopened idempotency key rejects a different request payload',async t=>{
  });
  assert.deepEqual(counts(),[1,1]);
 });
+
+
+test('reopened freeze replay rechecks current authorization before returning the stored result',async t=>{
+ const {api,counts,grants,close,reopen}=setup(t);
+ const original=freeze('a','replay-after-revocation',7);
+ const committed={workspaceId:'a',epoch:8,active:false};
+ assert.deepEqual(await api.handle(ctxA,original),{
+  ok:true,replayed:false,workspace:committed
+ });
+ assert.deepEqual(counts(),[1,1]);
+ close(api);
+ grants.set(ctxA,who('red','a',[G]));
+ const reopened=reopen();
+ assert.deepEqual(await reopened.handle(ctxA,original),denial);
+ assert.deepEqual(await reopened.handle(ctxA,get()),{
+  ok:true,workspace:committed
+ });
+ assert.deepEqual(counts(),[1,1]);
+ grants.set(ctxA,who('red','a',[G,F]));
+ assert.deepEqual(await reopened.handle(ctxA,original),{
+  ok:true,replayed:true,workspace:committed
+ });
+ assert.deepEqual(counts(),[1,1]);
+});
