@@ -1011,6 +1011,16 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending()[0].id,ids[winner]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
  });
+ test('array accessor indices are rejected without invoking getters',t=>{
+  const path=fixture(t);let reads=0,calls=0;
+  const s=new ControlStore(path,{initial:{values:[]},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
+  const values=[1];Object.defineProperty(values,'0',{get(){reads++;return 1},configurable:true});
+  const command={id:'accessor-array',kind:'array',expectedRevision:0,args:{values}};
+  assert.deepEqual(s.execute(actor,command),{ok:false,reason:'invalid_payload'});
+  assert.equal(reads,0);assert.equal(calls,0);
+  assert.deepEqual(s.snapshot(),{revision:0,state:{values:[]}});assert.deepEqual(s.pending(),[]);
+  const db=inspect(t,path);assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+ });
  test('independent processes replay one identical command without duplicate writes',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
   const results=await race(path,'execute',['move','move']);
