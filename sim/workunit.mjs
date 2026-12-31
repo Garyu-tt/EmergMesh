@@ -109,6 +109,10 @@ function attenuateDelegation(parent, child) {
   try { canonical(parent); canonical(child); } catch { return false; }
   if (!Array.isArray(parent.capabilities) ||
       !Array.isArray(parent.resources) || !Array.isArray(child.capabilities) || !Array.isArray(child.resources)) return false;
+  const validMembers = (values, limit) => values.length <= limit &&
+    values.every(nonEmpty) && new Set(values).size === values.length;
+  if (!validMembers(parent.capabilities, 32) || !validMembers(child.capabilities, 32) ||
+      !validMembers(parent.resources, 64) || !validMembers(child.resources, 64)) return false;
   // Attenuation may narrow authority, but it cannot change or omit the execution subject.
   for (const key of ['tenant_id','principal_id','agent_passport_id'])
     if (!nonEmpty(parent[key]) || !nonEmpty(child[key]) || parent[key] !== child[key]) return false;
@@ -200,6 +204,18 @@ function runWorkUnitTests() {
                          {capabilities:['ticket.read'],resources:['ticket-7'],expires_at:400}) && proxyTraps === 0);
   const child={...parent,capabilities:['ticket.read'],resources:['ticket-7'],expires_at:400};
   check('attenuated delegation accepted',attenuateDelegation(parent,child));
+  for (const field of ['capabilities','resources']) {
+    const valid = field === 'capabilities' ? ['ticket.read'] : ['ticket-7'];
+    const invalidSets = [[7], [''], ['duplicate','duplicate'], Array(65).fill('x')];
+    for (const values of invalidSets) {
+      check('malformed child delegation members rejected: '+field,
+        !attenuateDelegation(parent,{...child,[field]:values}));
+      check('malformed parent delegation members rejected: '+field,
+        !attenuateDelegation({...parent,[field]:values},child));
+    }
+    check('valid child delegation member set retained: '+field,
+      attenuateDelegation(parent,{...child,[field]:valid}));
+  }
   for (const field of ['tenant_id','principal_id','identity_revision','agent_passport_id','agent_passport_revision']) {
     const incompleteParent={...parent}, incompleteChild={...child};
     delete incompleteParent[field]; delete incompleteChild[field];
