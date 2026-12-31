@@ -575,3 +575,12 @@ test('request envelope with inherited accessor is rejected without invoking it',
     db.close();
   }
 });
+
+test('frozen ordinary command envelopes remain valid read requests', async t => {
+  const {api, counts} = setup(t);
+  const request = Object.freeze(get('a'));
+  assert.deepEqual(await api.handle(ctxA, request), {
+    ok: true, workspace: {workspaceId: 'a', epoch: 7, active: true}
+  });
+  assert.deepEqual(counts(), [0, 0]);
+});
