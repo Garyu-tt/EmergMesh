@@ -78,7 +78,8 @@ function canonical(value, seen = []) {
       if (typeof ownKeys[index] === 'symbol') throw new TypeError('symbol property');
     const keys = sortedEnumerableKeys(value);
     if (Object.getOwnPropertyNames(value).length !== keys.length) throw new TypeError('non-enumerable property');
-    for (const key of keys) {
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index];
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('accessor property');
     }
@@ -95,7 +96,8 @@ function canonical(value, seen = []) {
 const digest = value => createHash('sha256').update(canonical(value), 'utf8').digest('hex');
 function freezeDeep(value) {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) freezeDeep(child);
+    const keys = Object.keys(value);
+    for (let index = 0; index < keys.length; index++) freezeDeep(value[keys[index]]);
     Object.freeze(value);
   }
   return value;
@@ -106,8 +108,11 @@ function validateWorkUnit(input) {
   try { canonical(input); } catch { return {ok:false, reason:'non_canonical_envelope'}; }
   if (hasUnknownKeys(input)) return {ok:false, reason:'unknown_field'};
   if (input.schema_version !== 1) return {ok:false, reason:'unsupported_schema'};
-  for (const key of ['work_unit_id','tenant_id','purpose','idempotency_key'])
+  const requiredFields = ['work_unit_id','tenant_id','purpose','idempotency_key'];
+  for (let index = 0; index < requiredFields.length; index++) {
+    const key = requiredFields[index];
     if (!nonEmpty(input[key])) return {ok:false, reason:'invalid_' + key};
+  }
   if (!object(input.requester) || !nonEmpty(input.requester.principal_id) ||
       !Number.isSafeInteger(input.requester.identity_revision) || input.requester.identity_revision < 1)
     return {ok:false, reason:'invalid_requester'};
@@ -131,7 +136,8 @@ function validateWorkUnit(input) {
       grant.agent_passport_revision !== input.agent.passport_revision)
     return {ok:false, reason:'delegation_subject_mismatch'};
   const targets = [];
-  for (const request of input.capability_requests) {
+  for (let requestIndex = 0; requestIndex < input.capability_requests.length; requestIndex++) {
+    const request = input.capability_requests[requestIndex];
     if (!object(request) || !nonEmpty(request.capability_id) || !Number.isSafeInteger(request.version) ||
         request.version < 1 || !nonEmpty(request.resource_id) || !object(request.arguments))
       return {ok:false, reason:'invalid_capability_request'};
@@ -144,9 +150,11 @@ function validateWorkUnit(input) {
   if (!Number.isFinite(input.deadline) || input.deadline > grant.expires_at ||
       !Array.isArray(input.context_refs) || input.context_refs.length > 64)
     return {ok:false, reason:'invalid_deadline_or_context'};
-  for (const ref of input.context_refs)
+  for (let refIndex = 0; refIndex < input.context_refs.length; refIndex++) {
+    const ref = input.context_refs[refIndex];
     if (!object(ref) || !nonEmpty(ref.ref_id) || ref.tenant_id !== input.tenant_id ||
         !nonEmpty(ref.owner) || !nonEmpty(ref.scope)) return {ok:false, reason:'invalid_context_ref'};
+  }
   return {ok:true, digest:digest(input)};
 }
 
@@ -163,11 +171,17 @@ function attenuateDelegation(parent, child) {
   if (!boundedUniqueMembers(parent.capabilities, 32) || !boundedUniqueMembers(child.capabilities, 32) ||
       !boundedUniqueMembers(parent.resources, 64) || !boundedUniqueMembers(child.resources, 64)) return false;
   // Attenuation may narrow authority, but it cannot change or omit the execution subject.
-  for (const key of ['tenant_id','principal_id','agent_passport_id'])
+  const subjectKeys = ['tenant_id','principal_id','agent_passport_id'];
+  for (let index = 0; index < subjectKeys.length; index++) {
+    const key = subjectKeys[index];
     if (!nonEmpty(parent[key]) || !nonEmpty(child[key]) || parent[key] !== child[key]) return false;
-  for (const key of ['identity_revision','agent_passport_revision'])
+  }
+  const revisionKeys = ['identity_revision','agent_passport_revision'];
+  for (let index = 0; index < revisionKeys.length; index++) {
+    const key = revisionKeys[index];
     if (!Number.isSafeInteger(parent[key]) || parent[key] < 1 ||
         !Number.isSafeInteger(child[key]) || child[key] < 1 || parent[key] !== child[key]) return false;
+  }
   return boundedSubset(child.capabilities, parent.capabilities) &&
     boundedSubset(child.resources, parent.resources) &&
     Number.isFinite(parent.expires_at) && Number.isFinite(child.expires_at) && child.expires_at <= parent.expires_at;
@@ -203,6 +217,17 @@ function runWorkUnitTests() {
   } finally {
     Set.prototype.has = setHas; Set.prototype.add = setAdd; Set.prototype.delete = setDelete;
   }
+  const originalIterator = Array.prototype[Symbol.iterator];
+  let iteratorSafeValidation, iteratorSafeSnapshot;
+  try {
+    Array.prototype[Symbol.iterator] = function* () { throw new Error('mutable Array iterator must not run'); };
+    iteratorSafeValidation = validateWorkUnit(envelope).ok;
+    iteratorSafeSnapshot = snapshotWorkUnit(envelope).ok;
+  } finally {
+    Array.prototype[Symbol.iterator] = originalIterator;
+  }
+  check('canonical validation avoids mutable Array iterator', iteratorSafeValidation);
+  check('snapshot avoids mutable Array iterator', iteratorSafeSnapshot);
   const originalSome = Array.prototype.some;
   const originalSort = Array.prototype.sort;
   let intrinsicSafeValidation, intrinsicSafeSnapshot;
