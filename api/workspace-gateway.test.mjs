@@ -644,3 +644,45 @@ test('revoked proxy verifier principals are denied without invoking proxy traps'
     db.close();
   }
 });
+
+
+test('revoked proxy command envelopes are rejected before verifier invocation', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'emergmesh-revoked-request-proxy-'));
+  const path = join(dir, 'db');
+  const context = Object.freeze({});
+  let verifierCalls = 0;
+  let trapCalls = 0;
+  const revocable = Proxy.revocable(
+    {version: 1, kind: 'workspace.list'},
+    {
+      getPrototypeOf() { trapCalls++; throw new Error('proxy trap executed'); },
+      ownKeys() { trapCalls++; throw new Error('proxy trap executed'); },
+      getOwnPropertyDescriptor() { trapCalls++; throw new Error('proxy trap executed'); },
+      get() { trapCalls++; throw new Error('proxy trap executed'); }
+    }
+  );
+  revocable.revoke();
+  const api = openWorkspaceGateway(path, {
+    initial: {workspaces: {a: {tenant: 'red', active: true, epoch: 1}}},
+    verifyPrincipal: async () => {
+      verifierCalls++;
+      return who('red', 'a');
+    }
+  });
+  t.after(() => {
+    api.close();
+    rmSync(dir, {recursive: true, force: true});
+  });
+
+  assert.deepEqual(await api.handle(context, revocable.proxy), invalid);
+  assert.equal(verifierCalls, 0);
+  assert.equal(trapCalls, 0);
+
+  const db = new DatabaseSync(path, {readOnly: true});
+  try {
+    assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n, 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n, 0);
+  } finally {
+    db.close();
+  }
+});
