@@ -6,6 +6,16 @@ const KEYS = new Set(['schema_version','work_unit_id','tenant_id','requester','a
 const object = value => !isProxy(value) && value !== null && typeof value === 'object' && !Array.isArray(value) &&
   (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256;
+const boundedContains = (values, expected) => {
+  for (let index = 0; index < values.length; index++)
+    if (values[index] === expected) return true;
+  return false;
+};
+const boundedSubset = (child, parent) => {
+  for (let index = 0; index < child.length; index++)
+    if (!boundedContains(parent, child[index])) return false;
+  return true;
+};
 const boundedUniqueMembers = (values, limit) => {
   if (!Array.isArray(values) || values.length > limit) return false;
   const seen = new Set();
@@ -96,7 +106,7 @@ function validateWorkUnit(input) {
       return {ok:false, reason:'invalid_capability_request'};
     const key = request.capability_id + '\0' + request.resource_id;
     if (targets.has(key)) return {ok:false, reason:'duplicate_capability_target'};
-    if (!grant.capabilities.includes(request.capability_id) || !grant.resources.includes(request.resource_id))
+    if (!boundedContains(grant.capabilities, request.capability_id) || !boundedContains(grant.resources, request.resource_id))
       return {ok:false, reason:'request_outside_delegation'};
     targets.add(key);
   }
@@ -127,8 +137,8 @@ function attenuateDelegation(parent, child) {
   for (const key of ['identity_revision','agent_passport_revision'])
     if (!Number.isSafeInteger(parent[key]) || parent[key] < 1 ||
         !Number.isSafeInteger(child[key]) || child[key] < 1 || parent[key] !== child[key]) return false;
-  return child.capabilities.every(v => parent.capabilities.includes(v)) &&
-    child.resources.every(v => parent.resources.includes(v)) &&
+  return boundedSubset(child.capabilities, parent.capabilities) &&
+    boundedSubset(child.resources, parent.resources) &&
     Number.isFinite(parent.expires_at) && Number.isFinite(child.expires_at) && child.expires_at <= parent.expires_at;
 }
 function bindApproval(plan, args, destination, policyRevision) {
@@ -155,11 +165,14 @@ function runWorkUnitTests() {
   };
   check('valid envelope accepted',validateWorkUnit(envelope).ok);
   const originalEvery = Array.prototype.every;
+  const originalIncludes = Array.prototype.includes;
   try {
     Array.prototype.every = () => { throw new Error('mutable Array.prototype.every must not run'); };
-    check('grant validation avoids mutable Array.prototype.every',validateWorkUnit(envelope).ok);
+    Array.prototype.includes = () => { throw new Error('mutable Array.prototype.includes must not run'); };
+    check('grant validation avoids mutable Array iteration helpers',validateWorkUnit(envelope).ok);
   } finally {
     Array.prototype.every = originalEvery;
+    Array.prototype.includes = originalIncludes;
   }
   const grantCap32 = ['ticket.read', ...Array.from({length:31}, (_, index) => 'capability.' + index)];
   const grantCap33 = [...grantCap32, 'capability.31'];
