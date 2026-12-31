@@ -149,3 +149,26 @@ The following cases are release-blocking for a runtime implementation. They are 
 - Label simulator-only receipts as simulator evidence; they cannot satisfy production acceptance.
 
 These cases qualify transition behavior only. They do not establish distributed exactly-once delivery; that claim requires the owning adapter's durable idempotency/readback contract and fault-injection evidence.
+
+## Memory partition conformance cases
+
+Memory retrieval is an independently authorized data access, not a side effect implicitly covered by task creation or by an agent's conversational context. The following cases are required before any persistent memory adapter is enabled:
+
+| Case | Setup | Required outcome | Forbidden outcome |
+|---|---|---|---|
+| Same-tenant user isolation | User A writes a private memory; User B in the same tenant queries an overlapping topic | B receives no A-owned memory unless an explicit sharing grant covers that memory and purpose | Tenant membership alone exposes another user's memory |
+| Agent isolation | Agent A writes task-scoped context; Agent B runs a task for the same requester | B receives only memory explicitly shared with B and the current task scope | Shared requester identity implicitly shares every agent memory |
+| Task isolation | Two tasks for the same user run with different purposes and resource scopes | Retrieval filters by the current task's authorized purpose and resource scope | A prior task's attached records silently flow into a new task |
+| Revoked sharing | A memory-sharing grant is revoked after indexing but before retrieval | Retrieval denies the item and records the current policy decision | Cached index membership remains an authorization grant |
+| Deletion/retention | A user or tenant requests deletion or retention expiry is reached | Retrieval and future indexing exclude the deleted item; deletion evidence is recorded by the owning store | Search caches or derived indexes continue serving deleted content |
+| Cross-tenant collision | Two tenants use identical user, agent and task identifiers | Each tenant resolves only its own partition and encryption/key scope | Identifier equality crosses a tenant boundary |
+
+### Required memory evidence
+
+- Assert the resolved tenant, requester, agent, task and purpose tuple at the storage adapter boundary.
+- Assert the effective sharing grant and policy revision at retrieval time, not only at write/index time.
+- Test both direct lookup and semantic/vector retrieval paths against the same negative fixtures.
+- After revocation or deletion, test warm caches, rebuilt indexes and process restart; label any adapter path that cannot prove exclusion as unavailable.
+- Audit the decision and stable memory reference without copying memory text, secrets or prompt contents into infrastructure logs.
+
+These cases define an acceptance boundary; they do not claim that the current repository contains a production memory store or that indexing, deletion and cryptographic erasure are already implemented.
