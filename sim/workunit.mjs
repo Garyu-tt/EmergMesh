@@ -6,6 +6,8 @@ const KEYS = new Set(['schema_version','work_unit_id','tenant_id','requester','a
 const object = value => !isProxy(value) && value !== null && typeof value === 'object' && !Array.isArray(value) &&
   (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 256;
+const boundedUniqueMembers = (values, limit) => Array.isArray(values) && values.length <= limit &&
+  values.every(nonEmpty) && new Set(values).size === values.length;
 
 function canonical(value, seen = new Set()) {
   if (isProxy(value)) throw new TypeError('proxy value');
@@ -67,8 +69,8 @@ function validateWorkUnit(input) {
     return {ok:false, reason:'invalid_capability_requests'};
   const grant = input.delegation;
   if (!object(grant) || !nonEmpty(grant.grant_id) || !Array.isArray(grant.capabilities) ||
-      !Array.isArray(grant.resources) || !grant.capabilities.every(nonEmpty) ||
-      !grant.resources.every(nonEmpty) || !Number.isSafeInteger(grant.policy_revision) ||
+      !boundedUniqueMembers(grant.capabilities, 32) || !boundedUniqueMembers(grant.resources, 64) ||
+      !Number.isSafeInteger(grant.policy_revision) ||
       grant.policy_revision < 1 || !Number.isFinite(grant.expires_at))
     return {ok:false, reason:'invalid_delegation'};
   // A grant is a subject-bound authority, not a reusable capability bag.
@@ -109,10 +111,8 @@ function attenuateDelegation(parent, child) {
   try { canonical(parent); canonical(child); } catch { return false; }
   if (!Array.isArray(parent.capabilities) ||
       !Array.isArray(parent.resources) || !Array.isArray(child.capabilities) || !Array.isArray(child.resources)) return false;
-  const validMembers = (values, limit) => values.length <= limit &&
-    values.every(nonEmpty) && new Set(values).size === values.length;
-  if (!validMembers(parent.capabilities, 32) || !validMembers(child.capabilities, 32) ||
-      !validMembers(parent.resources, 64) || !validMembers(child.resources, 64)) return false;
+  if (!boundedUniqueMembers(parent.capabilities, 32) || !boundedUniqueMembers(child.capabilities, 32) ||
+      !boundedUniqueMembers(parent.resources, 64) || !boundedUniqueMembers(child.resources, 64)) return false;
   // Attenuation may narrow authority, but it cannot change or omit the execution subject.
   for (const key of ['tenant_id','principal_id','agent_passport_id'])
     if (!nonEmpty(parent[key]) || !nonEmpty(child[key]) || parent[key] !== child[key]) return false;
@@ -146,6 +146,22 @@ function runWorkUnitTests() {
     context_refs:[{ref_id:'ctx-1',tenant_id:'tenant-a',owner:'user-1',scope:'ticket.read'}]
   };
   check('valid envelope accepted',validateWorkUnit(envelope).ok);
+  const grantCap32 = ['ticket.read', ...Array.from({length:31}, (_, index) => 'capability.' + index)];
+  const grantCap33 = [...grantCap32, 'capability.31'];
+  const grantResource64 = ['ticket-7', ...Array.from({length:63}, (_, index) => 'resource-' + index)];
+  const grantResource65 = [...grantResource64, 'resource-63'];
+  check('32 grant capabilities accepted at exact limit',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,capabilities:grantCap32}}).ok);
+  check('33 grant capabilities rejected above limit',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,capabilities:grantCap33}}).reason==='invalid_delegation');
+  check('duplicate grant capabilities rejected',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,capabilities:['ticket.read','ticket.read']}}).reason==='invalid_delegation');
+  check('64 grant resources accepted at exact limit',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,resources:grantResource64}}).ok);
+  check('65 grant resources rejected above limit',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,resources:grantResource65}}).reason==='invalid_delegation');
+  check('duplicate grant resources rejected',
+    validateWorkUnit({...envelope,delegation:{...envelope.delegation,resources:['ticket-7','ticket-7']}}).reason==='invalid_delegation');
   let proxyTraps = 0;
   const trap = () => { proxyTraps++; throw new Error('proxy trap must not run'); };
   const proxyEnvelope = new Proxy(envelope, {
