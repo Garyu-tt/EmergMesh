@@ -46,7 +46,9 @@ function canonical(value, seen = []) {
         throw new TypeError('sparse, hidden or accessor array');
       items[items.length] = canonical(descriptor.value, seen);
     }
-    result = '[' + items.join(',') + ']';
+    let body = '';
+    for (let index = 0; index < items.length; index++) body += (index ? ',' : '') + items[index];
+    result = '[' + body + ']';
   }
   else {
     if (Reflect.ownKeys(value).some(key => typeof key === 'symbol')) throw new TypeError('symbol property');
@@ -56,7 +58,12 @@ function canonical(value, seen = []) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, 'value')) throw new TypeError('accessor property');
     }
-    result = '{' + keys.map(key => JSON.stringify(key) + ':' + canonical(value[key], seen)).join(',') + '}';
+    let body = '';
+    for (let index = 0; index < keys.length; index++) {
+      const key = keys[index];
+      body += (index ? ',' : '') + JSON.stringify(key) + ':' + canonical(value[key], seen);
+    }
+    result = '{' + body + '}';
   }
   seen.length -= 1;
   return result;
@@ -172,6 +179,18 @@ function runWorkUnitTests() {
   } finally {
     Set.prototype.has = setHas; Set.prototype.add = setAdd; Set.prototype.delete = setDelete;
   }
+  const originalJoin = Array.prototype.join;
+  let joinSafeValidation, joinSafeAttenuation;
+  try {
+    Array.prototype.join = () => { throw new Error('mutable Array.prototype.join must not run'); };
+    joinSafeValidation = validateWorkUnit(envelope).ok;
+    joinSafeAttenuation = attenuateDelegation(envelope.delegation,
+      {...envelope.delegation,capabilities:['ticket.read'],resources:['ticket-7'],expires_at:450});
+  } finally {
+    Array.prototype.join = originalJoin;
+  }
+  check('canonical validation avoids mutable Array.prototype.join',joinSafeValidation);
+  check('attenuation avoids mutable Array.prototype.join',joinSafeAttenuation);
   const originalPop = Array.prototype.pop;
   try {
     Array.prototype.pop = () => { throw new Error('mutable Array.prototype.pop must not run'); };
