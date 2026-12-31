@@ -200,6 +200,12 @@ function runWorkUnitTests() {
                          {capabilities:['ticket.read'],resources:['ticket-7'],expires_at:400}) && proxyTraps === 0);
   const child={...parent,capabilities:['ticket.read'],resources:['ticket-7'],expires_at:400};
   check('attenuated delegation accepted',attenuateDelegation(parent,child));
+  for (const field of ['tenant_id','principal_id','identity_revision','agent_passport_id','agent_passport_revision']) {
+    const incompleteParent={...parent}, incompleteChild={...child};
+    delete incompleteParent[field]; delete incompleteChild[field];
+    check('missing delegation subject rejected: '+field,
+      !attenuateDelegation(incompleteParent,incompleteChild));
+  }
   for (const [field,value] of Object.entries({tenant_id:'tenant-b',principal_id:'user-2',identity_revision:4,
        agent_passport_id:'agent-2',agent_passport_revision:3}))
     check('delegation subject change rejected: '+field,
