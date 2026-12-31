@@ -55,7 +55,13 @@ function boundedPrincipal(value){
   if(!descriptor?.enumerable||!Object.hasOwn(descriptor,'value'))return null;
   const grant=descriptor.value;
   if(!plain(grant))return null;
-  const kind=field(grant,'kind'),workspaceId=field(grant,'workspaceId');
+  const grantKeys=Reflect.ownKeys(grant);
+  if(grantKeys.length!==2||!grantKeys.includes('kind')||!grantKeys.includes('workspaceId'))return null;
+  const kindDescriptor=Object.getOwnPropertyDescriptor(grant,'kind');
+  const workspaceDescriptor=Object.getOwnPropertyDescriptor(grant,'workspaceId');
+  if(!kindDescriptor?.enumerable||!Object.hasOwn(kindDescriptor,'value')||
+     !workspaceDescriptor?.enumerable||!Object.hasOwn(workspaceDescriptor,'value'))return null;
+  const kind=kindDescriptor.value,workspaceId=workspaceDescriptor.value;
   if((kind!==GET&&!isWrite(kind))||!id(workspaceId))return null;
   result.push({kind,workspaceId});
  }
