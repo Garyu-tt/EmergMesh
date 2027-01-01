@@ -1250,10 +1250,10 @@ if(process.argv[2]==='race-child'){
    assert.equal(reader.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
    reader.exec('COMMIT');
    assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,1);
-   assert.deepEqual(reader.prepare('SELECT id,revision FROM operations').all(),
-    [{id:'consistent-snapshot',revision:1}]);
-   assert.deepEqual(reader.prepare('SELECT id,revision FROM outbox').all(),
-    [{id:'consistent-snapshot',revision:1}]);
+   assert.deepEqual(reader.prepare('SELECT id,revision FROM operations').all().map(row=>[row.id,row.revision]),
+    [['consistent-snapshot',1]]);
+   assert.deepEqual(reader.prepare('SELECT id,revision FROM outbox').all().map(row=>[row.id,row.revision]),
+    [['consistent-snapshot',1]]);
   }finally{
    try{reader.exec('ROLLBACK')}catch{}
    try{writer.exec('ROLLBACK')}catch{}
