@@ -74,6 +74,7 @@ matrix is:
 |---|---|---:|---|
 | Reserve transaction fails | absent | 0 | No outbox intent or budget debit survives |
 | Competing reserve for the same idempotency identity | one reserved record | 0 | Exactly one claimant wins; the loser cannot dispatch |
+| Same idempotency key in different tenants | two independent reserved records | 0 | Tenant is part of the uniqueness scope; neither tenant can observe, claim, or reconcile the other's reservation |
 | Revocation before dispatch | refused | 0 | Revocation and release commit atomically |
 | Crash after reserve, before dispatch | reserved | 0 | Reopen can resume authorization without inventing an effect |
 | Dispatch response is lost | uncertain | 1 | Reopen does not infer no-effect or redispatch |
@@ -82,6 +83,8 @@ matrix is:
 | Verified no-effect reconciliation | no_effect | 1 | Retry requires a new reservation and fresh authorization |
 | TaskLease revision is exhausted after verified effect | effect_confirmed | 1 | Receipt remains authoritative; projection failure cannot erase it |
 | Budget is exhausted before a required transition | prior durable state | unchanged | Transition fails closed without partial evidence |
+
+For cross-tenant cases, use identical WorkUnit, capability request, and idempotency-key strings with distinct tenant IDs; assert separate durable identities and no cross-tenant reads or writes.
 
 For every row, assert the reservation revision and remaining budget, the
 outbox/receipt linkage, and the complete durable state after closing and
