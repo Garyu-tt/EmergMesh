@@ -65,6 +65,10 @@ test('WAL snapshots retain distinct committed generations and exclude an open wr
    assert.deepEqual(await gateway.handle(context,thaw),{ok:true,replayed:false,workspace:thawed});
    withDb(source,{readOnly:true},reader => {
     laterJournal=journal(reader);
+    assert.equal(revision(reader),2,'source retains the later committed generation');
+    assert.equal(reader.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+    assert.deepEqual(reader.prepare('PRAGMA foreign_key_check').all(),[]);
+    assert.deepEqual(journal(reader),laterJournal);
     assert.deepEqual(laterJournal.map(rows => rows.map(({kind,revision}) => [kind,revision])),
      Array.from({length:2},() => [['workspace.freeze',1],['workspace.thaw',2]]));
     reader.prepare('VACUUM INTO ?').run(laterArtifact);
