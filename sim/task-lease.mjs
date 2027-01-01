@@ -307,6 +307,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const r=current(id);
     if (!sameTupleFenced(r, supplied)) return {ok:false,reason:'stale_fence'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     // Array inspection can execute caller-controlled Proxy traps. Fence it
     // before allowing validation to influence the completion decision.
     const inputRevision = r.stateRevision;
@@ -319,7 +320,6 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
-    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r,'complete');
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
