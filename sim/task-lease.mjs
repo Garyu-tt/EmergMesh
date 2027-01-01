@@ -162,6 +162,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     return record;
   }
 
+  function canAdvanceRevision(record) {
+    return record.stateRevision < Number.MAX_SAFE_INTEGER;
+  }
+
   function authorized(record, phase) {
     try { return authorize(snapshot(record), phase) === true; }
     catch { return false; }
@@ -223,6 +227,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (now >= r.expiresAt || now >= r.deadline) return {ok:false,reason:'lease_expired'};
     if (r.state !== from) return {ok:false,reason:'invalid_state'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r, phase);
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
@@ -243,6 +248,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (r.state!=='leased' && r.state!=='running') return {ok:false,reason:'invalid_state'};
     if (now>=r.expiresAt || now>=r.deadline || r.expiresAt!==expectedExpiry)
       return {ok:false,reason:'lease_expired_or_stale'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r,'renew');
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
@@ -262,6 +268,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r,'effect');
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
@@ -300,6 +307,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 function complete(id, supplied, requiredCapabilityRequestIds = []) {
     const r=current(id);
     if (!sameTupleFenced(r, supplied)) return {ok:false,reason:'stale_fence'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     // Array inspection can execute caller-controlled Proxy traps. Fence it
     // before allowing validation to influence the completion decision.
     const inputRevision = r.stateRevision;
@@ -328,6 +336,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     if (r.stateRevision!==expectedRevision) return {ok:false,reason:'stale_revision'};
     if (arrayHas(['succeeded','failed','cancelled','denied','expired','fencing_exhausted'], r.state))
       return {ok:false,reason:'terminal'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r, 'cancel');
     // Authorization is injected code and may re-enter the store. Never apply
@@ -352,6 +361,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     // as merely not-yet-expired using a stale observation.
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_revision'};
     if (now<r.expiresAt) return {ok:false,reason:'not_expired'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     r.state='expired'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
   }
@@ -362,6 +372,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
       return {ok:false,reason:'stale_or_not_expired'};
     if (outcome!=='no_effect' && outcome!=='effect_confirmed')
       return {ok:false,reason:'uncertain_outcome'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
 
     let receipt = null;
     let receiptKey = null;
@@ -824,6 +835,101 @@ export function runTaskLeaseTests() {
     exhaustedAcquireRevisionAfter.attempt===0 &&
     exhaustedAcquireRevisionAfter.leaseId===null &&
     exhaustedAcquireRevisionAuthorizations===0]);
+
+  const revisionLimit=Number.MAX_SAFE_INTEGER;
+  let revisionBoundaryNow=100;
+  let revisionBoundaryAuthorizations=0;
+  const revisionBoundaryStore=createTaskLeaseStore({
+    clock:()=>revisionBoundaryNow,
+    leaseMs:10,
+    authorize:()=>{revisionBoundaryAuthorizations++;return true;},
+    initialStateRevisionForTests:revisionLimit-1
+  });
+  revisionBoundaryStore.enqueue({...base,workUnitId:'wu-revision-boundary-leased',deadline:200});
+  const revisionBoundaryLease=revisionBoundaryStore.acquire(
+    'wu-revision-boundary-leased','worker-revision-boundary',revisionLimit-1);
+  const revisionBoundaryCalls=revisionBoundaryAuthorizations;
+  const revisionBoundaryStart=revisionBoundaryStore.start(
+    'wu-revision-boundary-leased',revisionBoundaryLease.token);
+  const revisionBoundaryRenew=revisionBoundaryStore.renew(
+    'wu-revision-boundary-leased',revisionBoundaryLease.token,revisionBoundaryLease.lease.expiresAt);
+  const revisionBoundaryCancel=revisionBoundaryStore.cancel(
+    'wu-revision-boundary-leased',revisionLimit);
+  revisionBoundaryNow=revisionBoundaryLease.lease.expiresAt;
+  const revisionBoundaryExpire=revisionBoundaryStore.expire('wu-revision-boundary-leased');
+  const revisionBoundaryAfter=revisionBoundaryStore.inspect('wu-revision-boundary-leased');
+  tests.push(['all leased-state mutations fail closed at the maximum safe revision', 
+    revisionBoundaryLease.ok===true && revisionBoundaryLease.lease.stateRevision===revisionLimit &&
+    revisionBoundaryStart.reason==='state_revision_exhausted' &&
+    revisionBoundaryRenew.reason==='state_revision_exhausted' &&
+    revisionBoundaryCancel.reason==='state_revision_exhausted' &&
+    revisionBoundaryExpire.reason==='state_revision_exhausted' &&
+    revisionBoundaryAfter.state==='leased' && revisionBoundaryAfter.stateRevision===revisionLimit &&
+    revisionBoundaryAfter.attempt===1 && revisionBoundaryAfter.receipts.length===0 &&
+    revisionBoundaryAuthorizations===revisionBoundaryCalls]);
+
+  let runningBoundaryNow=100;
+  let runningBoundaryAuthorizations=0;
+  const runningBoundaryStore=createTaskLeaseStore({
+    clock:()=>runningBoundaryNow,
+    leaseMs:10,
+    authorize:()=>{runningBoundaryAuthorizations++;return true;},
+    initialStateRevisionForTests:revisionLimit-2
+  });
+  runningBoundaryStore.enqueue({...base,workUnitId:'wu-revision-boundary-running',deadline:200});
+  const runningBoundaryLease=runningBoundaryStore.acquire(
+    'wu-revision-boundary-running','worker-revision-running',revisionLimit-2);
+  const runningBoundaryStart=runningBoundaryStore.start(
+    'wu-revision-boundary-running',runningBoundaryLease.token);
+  const runningBoundaryCalls=runningBoundaryAuthorizations;
+  const runningBoundaryReceipt=runningBoundaryStore.commitReceipt(
+    'wu-revision-boundary-running',runningBoundaryStart.token,
+    'cap-revision-boundary','receipt-revision-boundary');
+  let exhaustedCompleteProxyCalls=0;
+  const exhaustedCompleteRequired=new Proxy([],{
+    getPrototypeOf(){exhaustedCompleteProxyCalls++;return Array.prototype;}
+  });
+  const runningBoundaryComplete=runningBoundaryStore.complete(
+    'wu-revision-boundary-running',runningBoundaryStart.token,exhaustedCompleteRequired);
+  const runningBoundaryAfter=runningBoundaryStore.inspect('wu-revision-boundary-running');
+  tests.push(['receipt and completion mutations fail closed at the maximum safe revision',
+    runningBoundaryLease.ok===true && runningBoundaryStart.ok===true &&
+    runningBoundaryStart.lease.stateRevision===revisionLimit &&
+    runningBoundaryReceipt.reason==='state_revision_exhausted' &&
+    runningBoundaryComplete.reason==='state_revision_exhausted' &&
+    runningBoundaryAfter.state==='running' && runningBoundaryAfter.stateRevision===revisionLimit &&
+    runningBoundaryAfter.receipts.length===0 &&
+    exhaustedCompleteProxyCalls===0 &&
+    runningBoundaryAuthorizations===runningBoundaryCalls]);
+
+  let expiredBoundaryNow=100;
+  let expiredBoundaryAuthorizations=0;
+  const expiredBoundaryStore=createTaskLeaseStore({
+    clock:()=>expiredBoundaryNow,
+    leaseMs:10,
+    authorize:()=>{expiredBoundaryAuthorizations++;return true;},
+    initialStateRevisionForTests:revisionLimit-3
+  });
+  expiredBoundaryStore.enqueue({...base,workUnitId:'wu-revision-boundary-expired',deadline:200});
+  const expiredBoundaryLease=expiredBoundaryStore.acquire(
+    'wu-revision-boundary-expired','worker-revision-expired',revisionLimit-3);
+  const expiredBoundaryStart=expiredBoundaryStore.start(
+    'wu-revision-boundary-expired',expiredBoundaryLease.token);
+  expiredBoundaryNow=expiredBoundaryStart.lease.expiresAt;
+  const expiredBoundaryExpire=expiredBoundaryStore.expire('wu-revision-boundary-expired');
+  const expiredBoundaryBefore=expiredBoundaryStore.inspect('wu-revision-boundary-expired');
+  const expiredBoundaryCalls=expiredBoundaryAuthorizations;
+  const expiredBoundaryRetry=expiredBoundaryStore.reconcileRetry(
+    'wu-revision-boundary-expired',revisionLimit,'no_effect',true);
+  const expiredBoundaryAfter=expiredBoundaryStore.inspect('wu-revision-boundary-expired');
+  tests.push(['reconciliation fails closed at the maximum safe revision',
+    expiredBoundaryLease.ok===true && expiredBoundaryStart.ok===true &&
+    expiredBoundaryExpire.ok===true && expiredBoundaryBefore.state==='expired' &&
+    expiredBoundaryBefore.stateRevision===revisionLimit &&
+    expiredBoundaryRetry.reason==='state_revision_exhausted' &&
+    expiredBoundaryAfter.state==='expired' && expiredBoundaryAfter.stateRevision===revisionLimit &&
+    expiredBoundaryAfter.receipts.length===0 &&
+    expiredBoundaryAuthorizations===expiredBoundaryCalls]);
 
   const third=store.acquire('wu-3','worker-c',0);
   tests.push(['deadline caps lease expiry',third.ok&&third.lease.expiresAt===120]);
