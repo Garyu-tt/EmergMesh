@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-LINK = re.compile(r"!?[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
-INLINE_CODE = re.compile(r"(?<!`) (`+)(?!`)(.*?)\1(?!`)", re.VERBOSE)
+LINK = re.compile(r"!?\\[[^\\]]*\\]\\((?:<([^>]+)>|([^\\s)]+))(?:\\s+[^)]*)?\\)")
+INLINE_CODE = re.compile(r"(?<!\\x60)(\\x60+)(?!\\x60)(.*?)\\1(?!\\x60)", re.VERBOSE)
 
 
 def without_code(text: str) -> str:
@@ -20,22 +20,24 @@ def without_code(text: str) -> str:
 
     for line in text.splitlines(keepends=True):
         if fence_char is not None:
-            closing = re.match(r"^ {0,3}(" + re.escape(fence_char) + r"{" + str(fence_size) + r",})[ \t]*\r?\n?$", line)
+            closing = re.match(
+                r"^ {0,3}(" + re.escape(fence_char) + r"{" + str(fence_size) + r",})[ \\t]*\\r?\\n?$",
+                line,
+            )
             if closing:
                 fence_char = None
                 fence_size = 0
-            output.append("\n" if line.endswith(("\n", "\r")) else "")
+            output.append("\\n" if line.endswith(("\\n", "\\r")) else "")
             continue
 
-        opening = re.match(r"^ {0,3}(`{3,}|~{3,})(?:[^\r\n]*)?(?:\r?\n)?$", line)
+        opening = re.match(r"^ {0,3}(\\x60{3,}|~{3,})(?:[^\\r\\n]*)?(?:\\r?\\n)?$", line)
         if opening:
             marker = opening.group(1)
             fence_char = marker[0]
             fence_size = len(marker)
-            output.append("\n" if line.endswith(("\n", "\r")) else "")
+            output.append("\\n" if line.endswith(("\\n", "\\r")) else "")
             continue
 
-        # Inline code spans use matching backtick-run lengths.
         output.append(INLINE_CODE.sub("", line))
 
     return "".join(output)
@@ -68,7 +70,7 @@ def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
     errors = local_link_errors(root)
     if errors:
-        print("\n".join(errors), file=sys.stderr)
+        print("\\n".join(errors), file=sys.stderr)
         return 1
     print(f"Local Markdown links OK: {root}")
     return 0
