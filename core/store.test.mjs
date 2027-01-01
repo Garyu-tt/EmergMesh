@@ -158,6 +158,31 @@ if(process.argv[2]==='crash-child'){
    writer.close();
   }
  });
+ test('WAL reader transaction keeps its snapshot until the read transaction ends',t=>{
+  const path=fixture(t),store=use(t,path),reader=new DatabaseSync(path),writer=new DatabaseSync(path);
+  try{
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,0);
+   writer.exec('BEGIN IMMEDIATE');
+   writer.prepare('UPDATE control_state SET revision=1,payload=? WHERE id=1').run(
+    JSON.stringify({workspaces:{w:{tenant:'t1',owner:'n2',epoch:2,active:true}}}));
+   writer.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(
+    'snapshot','t1','admin','move','fingerprint',JSON.stringify({ok:true}),1);
+   writer.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(
+    'snapshot','t1','move',1);
+   writer.exec('COMMIT');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,0);
+   assert.equal(store.snapshot().revision,1);
+   reader.exec('COMMIT');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,1);
+   assert.deepEqual(store.pending().map(x=>[x.id,x.revision]),[['snapshot',1]]);
+  }finally{
+   try{reader.exec('ROLLBACK')}catch{}
+   try{writer.exec('ROLLBACK')}catch{}
+   reader.close();
+   writer.close();
+  }
+ });
  test('readers observe only committed state while a writer holds an uncommitted update',t=>{
   const path=fixture(t),store=use(t,path),blocker=new DatabaseSync(path);
   try{
