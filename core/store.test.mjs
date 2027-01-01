@@ -150,4 +150,26 @@ if(process.argv[2]==='crash-child'){
   assert.equal(r.snapshot().revision,committed?1:0);assert.equal(r.pending().length,committed?1:0);assert.equal(r.snapshot().state.workspaces.w.owner,committed?'n2':'n1');
   const retry=r.execute(actor,req());assert.equal(retry.ok,true);assert.equal(retry.replayed===true,committed);assert.equal(r.snapshot().revision,1);assert.equal(r.pending().length,1);
  });
+
+ test('busy writer prevents first-open schema mutation and permits clean retry',t=>{
+  const path=fixture(t),blocker=new DatabaseSync(path);
+  try{
+   blocker.exec('BEGIN IMMEDIATE');
+   assert.throws(()=>new ControlStore(path,handlers),/busy|locked/i);
+   assert.deepEqual([blocker.prepare('PRAGMA application_id').get().application_id,
+    blocker.prepare('PRAGMA user_version').get().user_version],[0,0]);
+   assert.equal(blocker.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{
+   blocker.exec('ROLLBACK');
+   blocker.close();
+  }
+  const recovered=use(t,path);
+  const check=new DatabaseSync(path,{readOnly:true});
+  try{
+   assert.deepEqual([check.prepare('PRAGMA application_id').get().application_id,
+    check.prepare('PRAGMA user_version').get().user_version],[0x454d5348,1]);
+   assert.equal(check.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,3);
+  }finally{check.close()}
+  assert.equal(recovered.snapshot().revision,0);
+ });
 }
