@@ -8,7 +8,37 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
+LINK = re.compile(r"!?[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
+INLINE_CODE = re.compile(r"(?<!`) (`+)(?!`)(.*?)\1(?!`)", re.VERBOSE)
+
+
+def without_code(text: str) -> str:
+    """Remove fenced and inline code while preserving line boundaries."""
+    output: list[str] = []
+    fence_char: str | None = None
+    fence_size = 0
+
+    for line in text.splitlines(keepends=True):
+        if fence_char is not None:
+            closing = re.match(r"^ {0,3}(" + re.escape(fence_char) + r"{" + str(fence_size) + r",})[ \t]*\r?\n?$", line)
+            if closing:
+                fence_char = None
+                fence_size = 0
+            output.append("\n" if line.endswith(("\n", "\r")) else "")
+            continue
+
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})(?:[^\r\n]*)?(?:\r?\n)?$", line)
+        if opening:
+            marker = opening.group(1)
+            fence_char = marker[0]
+            fence_size = len(marker)
+            output.append("\n" if line.endswith(("\n", "\r")) else "")
+            continue
+
+        # Inline code spans use matching backtick-run lengths.
+        output.append(INLINE_CODE.sub("", line))
+
+    return "".join(output)
 
 
 def local_link_errors(root: Path) -> list[str]:
@@ -17,7 +47,7 @@ def local_link_errors(root: Path) -> list[str]:
     for source in sorted(root.rglob("*.md")):
         if ".git" in source.parts:
             continue
-        text = source.read_text(encoding="utf-8")
+        text = without_code(source.read_text(encoding="utf-8"))
         for match in LINK.finditer(text):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
