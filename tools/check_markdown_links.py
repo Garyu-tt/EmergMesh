@@ -42,7 +42,7 @@ def without_code(text: str) -> str:
 
     fenced_text = "".join(output)
     return INLINE_CODE.sub(
-        lambda match: "\\n" * match.group(0).count("\\n"),
+        lambda match: "\n" * match.group(0).count("\n"),
         fenced_text,
     )
 
