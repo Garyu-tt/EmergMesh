@@ -2,6 +2,14 @@ function createStore(initial){return {revision:0, state:JSON.parse(JSON.stringif
 
 function copy(value){return JSON.parse(JSON.stringify(value))}
 
+function freezeJson(value){
+ if(value&&typeof value==="object"&&!Object.isFrozen(value)){
+  for(const child of Object.values(value))freezeJson(child);
+  Object.freeze(value);
+ }
+ return value;
+}
+
 function canonical(v){
  if(v===null||typeof v==="string"||typeof v==="boolean")return JSON.stringify(v);
  if(typeof v==="number"&&Number.isFinite(v))return JSON.stringify(v);
@@ -18,7 +26,7 @@ function prepare(store,req,apply){
  if(req.expectedRevision!==store.revision)return {ok:false,reason:"revision_conflict"};
  const state=copy(store.state);let output;
  try{output=apply(state,copy(req.args));if(!output||output.ok!==true)return {ok:false,reason:"rejected"};canonical(output);canonical(state)}catch{return {ok:false,reason:"transition_failed"}}
- return {ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state,result:copy(output)}
+ return Object.freeze({ok:true,baseRevision:store.revision,id:req.id,fingerprint,tenant:req.tenant,kind:req.kind,state:freezeJson(state),result:freezeJson(copy(output))})
 }
 
 function commit(store,p,fault="none"){
@@ -55,6 +63,11 @@ function runFaultTests(){
  const freeze=(state)=>{if(!state.workspace.active)return {ok:false};state.workspace.active=false;return {ok:true}};
  const r=request("move1","move",{epoch:1,target:"n2",fenced:true}),p=prepare(s,r,move);
  check("prepare has no side effects",p.ok&&s.state.workspace.owner==="n1");
+ check("prepared plan is deeply immutable",Object.isFrozen(p)&&Object.isFrozen(p.state)&&Object.isFrozen(p.state.workspace)&&Object.isFrozen(p.result));
+ let planMutationBlocked=false;try{p.state.workspace.owner="tampered"}catch{planMutationBlocked=true}
+ check("caller cannot alter prepared transition",planMutationBlocked&&p.state.workspace.owner==="n1");
+ let resultMutationBlocked=false;try{p.result.epoch=99}catch{resultMutationBlocked=true}
+ check("caller cannot alter prepared result",resultMutationBlocked&&p.result.epoch===2);
  check("crash before commit leaves old state",!commit(s,p,"before_commit").ok&&s.revision===0&&s.operations.length===0&&s.outbox.length===0);
  const competing=prepare(s,request("freeze1","freeze"),freeze);
  check("lost response after commit",commit(s,p,"after_commit").reason==="response_lost"&&s.state.workspace.owner==="n2"&&s.state.workspace.epoch===2);
