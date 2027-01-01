@@ -24,7 +24,7 @@ const req=(id,kind='move',target='n2')=>({id,kind,expectedRevision:0,args:{works
 const here=fileURLToPath(import.meta.url);
 
 function startChild(path,caseId,request){
- const child=fork(here,['race-child',path,caseId,JSON.stringify(request)],{stdio:['ignore','pipe','pipe','ipc']});
+ const child=fork(here,['race-child',path,caseId,JSON.stringify(request)],{stdio:['ignore','pipe','pipe','ipc'],execArgv:[]});
  const waitFor=type=>new Promise((resolve,reject)=>{
   const deadline=setTimeout(()=>reject(new Error('child_timeout:'+caseId+':'+type)),10000);
   const check=message=>{
