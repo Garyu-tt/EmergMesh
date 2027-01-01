@@ -99,7 +99,7 @@ class CandidateValidatorTests(unittest.TestCase):
     def test_invalid_utf8_candidate_is_reported_as_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             candidate = Path(directory) / "invalid-utf8.json"
-            candidate.write_bytes(b'{"candidate":"\\xff"}')
+            candidate.write_bytes(b'{"candidate":"\xff"}')
             result = self.run_validator(candidate)
         self.assertEqual(result.returncode, 1)
         self.assertIn("BLOCKED:", result.stderr)
