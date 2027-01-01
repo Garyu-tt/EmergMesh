@@ -2623,5 +2623,52 @@ export function runTaskLeaseTests() {
     tokenProxyAfter.stateRevision===tokenProxyBefore.stateRevision+1 &&
     tokenProxyAfter.receipts.length===0]);
 
+
+  let renewTokenProxyNow=11000;
+  let renewTokenProxyStore;
+  let renewTokenProxyNested=null;
+  let renewTokenProxyAuthorizationCalls=0;
+  renewTokenProxyStore=createTaskLeaseStore({
+    clock:()=>renewTokenProxyNow,
+    leaseMs:10,
+    authorize:(_record,phase)=>{
+      if (phase==='renew') renewTokenProxyAuthorizationCalls++;
+      return true;
+    }
+  });
+  renewTokenProxyStore.enqueue({...base,workUnitId:'wu-renew-token-proxy-reentry',deadline:11400});
+  const renewTokenProxyLease=renewTokenProxyStore.acquire(
+    'wu-renew-token-proxy-reentry','worker-renew-token-proxy-reentry',0);
+  const renewTokenProxyStart=renewTokenProxyStore.start(
+    'wu-renew-token-proxy-reentry',renewTokenProxyLease.token);
+  const renewTokenProxyBefore=renewTokenProxyStore.inspect('wu-renew-token-proxy-reentry');
+  const renewTokenProxyKeys=['workUnitId','digest','leaseId','fencingToken','stateRevision'];
+  const renewTokenProxySupplied=new Proxy({}, {
+    getPrototypeOf(){
+      renewTokenProxyNested=renewTokenProxyStore.cancel(
+        'wu-renew-token-proxy-reentry',renewTokenProxyBefore.stateRevision);
+      return Object.prototype;
+    },
+    ownKeys(){return renewTokenProxyKeys;},
+    getOwnPropertyDescriptor(_target,key){
+      const current=renewTokenProxyStore.inspect('wu-renew-token-proxy-reentry');
+      const values={...renewTokenProxyStart.token,stateRevision:current.stateRevision};
+      return renewTokenProxyKeys.includes(key)
+        ? {configurable:true,enumerable:true,value:values[key]}
+        : undefined;
+    }
+  });
+  const renewTokenProxyOuter=renewTokenProxyStore.renew(
+    'wu-renew-token-proxy-reentry',renewTokenProxySupplied,
+    renewTokenProxyStart.lease.expiresAt);
+  const renewTokenProxyAfter=renewTokenProxyStore.inspect('wu-renew-token-proxy-reentry');
+  tests.push(['renew fences reentrant token Proxy before authorization even when it reflects the new revision',
+    renewTokenProxyLease.ok===true && renewTokenProxyStart.ok===true &&
+    renewTokenProxyNested?.ok===true && renewTokenProxyNested.lease.state==='cancelled' &&
+    renewTokenProxyOuter.ok===false && renewTokenProxyOuter.reason==='stale_fence' &&
+    renewTokenProxyAuthorizationCalls===0 && renewTokenProxyAfter.state==='cancelled' &&
+    renewTokenProxyAfter.stateRevision===renewTokenProxyBefore.stateRevision+1 &&
+    renewTokenProxyAfter.receipts.length===0]);
+
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
