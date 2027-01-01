@@ -38,10 +38,11 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_ignores_invalid_links_inside_backtick_and_tilde_fences(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            fence = chr(96) * 3
             (root / "README.md").write_text(
                 "Prose [valid](present.md)\n"
-                "\`\`\`markdown\n[missing](not-a-real-file.md)\n\`\`\`\n"
-                "~~~\n[escape](../../outside.md)\n~~~\n",
+                + fence + "markdown\n[missing](not-a-real-file.md)\n"
+                + fence + "\n~~~\n[escape](../../outside.md)\n~~~\n",
                 encoding="utf-8",
             )
             (root / "present.md").write_text("ok", encoding="utf-8")
