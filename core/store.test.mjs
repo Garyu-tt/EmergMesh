@@ -132,6 +132,22 @@ if(process.argv[2]==='crash-child'){
   }finally{raw.close()}
   assert.equal(use(t,path).snapshot().revision,0);
  });
+ test('readers observe only committed state while a writer holds an uncommitted update',t=>{
+  const path=fixture(t),store=use(t,path),blocker=new DatabaseSync(path);
+  try{
+   blocker.exec('BEGIN IMMEDIATE');
+   blocker.prepare('UPDATE control_state SET payload=? WHERE id=1').run(
+    JSON.stringify({workspaces:{w:{tenant:'t1',owner:'uncommitted',epoch:99,active:true}}}));
+   assert.equal(store.snapshot().state.workspaces.w.owner,'n1');
+   assert.equal(store.snapshot().revision,0);
+   assert.deepEqual(store.pending(),[]);
+  }finally{
+   blocker.exec('ROLLBACK');
+   blocker.close();
+  }
+  assert.equal(store.snapshot().state.workspaces.w.owner,'n1');
+  assert.equal(store.snapshot().revision,0);
+ });
  for(const phase of ['before_commit','after_commit'])test('SIGKILL '+phase+' then recover',t=>{
   const path=fixture(t);const init=new ControlStore(path,handlers);init.close();
   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'crash-child',path,phase],{timeout:10000});
