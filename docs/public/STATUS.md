@@ -46,3 +46,16 @@ The 0.5.0 model has four synthetic roles, explicit modeled session consent and r
 Known candidate limits include scroll gutter overlap, immediate large-page/panel transitions, a secondary untranslated preset label, repeated Enter submit in a single-line input, incomplete Windows UI Automation, and physical coverage limited to one monitor at 125% scaling. Touch/gamepad and a Linux graphics host are separate work. See the [native guide](https://github.com/Garyu-tt/EmergMesh/blob/4be6f012ab45310113a9019e81b32fd0b968196f/companion/native/README.md) and [PR #1576](https://github.com/Garyu-tt/EmergMesh/pull/1576).
 
 Actual enrollment, trusted identity, consensus/ownership fencing, real VM actions, external outbox reconciliation, audio integration and independently measured recovery remain explicit gates. Passing the offline suite or drawing a network graph cannot establish these capabilities.
+
+
+## Review snapshot — 2 January 2027
+
+This dated note records the open review queue observed on 2 January 2027. It does not change implementation status or acceptance criteria.
+
+| Workstream | Observed state | Acceptance boundary |
+| --- | --- | --- |
+| R04 snapshot detachment, [#2071](https://github.com/Garyu-tt/EmergMesh/pull/2071) | Open, Draft; no submitted review found in the connected review listing | Exact-head Offline Acceptance and independent review remain outstanding |
+| R04 evidence snapshot, [#2070](https://github.com/Garyu-tt/EmergMesh/pull/2070) | Open, Draft | Documentation change; does not accept the underlying store |
+| R04 WAL snapshot chain, [#2063–#2067](https://github.com/Garyu-tt/EmergMesh/pulls) | Open, Draft | Individual laboratory results do not constitute a merged R04 implementation |
+
+The repository's current default-branch status page remains distinct from the R04 laboratory tree. No production recovery, multi-host consistency, external-effect exactly-once behavior, or independent acceptance is inferred from this queue snapshot. Sourcery was not invoked for this audit.
