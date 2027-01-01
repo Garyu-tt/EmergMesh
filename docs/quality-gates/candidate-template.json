@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "candidate": {
+    "name": "example-only",
+    "version": "0.0.0",
+    "platform": "NOT_A_RELEASE_CANDIDATE",
+    "created_at": "2027-01-01T00:00:00Z"
+  },
+  "source": {
+    "repository": "Garyu-tt/EmergMesh",
+    "commit": "0000000000000000000000000000000000000000"
+  },
+  "artifacts": [
+    {
+      "name": "REPLACE_WITH_REAL_ARTIFACT",
+      "uri": "https://example.invalid/replace-me",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size_bytes": 1
+    }
+  ],
+  "dependencies": [],
+  "gates": {
+    "functional": {
+      "status": "NOT_RUN",
+      "evidence": []
+    },
+    "visual": {
+      "status": "NOT_RUN",
+      "evidence": []
+    },
+    "interaction": {
+      "status": "NOT_RUN",
+      "evidence": []
+    },
+    "performance": {
+      "status": "NOT_RUN",
+      "evidence": []
+    },
+    "security": {
+      "status": "NOT_RUN",
+      "evidence": []
+    }
+  },
+  "independent_acceptance": {
+    "status": "NOT_RUN"
+  },
+  "decision": "BLOCKED"
+}
