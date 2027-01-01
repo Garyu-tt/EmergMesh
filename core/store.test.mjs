@@ -175,7 +175,7 @@ if(process.argv[2]==='crash-child'){
  test('WAL backup excludes another connection uncommitted writer state',async t=>{
   const path=fixture(t),store=use(t,path);
   assert.equal(store.execute(actor,req()).ok,true);
-  const snapshotPath=path.replace(/control\\.sqlite$/,'snapshot.sqlite');
+  const snapshotPath=path.replace(/control\.sqlite$/,'snapshot.sqlite');
   const source=new DatabaseSync(path),blocker=new DatabaseSync(path);
   try{
    blocker.exec('BEGIN IMMEDIATE');
