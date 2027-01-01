@@ -43,3 +43,26 @@ validator.validate(candidate)
 Do not report a format check as PASS when the validator silently ignores formats. Record the validator name/version and command in the candidate's retained evidence.
 
 This schema validates structure, not truth. A schema-valid manifest does not establish that a URI is accessible, a hash matches an artifact, a reviewer is independent, or a test was correctly performed. Those checks remain part of the release review. This contract does not authorize production deployment.
+
+A release validator MUST also prove that both format checkers are active, rather than merely constructing a `FormatChecker`. Run negative probes before validating a candidate:
+
+```python
+from jsonschema import Draft202012Validator, FormatChecker, exceptions
+
+checker = FormatChecker()
+for format_name, invalid_value in (
+    ("date-time", "not-a-date-time"),
+    ("uri", "://not-a-uri"),
+):
+    try:
+        checker.check(invalid_value, format_name)
+    except exceptions.FormatError:
+        continue
+    raise RuntimeError(f"{format_name} checker is unavailable or did not reject its invalid probe")
+
+Draft202012Validator.check_schema(schema)
+validator = Draft202012Validator(schema, format_checker=checker)
+validator.validate(candidate)
+```
+
+The negative probes are a configuration smoke test, not a substitute for validating the candidate or retaining the validator's version and dependency evidence. If either probe is accepted, the format gate is BLOCKED; do not silently downgrade it to annotation-only validation.
