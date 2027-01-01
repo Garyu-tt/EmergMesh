@@ -46,3 +46,18 @@ The 0.5.0 model has four synthetic roles, explicit modeled session consent and r
 Known candidate limits include scroll gutter overlap, immediate large-page/panel transitions, a secondary untranslated preset label, repeated Enter submit in a single-line input, incomplete Windows UI Automation, and physical coverage limited to one monitor at 125% scaling. Touch/gamepad and a Linux graphics host are separate work. See the [native guide](https://github.com/Garyu-tt/EmergMesh/blob/4be6f012ab45310113a9019e81b32fd0b968196f/companion/native/README.md) and [PR #1576](https://github.com/Garyu-tt/EmergMesh/pull/1576).
 
 Actual enrollment, trusted identity, consensus/ownership fencing, real VM actions, external outbox reconciliation, audio integration and independently measured recovery remain explicit gates. Passing the offline suite or drawing a network graph cannot establish these capabilities.
+
+
+## 1 January 2027 R04 audit
+
+The default branch remains a project-definition and public-documentation snapshot; the R04 implementation is maintained on the separate laboratory workstream at [the inspected source revision](https://github.com/Garyu-tt/EmergMesh/tree/2e2bbc8b0c1253c52c75f2c3449fa9ee581d569d). The current review queue is not a merged release:
+
+| Change | Scope | Evidence observed on 1 January 2027 |
+| --- | --- | --- |
+| [#2062](https://github.com/Garyu-tt/EmergMesh/pull/2062) | Busy-writer first-open refusal | Draft; no merge |
+| [#2063](https://github.com/Garyu-tt/EmergMesh/pull/2063) | Reader isolation during uncommitted writer transaction | Draft; no merge |
+| [#2064](https://github.com/Garyu-tt/EmergMesh/pull/2064) | Visibility after writer COMMIT | Draft; no merge |
+| [#2065](https://github.com/Garyu-tt/EmergMesh/pull/2065) | Independent readers observe committed outbox state | Draft; no merge |
+| [#2067](https://github.com/Garyu-tt/EmergMesh/pull/2067) | Pinned WAL reader snapshot | Offline Acceptance run [#2252](https://github.com/Garyu-tt/EmergMesh/actions/runs/53164908994) succeeded; PR remains Draft |
+
+These results are single-node SQLite laboratory evidence only. They do not establish multi-host consensus, production authorization, power-loss durability, independent recovery acceptance, or exactly-once external effects. No item in this table is represented as merged or independently approved.
