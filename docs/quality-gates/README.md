@@ -1,0 +1,24 @@
+# Release candidate evidence
+
+This directory defines the evidence contract requested by [UX Quality Gate #1584](https://github.com/Garyu-tt/EmergMesh/issues/1584).
+
+## Candidate manifest
+
+Validate each candidate manifest against `candidate-evidence.schema.json` using a JSON Schema Draft 2020-12 validator. Pin the exact source commit, artifact SHA-256 and byte size, and every dependency's source/version. Evidence URIs must resolve to retained records; a green CI badge or an unfilled template is not evidence by itself.
+
+## Gate meanings
+
+Every gate is independent and uses exactly one state:
+
+- `PASS`: evidence exists for this exact candidate and supports the gate.
+- `FAIL`: an observed result violates the acceptance criteria.
+- `NOT_RUN`: the check has not been performed.
+- `BLOCKED`: it cannot be performed because a named prerequisite is unavailable.
+
+The five gates are functional, visual, interaction, performance and security. Never convert missing evidence, a skipped job, or a stale source revision into PASS.
+
+## Release decision
+
+Set `decision` to `READY` only when all five gates are PASS and `independent_acceptance.status` is PASS with a reviewer identity, timestamp and retained evidence URI. The reviewer must be a different person from the candidate author and must inspect the exact source and artifact hashes. Otherwise the decision is BLOCKED.
+
+This schema validates structure, not truth. A schema-valid manifest does not establish that a URI is accessible, a hash matches an artifact, a reviewer is independent, or a test was correctly performed. Those checks remain part of the release review. This contract does not authorize production deployment.
