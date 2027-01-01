@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - architecture/r03-simulator
+      - 'test/r04-*'
 
 permissions:
   contents: read
