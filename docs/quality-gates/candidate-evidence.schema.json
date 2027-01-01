@@ -134,7 +134,24 @@
       },
       "required": ["decision", "independent_acceptance", "gates"]
     },
-    "then": {},
-    "else": {}
+    "then": {
+      "required": ["independent_acceptance", "gates"],
+      "properties": {
+        "independent_acceptance": {
+          "properties": { "status": { "const": "PASS" } },
+          "required": ["status"]
+        },
+        "gates": {
+          "properties": {
+            "functional": { "properties": { "status": { "const": "PASS" } }, "required": ["status"] },
+            "visual": { "properties": { "status": { "const": "PASS" } }, "required": ["status"] },
+            "interaction": { "properties": { "status": { "const": "PASS" } }, "required": ["status"] },
+            "performance": { "properties": { "status": { "const": "PASS" } }, "required": ["status"] },
+            "security": { "properties": { "status": { "const": "PASS" } }, "required": ["status"] }
+          },
+          "required": ["functional", "visual", "interaction", "performance", "security"]
+        }
+      }
+    }
   }]
 }
