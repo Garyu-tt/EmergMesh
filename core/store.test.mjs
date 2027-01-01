@@ -132,6 +132,28 @@ if(process.argv[2]==='crash-child'){
   }finally{raw.close()}
   assert.equal(use(t,path).snapshot().revision,0);
  });
+ test('open readers observe a newly committed snapshot after writer commit',t=>{
+  const path=fixture(t),store=use(t,path),writer=new DatabaseSync(path);
+  try{
+   writer.exec('BEGIN IMMEDIATE');
+   writer.prepare('UPDATE control_state SET revision=1,payload=? WHERE id=1').run(
+    JSON.stringify({workspaces:{w:{tenant:'t1',owner:'n2',epoch:2,active:true}}}));
+   writer.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(
+    'external','t1','admin','move','fingerprint',JSON.stringify({ok:true}),1);
+   writer.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(
+    'external','t1','move',1);
+   assert.equal(store.snapshot().revision,0);
+   assert.equal(store.snapshot().state.workspaces.w.owner,'n1');
+   assert.deepEqual(store.pending(),[]);
+   writer.exec('COMMIT');
+   assert.equal(store.snapshot().revision,1);
+   assert.equal(store.snapshot().state.workspaces.w.owner,'n2');
+   assert.deepEqual(store.pending().map(x=>[x.id,x.revision]),[['external',1]]);
+  }finally{
+   try{writer.exec('ROLLBACK')}catch{}
+   writer.close();
+  }
+ });
  test('readers observe only committed state while a writer holds an uncommitted update',t=>{
   const path=fixture(t),store=use(t,path),blocker=new DatabaseSync(path);
   try{
