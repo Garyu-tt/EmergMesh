@@ -1,0 +1,29 @@
+name: Markdown local link validation
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "tools/check_markdown_links.py"
+      - "tests/test_markdown_links.py"
+      - ".github/workflows/markdown-link-check.yml"
+  pull_request:
+    branches: [main, "qa/**"]
+    paths:
+      - "tools/check_markdown_links.py"
+      - "tests/test_markdown_links.py"
+      - ".github/workflows/markdown-link-check.yml"
+permissions:
+  contents: read
+jobs:
+  markdown-links:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test checker boundaries
+        run: python3 -B -m unittest tests.test_markdown_links -v
+      - name: Check repository-local Markdown links
+        run: python3 -B tools/check_markdown_links.py
