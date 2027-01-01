@@ -109,8 +109,9 @@ function ownDataInput(input) {
   }
 }
 
-export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000} = {}) {
-  if (typeof clock !== 'function' || !Number.isSafeInteger(leaseMs) || leaseMs <= 0)
+export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000, initialFencingTokenForTests = 0} = {}) {
+  if (typeof clock !== 'function' || !Number.isSafeInteger(leaseMs) || leaseMs <= 0 ||
+      !Number.isSafeInteger(initialFencingTokenForTests) || initialFencingTokenForTests < 0)
     throw new TypeError('clock and positive leaseMs are required');
   function readNow() {
     const now = clock();
@@ -147,7 +148,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       agentPassportId: data.agentPassportId, passportRevision: data.passportRevision,
       grantId: data.grantId, policyRevision: data.policyRevision,
       deadline: data.deadline, maxAttempts: data.maxAttempts,
-      attempt: 0, fencingToken: 0, leaseId: null, holderId: null,
+      attempt: 0, fencingToken: initialFencingTokenForTests, leaseId: null, holderId: null,
       expiresAt: null, state: 'queued', stateRevision: 0, receipts: []
     };
     records.set(data.workUnitId, record);
@@ -185,6 +186,16 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (!arrayHas(['queued','retry_wait'], r.state)) return {ok:false, reason:'not_queued'};
     if (now >= r.deadline) return {ok:false, reason:'deadline_expired'};
     if (r.attempt >= r.maxAttempts) return {ok:false, reason:'attempts_exhausted'};
+    if (r.fencingToken >= Number.MAX_SAFE_INTEGER) {
+      // Never wrap or reuse a fencing epoch. Make this generation terminal;
+      // if the diagnostic revision is itself exhausted, leave it unchanged.
+      r.state = 'fencing_exhausted';
+      r.leaseId = null;
+      r.holderId = null;
+      r.expiresAt = null;
+      if (r.stateRevision < Number.MAX_SAFE_INTEGER) r.stateRevision++;
+      return {ok:false, reason:'fencing_exhausted'};
+    }
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r, 'acquire');
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_revision'};
@@ -310,7 +321,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
   function cancel(id, expectedRevision) {
     const r=current(id);
     if (r.stateRevision!==expectedRevision) return {ok:false,reason:'stale_revision'};
-    if (arrayHas(['succeeded','failed','cancelled','denied','expired'], r.state))
+    if (arrayHas(['succeeded','failed','cancelled','denied','expired','fencing_exhausted'], r.state))
       return {ok:false,reason:'terminal'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r, 'cancel');
@@ -747,6 +758,19 @@ export function runTaskLeaseTests() {
   tests.push(['revoked authorization denies acquisition',!denied.ok&&store.inspect('wu-2').state==='denied']);
   allowed=true;
   store.enqueue({...base,workUnitId:'wu-3'});
+  const exhaustedFenceStore=createTaskLeaseStore({clock:()=>100,leaseMs:10,initialFencingTokenForTests:Number.MAX_SAFE_INTEGER});
+  exhaustedFenceStore.enqueue({...base,workUnitId:'wu-fencing-exhausted',deadline:200});
+  const exhaustedFence=exhaustedFenceStore.acquire('wu-fencing-exhausted','worker-exhausted',0);
+  const exhaustedFenceAfter=exhaustedFenceStore.inspect('wu-fencing-exhausted');
+  const exhaustedFenceRetry=exhaustedFenceStore.acquire('wu-fencing-exhausted','worker-retry',exhaustedFenceAfter.stateRevision);
+  tests.push(['fencing epoch exhaustion is terminal and never wraps',
+    !exhaustedFence.ok && exhaustedFence.reason==='fencing_exhausted' &&
+    exhaustedFenceAfter.state==='fencing_exhausted' &&
+    exhaustedFenceAfter.fencingToken===Number.MAX_SAFE_INTEGER &&
+    exhaustedFenceAfter.attempt===0 && exhaustedFenceAfter.leaseId===null &&
+    exhaustedFenceAfter.holderId===null && exhaustedFenceAfter.expiresAt===null &&
+    !exhaustedFenceRetry.ok && exhaustedFenceRetry.reason==='not_queued']);
+
   const third=store.acquire('wu-3','worker-c',0);
   tests.push(['deadline caps lease expiry',third.ok&&third.lease.expiresAt===120]);
   const nearLimit=Number.MAX_SAFE_INTEGER-5;
