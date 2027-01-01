@@ -102,6 +102,16 @@ if(process.argv[2]==='race-child'){
   assert.equal(reopened.snapshot().revision,0);
   assert.deepEqual(reopened.snapshot().state,handlers.initial);
  });
+ test('excessively nested initial JSON is refused before schema creation',t=>{
+  const path=fixture(t);
+  let nested=null;
+  for(let depth=0;depth<130;depth++)nested=[nested];
+  assert.throws(()=>new ControlStore(path,{...handlers,initial:{nested}}),/invalid_json/);
+  const db=new DatabaseSync(path);try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
