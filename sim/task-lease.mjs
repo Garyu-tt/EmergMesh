@@ -140,7 +140,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
 
   function acquire(id, holderId, expectedRevision) {
     const r = current(id);
-    if (typeof holderId !== 'string' || !holderId.trim())
+    if (typeof holderId !== 'string' || !holderId.trim() || holderId !== holderId.trim() || /[\u0000-\u001f\u007f-\u009f]/u.test(holderId))
       return {ok:false,reason:'invalid_holder'};
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)
       return {ok:false,reason:'stale_revision'};
@@ -190,6 +190,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
   function commitReceipt(id, supplied, capabilityRequestId, receiptId) {
     const r=current(id);
     if (!sameTuple(r,supplied)) return {ok:false,reason:'stale_fence'};
+    const canonicalId = value => typeof value === 'string' && value.length > 0 &&
+      value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
+    if (!canonicalId(capabilityRequestId) || !canonicalId(receiptId))
+      return {ok:false,reason:'invalid_receipt'};
     const now = readNow();
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
@@ -355,6 +359,12 @@ export function runTaskLeaseTests() {
   tests.push(['acquire rejects invalid expected revision before clock or authorization',
     invalidRevisionResult.reason==='stale_revision' &&
     acquireInputClockCalls.clock===0 && acquireInputClockCalls.authorize===0]);
+  for (const invalidHolder of [' worker-padded ', 'worker-\u0085-id', 'worker-\u007f-id']) {
+    const result=acquireInputStore.acquire('wu-invalid-acquire-input',invalidHolder,0);
+    tests.push(['acquire rejects non-canonical holder identity without side effects: '+JSON.stringify(invalidHolder),
+      result.reason==='invalid_holder' && acquireInputClockCalls.clock===0 && acquireInputClockCalls.authorize===0 &&
+      acquireInputStore.inspect('wu-invalid-acquire-input').stateRevision===acquireInputBefore.stateRevision]);
+  }
   store.enqueue(base);
   const first=store.acquire('wu-1','worker-a',0);
   tests.push(['first acquire wins',first.ok&&first.lease.fencingToken===1&&first.lease.attempt===1]);
@@ -398,6 +408,31 @@ export function runTaskLeaseTests() {
   const receiptStarted=receiptClockStore.start('wu-clock-receipt',receiptLease.token);
   const clockReceipt=receiptClockStore.commitReceipt('wu-clock-receipt',receiptStarted.token,'cap-clock','receipt-clock');
   tests.push(['commitReceipt samples clock once at lease boundary',clockReceipt.ok&&receiptClockCalls===4]);
+  let invalidReceiptClockCalls=0;
+  let invalidReceiptAuthorizationCalls=0;
+  const invalidReceiptStore=createTaskLeaseStore({
+    clock:()=>{invalidReceiptClockCalls++;return 100;},
+    authorize:()=>{invalidReceiptAuthorizationCalls++;return true;}
+  });
+  invalidReceiptStore.enqueue({...base,workUnitId:'wu-invalid-receipt-identity'});
+  const invalidReceiptLease=invalidReceiptStore.acquire('wu-invalid-receipt-identity','worker-receipt',0);
+  const invalidReceiptStarted=invalidReceiptStore.start('wu-invalid-receipt-identity',invalidReceiptLease.token);
+  const callsBeforeInvalidReceipt=invalidReceiptClockCalls;
+  const authorizationBeforeInvalidReceipt=invalidReceiptAuthorizationCalls;
+  for (const [capabilityId, receiptId] of [
+    [' cap-padded','receipt-valid'],
+    ['cap-valid','receipt-padded '],
+    ['cap-\u0085-id','receipt-valid'],
+    ['cap-valid','receipt-\u007f-id']
+  ]) {
+    const rejected=invalidReceiptStore.commitReceipt('wu-invalid-receipt-identity',
+      invalidReceiptStarted.token,capabilityId,receiptId);
+    tests.push(['commitReceipt rejects non-canonical identity before side effects',
+      rejected.reason==='invalid_receipt' &&
+      invalidReceiptClockCalls===callsBeforeInvalidReceipt &&
+      invalidReceiptAuthorizationCalls===authorizationBeforeInvalidReceipt &&
+      invalidReceiptStore.inspect('wu-invalid-receipt-identity').receipts.length===0]);
+  }
   const completionTimes=[100,100,100,100,109,111];
   let completionClockCalls=0;
   const completionClockStore=createTaskLeaseStore({clock:()=>completionTimes[completionClockCalls++] ?? 111,leaseMs:10});
