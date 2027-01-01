@@ -1154,6 +1154,13 @@ if(process.argv[2]==='race-child'){
   const committed=phase==='after_commit';
   assert.equal(r.snapshot().revision,committed?1:0);assert.equal(r.pending().length,committed?1:0);assert.equal(r.snapshot().state.workspaces.w.owner,committed?'n2':'n1');
   const retry=r.execute(actor,req());assert.equal(retry.ok,true);assert.equal(retry.replayed===true,committed);assert.equal(r.snapshot().revision,1);assert.equal(r.pending().length,1);
+  // A second connection must independently recover the same durable outcome.
+  const peer=use(t,path);
+  assert.equal(peer.snapshot().revision,1);
+  assert.equal(peer.snapshot().state.workspaces.w.owner,'n2');
+  assert.equal(peer.pending().length,1);
+  assert.equal(peer.execute(actor,req()).replayed,true);
+  assert.equal(peer.pending().length,1);
  });
 
  // Each child opens its own SQLite connection before the parent releases both.
