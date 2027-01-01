@@ -109,7 +109,7 @@ function ownDataInput(input) {
   }
 }
 
-export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000, initialFencingTokenForTests = 0, initialStateRevisionForTests = 0} = {}) {
+function createTaskLeaseStoreInternal({clock, authorize = () => true, leaseMs = 1000, initialFencingTokenForTests = 0, initialStateRevisionForTests = 0} = {}) {
   if (typeof clock !== 'function' || !Number.isSafeInteger(leaseMs) || leaseMs <= 0 ||
       !Number.isSafeInteger(initialFencingTokenForTests) || initialFencingTokenForTests < 0 ||
       !Number.isSafeInteger(initialStateRevisionForTests) || initialStateRevisionForTests < 0)
@@ -411,6 +411,10 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
 
   function inspect(id) { return snapshot(current(id)); }
   return Object.freeze({enqueue,acquire,start,renew,commitReceipt,complete,cancel,expire,reconcileRetry,inspect});
+}
+
+export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000} = {}) {
+  return createTaskLeaseStoreInternal({clock, authorize, leaseMs});
 }
 
 export function runTaskLeaseTests() {
@@ -763,8 +767,16 @@ export function runTaskLeaseTests() {
   tests.push(['revoked authorization denies acquisition',!denied.ok&&store.inspect('wu-2').state==='denied']);
   allowed=true;
   store.enqueue({...base,workUnitId:'wu-3'});
+  const publicSeedProbe=createTaskLeaseStore({clock:()=>100,leaseMs:10,
+    initialFencingTokenForTests:Number.MAX_SAFE_INTEGER,
+    initialStateRevisionForTests:Number.MAX_SAFE_INTEGER});
+  publicSeedProbe.enqueue({...base,workUnitId:'wu-public-seed-ignored',deadline:200});
+  const publicSeedProbeRecord=publicSeedProbe.inspect('wu-public-seed-ignored');
+  tests.push(['public TaskLease factory ignores test-only seed properties',
+    publicSeedProbeRecord.fencingToken===0 && publicSeedProbeRecord.stateRevision===0]);
+
   let exhaustedFenceAuthorizations=0;
-  const exhaustedFenceStore=createTaskLeaseStore({clock:()=>100,leaseMs:10,
+  const exhaustedFenceStore=createTaskLeaseStoreInternal({clock:()=>100,leaseMs:10,
     authorize:()=>{exhaustedFenceAuthorizations++;return true;},
     initialFencingTokenForTests:Number.MAX_SAFE_INTEGER});
   exhaustedFenceStore.enqueue({...base,workUnitId:'wu-fencing-exhausted',deadline:200});
@@ -783,7 +795,7 @@ export function runTaskLeaseTests() {
     !exhaustedFenceCancel.ok && exhaustedFenceCancel.reason==='terminal']);
 
   let exhaustedRevisionAuthorizations=0;
-  const exhaustedRevisionStore=createTaskLeaseStore({clock:()=>100,leaseMs:10,
+  const exhaustedRevisionStore=createTaskLeaseStoreInternal({clock:()=>100,leaseMs:10,
     authorize:()=>{exhaustedRevisionAuthorizations++;return true;},
     initialFencingTokenForTests:Number.MAX_SAFE_INTEGER,
     initialStateRevisionForTests:Number.MAX_SAFE_INTEGER});
@@ -807,7 +819,7 @@ export function runTaskLeaseTests() {
     !exhaustedRevisionCancel.ok && exhaustedRevisionCancel.reason==='terminal']);
 
   let exhaustedAcquireRevisionAuthorizations=0;
-  const exhaustedAcquireRevisionStore=createTaskLeaseStore({clock:()=>100,leaseMs:10,
+  const exhaustedAcquireRevisionStore=createTaskLeaseStoreInternal({clock:()=>100,leaseMs:10,
     authorize:()=>{exhaustedAcquireRevisionAuthorizations++;return true;},
     initialStateRevisionForTests:Number.MAX_SAFE_INTEGER});
   exhaustedAcquireRevisionStore.enqueue({...base,workUnitId:'wu-acquire-revision-exhausted',deadline:200});
