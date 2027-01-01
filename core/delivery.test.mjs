@@ -102,5 +102,11 @@ test('cross-realm rejected verifier promises are observed without changing deliv
  assert.equal(db.isTransaction,false);
  assert.deepEqual(db.prepare('SELECT * FROM outbox ORDER BY id').all(),beforeOutbox);
  assert.deepEqual(db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),beforeReceipts);
+ const foreignResolved=runInNewContext('Promise.resolve(true)');
+ assert.deepEqual(finishDelivery(db,()=>foreignResolved,event,'worker',digest),
+                  {ok:false,reason:'unverified'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(db.prepare('SELECT * FROM outbox ORDER BY id').all(),beforeOutbox);
+ assert.deepEqual(db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),beforeReceipts);
  assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
 });
