@@ -23,7 +23,15 @@ Set `decision` to `READY` only when all five gates are PASS and `independent_acc
 
 ### Validator configuration
 
-Draft 2020-12 treats the standard `format` keyword as an annotation unless the validator enables format assertion. This schema uses `date-time` and `uri` formats, so a release check MUST enable format checking explicitly. For Python's `jsonschema` package, use:
+Draft 2020-12 treats the standard `format` keyword as an annotation unless the validator enables format assertion. This schema uses `date-time` and `uri` formats, so a release check MUST enable format checking explicitly. For Python's `jsonschema` package, install its format extras so the `date-time` and `uri` checkers have their optional dependencies:
+
+```sh
+python -m pip install 'jsonschema[format]'
+```
+
+Without these extras, `FormatChecker` can silently accept formats whose optional checker dependency is missing. For example, `date-time` requires `rfc3339-validator`, and `uri` requires an RFC 3986/3987 implementation. The release evidence must record the installed package version and dependency set.
+
+Use:
 
 ```python
 from jsonschema import Draft202012Validator, FormatChecker
