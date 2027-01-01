@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 LINK = re.compile(r"!?\\[[^\\]]*\\]\\((?:<([^>]+)>|([^\\s)]+))(?:\\s+[^)]*)?\\)")
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+FENCE = re.compile(r"^ {0,3}(\`{3,}|~{3,})")
 
 
 def _without_fenced_code(text: str) -> str:
@@ -32,7 +32,7 @@ def _without_fenced_code(text: str) -> str:
             if marker[0] == fence_char and len(marker) >= fence_size and not rest.strip():
                 fence_char = None
                 fence_size = 0
-    return "\\n".join(output)
+    return "\n".join(output)
 
 
 def local_link_errors(root: Path) -> list[str]:
@@ -62,7 +62,7 @@ def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
     errors = local_link_errors(root)
     if errors:
-        print("\\n".join(errors), file=sys.stderr)
+        print("\n".join(errors), file=sys.stderr)
         return 1
     print(f"Local Markdown links OK: {root}")
     return 0
