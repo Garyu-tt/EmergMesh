@@ -13,7 +13,9 @@ test('pending delivery rows are detached from durable outbox state', t => {
     authorize: () => true,
     transition: () => ({ ok: true, accepted: true })
   });
+  let reopened;
   t.after(() => {
+    reopened?.close();
     store.close();
     rmSync(directory, { recursive: true, force: true });
   });
@@ -34,10 +36,20 @@ test('pending delivery rows are detached from durable outbox state', t => {
 
   // SQLite rows are null-prototype records. Normalize only for structural
   // comparison; the assertions below still prove caller mutations are detached.
-  assert.deepEqual(store.pending().map(row => ({ ...row })), [{
+  const expected = [{
     id: 'pending-detachment',
     tenant: 'tenant-a',
     kind: 'record',
     revision: 1
-  }]);
+  }];
+  assert.deepEqual(store.pending().map(row => ({ ...row })), expected);
+
+  // A second connection must read the durable row, not the caller-mutated
+  // objects returned by the first connection.
+  reopened = new ControlStore(path, {
+    initial: {},
+    authorize: () => true,
+    transition: () => ({ ok: true, accepted: true })
+  });
+  assert.deepEqual(reopened.pending().map(row => ({ ...row })), expected);
 });
