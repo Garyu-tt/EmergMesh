@@ -162,6 +162,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     return record;
   }
 
+  function canAdvanceRevision(record) {
+    return record.stateRevision < Number.MAX_SAFE_INTEGER;
+  }
+
   function authorized(record, phase) {
     try { return authorize(snapshot(record), phase) === true; }
     catch { return false; }
@@ -223,6 +227,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (now >= r.expiresAt || now >= r.deadline) return {ok:false,reason:'lease_expired'};
     if (r.state !== from) return {ok:false,reason:'invalid_state'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r, phase);
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
@@ -243,6 +248,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (r.state!=='leased' && r.state!=='running') return {ok:false,reason:'invalid_state'};
     if (now>=r.expiresAt || now>=r.deadline || r.expiresAt!==expectedExpiry)
       return {ok:false,reason:'lease_expired_or_stale'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r,'renew');
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
@@ -262,6 +268,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r,'effect');
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
@@ -312,6 +319,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     if (r.stateRevision !== clockRevision) return {ok:false,reason:'stale_fence'};
     if (r.state!=='running' || now>=r.expiresAt || now>=r.deadline)
       return {ok:false,reason:'lease_expired_or_not_running'};
+    if (!canAdvanceRevision(r)) return {ok:false,reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r,'complete');
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
