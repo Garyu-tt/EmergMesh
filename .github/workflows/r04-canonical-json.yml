@@ -1,0 +1,25 @@
+name: R04 canonical JSON regression
+on:
+  push:
+    branches: ['test/r04-*']
+    paths:
+      - 'core/**'
+      - '.github/workflows/r04-canonical-json.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'core/**'
+      - '.github/workflows/r04-canonical-json.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  store-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run SQLite control-store regressions
+        run: node --test core/store.test.mjs
