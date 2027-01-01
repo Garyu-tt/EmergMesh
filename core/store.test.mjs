@@ -53,6 +53,15 @@ if(process.argv[2]==='crash-child'){
  s.close();
  process.exit(0);
 }else{
+ test('sparse JSON arrays are rejected before any durable operation',t=>{
+  const s=use(t,fixture(t));
+  const args={...req().args,metadata:new Array(1)};
+  const result=s.execute(actor,{...req('sparse-array'),args});
+  assert.deepEqual(result,{ok:false,reason:'invalid_payload'});
+  assert.equal(s.snapshot().revision,0);
+  assert.deepEqual(s.snapshot().state,handlers.initial);
+  assert.deepEqual(s.pending(),[]);
+ });
  test('durable commit and reopen, replay does not repeat effect',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);
   try{assert.equal(s.execute(actor,req()).revision,1)}finally{s.close()}
