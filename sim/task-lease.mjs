@@ -640,7 +640,7 @@ export function runTaskLeaseTests() {
 
   let reconcileNow=100;
   let reconcilePolicyCalls=0;
-  const reconcileDeniedStore=createTaskLeaseStoreInternal({
+  const reconcileDeniedStore=createTaskLeaseStore({
     clock:()=>reconcileNow, leaseMs:10,
     authorize:(_record,phase)=>{
       if (phase==='reconcile') { reconcilePolicyCalls++; return false; }
