@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+name: Markdown local link validation
+on:
+  push:
+    branches: [main, 'test/markdown-*']
+    paths:
+      - '**/*.md'
+      - 'tools/check_markdown_links.py'
+      - 'tests/test_markdown_links.py'
+      - '.github/workflows/markdown-links.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*.md'
+      - 'tools/check_markdown_links.py'
+      - 'tests/test_markdown_links.py'
+      - '.github/workflows/markdown-links.yml'
+permissions:
+  contents: read
+jobs:
+  markdown-links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test Markdown link parser
+        run: python -m unittest discover -s tests -p 'test_markdown_links.py' -v
+      - name: Check repository-local Markdown links
+        run: python tools/check_markdown_links.py
