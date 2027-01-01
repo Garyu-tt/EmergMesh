@@ -2662,8 +2662,17 @@ export function runTaskLeaseTests() {
   const renewTokenProxyKeys=['workUnitId','digest','leaseId','fencingToken','stateRevision'];
   const renewTokenProxySupplied=new Proxy({}, {
     getPrototypeOf(){
-      renewTokenProxyNested=renewTokenProxyStore.cancel(
-        'wu-renew-token-proxy-reentry',renewTokenProxyBefore.stateRevision);
+      const savedSome=Array.prototype.some;
+      const savedIncludes=Array.prototype.includes;
+      try {
+        Array.prototype.some=function(){throw new Error('mutable some must not be used');};
+        Array.prototype.includes=function(){throw new Error('mutable includes must not be used');};
+        renewTokenProxyNested=renewTokenProxyStore.cancel(
+          'wu-renew-token-proxy-reentry',renewTokenProxyBefore.stateRevision);
+      } finally {
+        Array.prototype.some=savedSome;
+        Array.prototype.includes=savedIncludes;
+      }
       return Object.prototype;
     },
     ownKeys(){return renewTokenProxyKeys;},
