@@ -40,6 +40,8 @@ class MarkdownLinkCheck(unittest.TestCase):
             root = Path(tmp)
             (root / "README.md").write_text(
                 "Inline `[fake](inline-missing.md)` stays literal.\n"
+                "Multiline ``[fake](multiline-missing.md)\n"
+                "still code`` stays literal.\n"
                 "~~~text\n[tilde fake](tilde-missing.md)\n"
                 "~~~~\n"
                 "```python\n[backtick fake](fence-missing.md)\n"
