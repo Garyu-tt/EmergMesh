@@ -51,6 +51,15 @@ class CandidateValidatorTests(unittest.TestCase):
         self.assertIn("BLOCKED:", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_malformed_candidate_json_is_reported_as_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / "malformed-candidate.json"
+            candidate.write_text('{"candidate":', encoding="utf-8")
+            result = self.run_validator(candidate)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("BLOCKED:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_invalid_schema_is_reported_as_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             schema = Path(directory) / "invalid-schema.json"
