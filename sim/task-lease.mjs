@@ -885,8 +885,12 @@ export function runTaskLeaseTests() {
   const runningBoundaryReceipt=runningBoundaryStore.commitReceipt(
     'wu-revision-boundary-running',runningBoundaryStart.token,
     'cap-revision-boundary','receipt-revision-boundary');
+  let exhaustedCompleteProxyCalls=0;
+  const exhaustedCompleteRequired=new Proxy([],{
+    getPrototypeOf(){exhaustedCompleteProxyCalls++;return Array.prototype;}
+  });
   const runningBoundaryComplete=runningBoundaryStore.complete(
-    'wu-revision-boundary-running',runningBoundaryStart.token,[]);
+    'wu-revision-boundary-running',runningBoundaryStart.token,exhaustedCompleteRequired);
   const runningBoundaryAfter=runningBoundaryStore.inspect('wu-revision-boundary-running');
   tests.push(['receipt and completion mutations fail closed at the maximum safe revision',
     runningBoundaryLease.ok===true && runningBoundaryStart.ok===true &&
@@ -895,6 +899,7 @@ export function runTaskLeaseTests() {
     runningBoundaryComplete.reason==='state_revision_exhausted' &&
     runningBoundaryAfter.state==='running' && runningBoundaryAfter.stateRevision===revisionLimit &&
     runningBoundaryAfter.receipts.length===0 &&
+    exhaustedCompleteProxyCalls===0 &&
     runningBoundaryAuthorizations===runningBoundaryCalls]);
 
   let expiredBoundaryNow=100;
