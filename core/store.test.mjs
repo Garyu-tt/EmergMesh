@@ -1230,4 +1230,23 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.finishDelivery(event,ids[winner],receipt),{ok:true,replayed:false});
   assert.deepEqual(s.pending(),[]);
  });
+ test('v1 migration rejects malformed replay fingerprint without changing schema',t=>{
+  const path=fixture(t),db=new DatabaseSync(path);
+  legacy(db);
+  db.exec('PRAGMA application_id=0x454d4347; PRAGMA user_version=1');
+  db.prepare('INSERT INTO control_state VALUES(1,1,?)').run(JSON.stringify(handlers.initial));
+  db.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(
+   'move','t1','admin','move','not-a-sha256-digest','{"ok":true}',1);
+  db.prepare('INSERT INTO outbox VALUES(?,?,?,?,?)').run('move','t1','move',1,0);
+  db.close();
+  assert.throws(()=>new ControlStore(path,handlers),/invalid_operation_fingerprint/);
+  const check=new DatabaseSync(path);
+  try{
+   assert.deepEqual(meta(check),[0x454d4347,1]);
+   assert.equal(check.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+   assert.equal(check.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
+   assert.equal(check.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name='delivery_receipts'").get().n,0);
+  }finally{check.close()}
+ });
+
 }
