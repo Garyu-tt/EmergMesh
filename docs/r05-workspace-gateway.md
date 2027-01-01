@@ -23,3 +23,7 @@ The synthetic suite also overlaps requests through two in-process gateway instan
 The overlapping-request suite also checks that independent workspaces at the same local epoch can all progress, including equal request IDs in separate tenants. After restart, each historical command replays without another durable event, and list/read projections remain tenant-scoped. This is not a guarantee of concurrent multi-host availability.
 
 A delayed verified request also must not freeze a workspace at an obsolete epoch after another actor freezes and thaws it back to active. The synthetic two-gateway test controls verifier completion, checks refusal before and after reopen, permits an explicitly refreshed request at the current epoch, and verifies that replay cannot add another journal/outbox row. This is epoch protection, not a guarantee of credential revocation propagation or multi-host fencing.
+
+## External-effect revision boundary
+
+TaskLease revision exhaustion must be handled before a capability can dispatch an irreversible effect. The lab design decision, including reservation of bounded post-dispatch transition capacity and preservation of uncertain outcomes, is recorded in [Motes TaskLease effect reservation](motes-tasklease-effect-reservation.md). This is a design contract only; the reservation protocol and production authority are not implemented by this document.
