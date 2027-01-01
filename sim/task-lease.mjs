@@ -109,10 +109,11 @@ function ownDataInput(input) {
   }
 }
 
-export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000, initialFencingTokenForTests = 0} = {}) {
+export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000, initialFencingTokenForTests = 0, initialStateRevisionForTests = 0} = {}) {
   if (typeof clock !== 'function' || !Number.isSafeInteger(leaseMs) || leaseMs <= 0 ||
-      !Number.isSafeInteger(initialFencingTokenForTests) || initialFencingTokenForTests < 0)
-    throw new TypeError('clock, positive leaseMs and a non-negative safe fencing seed are required');
+      !Number.isSafeInteger(initialFencingTokenForTests) || initialFencingTokenForTests < 0 ||
+      !Number.isSafeInteger(initialStateRevisionForTests) || initialStateRevisionForTests < 0)
+    throw new TypeError('clock, positive leaseMs and non-negative safe test seeds are required');
   function readNow() {
     const now = clock();
     if (!Number.isSafeInteger(now) || now < 0)
@@ -149,7 +150,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       grantId: data.grantId, policyRevision: data.policyRevision,
       deadline: data.deadline, maxAttempts: data.maxAttempts,
       attempt: 0, fencingToken: initialFencingTokenForTests, leaseId: null, holderId: null,
-      expiresAt: null, state: 'queued', stateRevision: 0, receipts: []
+      expiresAt: null, state: 'queued', stateRevision: initialStateRevisionForTests, receipts: []
     };
     records.set(data.workUnitId, record);
     return snapshot(record);
@@ -776,6 +777,30 @@ export function runTaskLeaseTests() {
     exhaustedFenceAuthorizations===0 &&
     !exhaustedFenceRetry.ok && exhaustedFenceRetry.reason==='not_queued' &&
     !exhaustedFenceCancel.ok && exhaustedFenceCancel.reason==='terminal']);
+
+  let exhaustedRevisionAuthorizations=0;
+  const exhaustedRevisionStore=createTaskLeaseStore({clock:()=>100,leaseMs:10,
+    authorize:()=>{exhaustedRevisionAuthorizations++;return true;},
+    initialFencingTokenForTests:Number.MAX_SAFE_INTEGER,
+    initialStateRevisionForTests:Number.MAX_SAFE_INTEGER});
+  exhaustedRevisionStore.enqueue({...base,workUnitId:'wu-fencing-and-revision-exhausted',deadline:200});
+  const exhaustedRevisionBefore=exhaustedRevisionStore.inspect('wu-fencing-and-revision-exhausted');
+  const exhaustedRevisionAcquire=exhaustedRevisionStore.acquire(
+    'wu-fencing-and-revision-exhausted','worker-exhausted-revision',Number.MAX_SAFE_INTEGER);
+  const exhaustedRevisionAfter=exhaustedRevisionStore.inspect('wu-fencing-and-revision-exhausted');
+  const exhaustedRevisionRetry=exhaustedRevisionStore.acquire(
+    'wu-fencing-and-revision-exhausted','worker-retry-revision',Number.MAX_SAFE_INTEGER);
+  const exhaustedRevisionCancel=exhaustedRevisionStore.cancel(
+    'wu-fencing-and-revision-exhausted',Number.MAX_SAFE_INTEGER);
+  tests.push(['fencing exhaustion remains terminal without overflowing a maximal state revision',
+    exhaustedRevisionBefore.stateRevision===Number.MAX_SAFE_INTEGER &&
+    !exhaustedRevisionAcquire.ok && exhaustedRevisionAcquire.reason==='fencing_exhausted' &&
+    exhaustedRevisionAfter.state==='fencing_exhausted' &&
+    exhaustedRevisionAfter.fencingToken===Number.MAX_SAFE_INTEGER &&
+    exhaustedRevisionAfter.stateRevision===Number.MAX_SAFE_INTEGER &&
+    exhaustedRevisionAuthorizations===0 &&
+    !exhaustedRevisionRetry.ok && exhaustedRevisionRetry.reason==='not_queued' &&
+    !exhaustedRevisionCancel.ok && exhaustedRevisionCancel.reason==='terminal']);
 
   const third=store.acquire('wu-3','worker-c',0);
   tests.push(['deadline caps lease expiry',third.ok&&third.lease.expiresAt===120]);
