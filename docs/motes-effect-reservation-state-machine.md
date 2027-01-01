@@ -67,9 +67,27 @@ atomically with the outbox intent, dispatch is not emitted.
 
 ## Required tests
 
-Use deterministic fake services and synthetic tenants. Cover crash/reopen after
-each transition, reservation contention, budget exhaustion, revocation between
-reserve and dispatch, lost response, duplicate reconciliation, receipt mismatch,
-and a TaskLease revision exhausted after the effect has been confirmed.
+Use deterministic fake services and synthetic tenants. The minimum acceptance
+matrix is:
+
+| Scenario | Expected durable reservation | Dispatch count | Required assertion |
+|---|---|---:|---|
+| Reserve transaction fails | absent | 0 | No outbox intent or budget debit survives |
+| Competing reserve for the same idempotency identity | one reserved record | 0 | Exactly one claimant wins; the loser cannot dispatch |
+| Revocation before dispatch | refused | 0 | Revocation and release commit atomically |
+| Crash after reserve, before dispatch | reserved | 0 | Reopen can resume authorization without inventing an effect |
+| Dispatch response is lost | uncertain | 1 | Reopen does not infer no-effect or redispatch |
+| Receipt is duplicated | effect_confirmed | 1 | Replaying the same receipt does not consume budget twice |
+| Receipt identity or digest mismatches | uncertain | 1 | Receipt is rejected and retained for investigation |
+| Verified no-effect reconciliation | no_effect | 1 | Retry requires a new reservation and fresh authorization |
+| TaskLease revision is exhausted after verified effect | effect_confirmed | 1 | Receipt remains authoritative; projection failure cannot erase it |
+| Budget is exhausted before a required transition | prior durable state | unchanged | Transition fails closed without partial evidence |
+
+For every row, assert the reservation revision and remaining budget, the
+outbox/receipt linkage, and the complete durable state after closing and
+reopening the store. Inject a crash immediately before and after each durable
+commit boundary. Use a deterministic fake dispatcher that records every
+dispatch attempt, so a zero-dispatch expectation is observable rather than
+inferred from the reservation record.
 
 No test in this lab is evidence of multi-host atomicity or production readiness.
