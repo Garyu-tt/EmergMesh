@@ -8,7 +8,31 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
+LINK = re.compile(r"!?\\[[^\\]]*\\]\\((?:<([^>]+)>|([^\\s)]+))(?:\\s+[^)]*)?\\)")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _without_fenced_code(text: str) -> str:
+    """Remove fenced code blocks while preserving prose and line boundaries."""
+    output: list[str] = []
+    fence_char: str | None = None
+    fence_size = 0
+    for line in text.splitlines():
+        match = FENCE.match(line)
+        if fence_char is None:
+            if match:
+                marker = match.group(1)
+                fence_char, fence_size = marker[0], len(marker)
+            else:
+                output.append(line)
+            continue
+        if match:
+            marker = match.group(1)
+            rest = line[match.end():]
+            if marker[0] == fence_char and len(marker) >= fence_size and not rest.strip():
+                fence_char = None
+                fence_size = 0
+    return "\\n".join(output)
 
 
 def local_link_errors(root: Path) -> list[str]:
@@ -17,7 +41,7 @@ def local_link_errors(root: Path) -> list[str]:
     for source in sorted(root.rglob("*.md")):
         if ".git" in source.parts:
             continue
-        text = source.read_text(encoding="utf-8")
+        text = _without_fenced_code(source.read_text(encoding="utf-8"))
         for match in LINK.finditer(text):
             target = match.group(1) or match.group(2)
             parsed = urlsplit(target)
@@ -38,7 +62,7 @@ def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
     errors = local_link_errors(root)
     if errors:
-        print("\n".join(errors), file=sys.stderr)
+        print("\\n".join(errors), file=sys.stderr)
         return 1
     print(f"Local Markdown links OK: {root}")
     return 0
