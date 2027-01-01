@@ -1230,4 +1230,46 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.finishDelivery(event,ids[winner],receipt),{ok:true,replayed:false});
   assert.deepEqual(s.pending(),[]);
  });
+
+ test('WAL reader remains pinned across writer rollback and a later commit',t=>{
+  const path=fixture(t),s=use(t,path);
+  const reader=new DatabaseSync(path),writer=new DatabaseSync(path);
+  cleanup.get(t).push(reader,writer);
+  const read=()=>{
+   const row=reader.prepare('SELECT revision,payload FROM control_state WHERE id=1').get();
+   return {
+    revision:row.revision,
+    owner:JSON.parse(row.payload).workspaces.w.owner,
+    operations:reader.prepare('SELECT count(*) AS n FROM operations').get().n,
+    outbox:reader.prepare('SELECT count(*) AS n FROM outbox').get().n
+   };
+  };
+  reader.exec('BEGIN');
+  assert.deepEqual(read(),{revision:0,owner:'n1',operations:0,outbox:0});
+  const payload=JSON.stringify({workspaces:{w:{tenant:'t1',owner:'n2',epoch:2,active:true}}});
+  const fingerprint=createHash('sha256').update('wal-reader-rollback-commit').digest('hex');
+  const writeCandidate=()=>{
+   writer.prepare('UPDATE control_state SET revision=1,payload=? WHERE id=1').run(payload);
+   writer.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)')
+    .run('wal-reader-commit','t1','admin','move',fingerprint,'{"ok":true}',1);
+   writer.prepare('INSERT INTO outbox VALUES(?,?,?,?,0)')
+    .run('wal-reader-commit','t1','move',1);
+  };
+  writer.exec('BEGIN IMMEDIATE');
+  writeCandidate();
+  assert.deepEqual(read(),{revision:0,owner:'n1',operations:0,outbox:0});
+  writer.exec('ROLLBACK');
+  assert.deepEqual(read(),{revision:0,owner:'n1',operations:0,outbox:0});
+  assert.equal(writer.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  writer.exec('BEGIN IMMEDIATE');
+  writeCandidate();
+  writer.exec('COMMIT');
+  // The already-open reader keeps its original WAL snapshot until it ends
+  // its own transaction, even though the writer has committed successfully.
+  assert.deepEqual(read(),{revision:0,owner:'n1',operations:0,outbox:0});
+  reader.exec('COMMIT');
+  assert.deepEqual(read(),{revision:1,owner:'n2',operations:1,outbox:1});
+  assert.equal(s.snapshot().revision,1);
+ });
+
 }
