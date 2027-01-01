@@ -60,6 +60,22 @@ class CandidateValidatorTests(unittest.TestCase):
         self.assertIn("BLOCKED:", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_missing_candidate_file_is_reported_as_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / "missing-candidate.json"
+            result = self.run_validator(candidate)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("BLOCKED:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_missing_schema_file_is_reported_as_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            schema = Path(directory) / "missing-schema.json"
+            result = self.run_validator(TEMPLATE, schema)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("BLOCKED:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_invalid_schema_is_reported_as_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             schema = Path(directory) / "invalid-schema.json"
