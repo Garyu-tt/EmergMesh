@@ -133,8 +133,9 @@ if(process.argv[2]==='crash-child'){
   assert.equal(use(t,path).snapshot().revision,0);
  });
  test('open readers observe a newly committed snapshot after writer commit',t=>{
-  const path=fixture(t),store=use(t,path),writer=new DatabaseSync(path);
+  const path=fixture(t),store=use(t,path),peer=use(t,path),writer=new DatabaseSync(path);
   try{
+   assert.equal(peer.snapshot().revision,0);
    writer.exec('BEGIN IMMEDIATE');
    writer.prepare('UPDATE control_state SET revision=1,payload=? WHERE id=1').run(
     JSON.stringify({workspaces:{w:{tenant:'t1',owner:'n2',epoch:2,active:true}}}));
@@ -149,6 +150,9 @@ if(process.argv[2]==='crash-child'){
    assert.equal(store.snapshot().revision,1);
    assert.equal(store.snapshot().state.workspaces.w.owner,'n2');
    assert.deepEqual(store.pending().map(x=>[x.id,x.revision]),[['external',1]]);
+   assert.equal(peer.snapshot().revision,1);
+   assert.equal(peer.snapshot().state.workspaces.w.owner,'n2');
+   assert.deepEqual(peer.pending().map(x=>[x.id,x.revision]),[['external',1]]);
   }finally{
    try{writer.exec('ROLLBACK')}catch{}
    writer.close();
