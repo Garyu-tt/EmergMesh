@@ -89,7 +89,14 @@ def main() -> int:
 
     try:
         evidence = validate_candidate(args.schema, args.candidate)
-    except (OSError, json.JSONDecodeError, ValueError, RuntimeError) as error:
+    except (
+        OSError,
+        json.JSONDecodeError,
+        ValueError,
+        RuntimeError,
+        exceptions.SchemaError,
+        exceptions.FormatError,
+    ) as error:
         print(f"BLOCKED: {error}", file=sys.stderr)
         return 1
 
