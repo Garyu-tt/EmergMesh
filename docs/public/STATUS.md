@@ -1,6 +1,6 @@
 # Status and evidence
 
-Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
+Snapshot: 1 January 2027. Earlier evidence remains pinned to its original revisions. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
 
 ## Source ledger
 
@@ -46,3 +46,18 @@ The 0.5.0 model has four synthetic roles, explicit modeled session consent and r
 Known candidate limits include scroll gutter overlap, immediate large-page/panel transitions, a secondary untranslated preset label, repeated Enter submit in a single-line input, incomplete Windows UI Automation, and physical coverage limited to one monitor at 125% scaling. Touch/gamepad and a Linux graphics host are separate work. See the [native guide](https://github.com/Garyu-tt/EmergMesh/blob/4be6f012ab45310113a9019e81b32fd0b968196f/companion/native/README.md) and [PR #1576](https://github.com/Garyu-tt/EmergMesh/pull/1576).
 
 Actual enrollment, trusted identity, consensus/ownership fencing, real VM actions, external outbox reconciliation, audio integration and independently measured recovery remain explicit gates. Passing the offline suite or drawing a network graph cannot establish these capabilities.
+
+
+## R04 review snapshot — 1 January 2027
+
+This dated snapshot records the public review queue; it is not an acceptance or production-readiness claim.
+
+| PR | Scope | Exact head | Evidence observed |
+| --- | --- | --- | --- |
+| [#2062](https://github.com/Garyu-tt/EmergMesh/pull/2062) | Busy-writer first-open refusal | `7d6847a261e8e8e3ed4c03f25c3d536cd583f323` | Draft; stacked on the R04 workstream |
+| [#2063](https://github.com/Garyu-tt/EmergMesh/pull/2063) | Reader isolation during an uncommitted writer | `2ebc765d1e90eca6b4c509542f73495100011ab9` | Draft; stacked on #2062 |
+| [#2064](https://github.com/Garyu-tt/EmergMesh/pull/2064) | Commit visibility after a pinned reader snapshot | `4e761d22f835bf984d18f27753448beacd736ee7` | Draft; stacked on #2063 |
+| [#2065](https://github.com/Garyu-tt/EmergMesh/pull/2065) | Independent reader observes committed outbox state | `a974e6b94f9825b8490a3e891b65bf07fb18b9fe` | Draft; stacked on #2064 |
+| [#2067](https://github.com/Garyu-tt/EmergMesh/pull/2067) | Reader retains its WAL snapshot across writer commit | `6b030fcb65792360b7cf112839756da326fc95b7` | Offline Acceptance run [#2252](https://github.com/Garyu-tt/EmergMesh/actions/runs/53164908994) completed successfully; PR remains Draft |
+
+All entries above remain review work, not merged code. A successful offline check does not replace independent human review or establish multi-host consistency. The default branch remains documentation-oriented; R04 implementation and its tests live on the separately identified laboratory workstream. No production deployment, external dispatch, or exactly-once effect guarantee is implied.
