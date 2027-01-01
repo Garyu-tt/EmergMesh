@@ -183,6 +183,43 @@ if(process.argv[2]==='crash-child'){
    writer.close();
   }
  });
+ test('WAL reader survives writer rollback before observing a later commit',t=>{
+  const path=fixture(t),store=use(t,path),reader=new DatabaseSync(path),writer=new DatabaseSync(path);
+  try{
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,0);
+   writer.exec('BEGIN IMMEDIATE');
+   writer.prepare('UPDATE control_state SET revision=1,payload=? WHERE id=1').run(
+    JSON.stringify({workspaces:{w:{tenant:'t1',owner:'rolled-back',epoch:2,active:true}}}));
+   writer.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(
+    'rolled-back','t1','admin','move','rollback-fingerprint',JSON.stringify({ok:true}),1);
+   writer.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(
+    'rolled-back','t1','move',1);
+   writer.exec('ROLLBACK');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,0);
+   assert.equal(store.snapshot().state.workspaces.w.owner,'n1');
+   assert.deepEqual(store.pending(),[]);
+   writer.exec('BEGIN IMMEDIATE');
+   writer.prepare('UPDATE control_state SET revision=1,payload=? WHERE id=1').run(
+    JSON.stringify({workspaces:{w:{tenant:'t1',owner:'committed',epoch:3,active:true}}}));
+   writer.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(
+    'committed-after-rollback','t1','admin','move','commit-fingerprint',JSON.stringify({ok:true}),1);
+   writer.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(
+    'committed-after-rollback','t1','move',1);
+   writer.exec('COMMIT');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,0);
+   assert.equal(store.snapshot().state.workspaces.w.owner,'committed');
+   assert.deepEqual(store.pending().map(x=>x.id),['committed-after-rollback']);
+   reader.exec('COMMIT');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,1);
+   assert.equal(reader.prepare('SELECT payload FROM control_state WHERE id=1').get().payload.includes('committed'),true);
+  }finally{
+   try{reader.exec('ROLLBACK')}catch{}
+   try{writer.exec('ROLLBACK')}catch{}
+   reader.close();
+   writer.close();
+  }
+ });
  test('readers observe only committed state while a writer holds an uncommitted update',t=>{
   const path=fixture(t),store=use(t,path),blocker=new DatabaseSync(path);
   try{
