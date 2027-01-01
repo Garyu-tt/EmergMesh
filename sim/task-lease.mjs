@@ -32,7 +32,8 @@ function sameTuple(record, token) {
     const keys = ['workUnitId', 'digest', 'leaseId', 'fencingToken', 'stateRevision'];
     const actualKeys = Reflect.ownKeys(descriptors);
     if (!arrayHasExactKeys(actualKeys, keys)) return false;
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+      const key = keys[keyIndex];
       const descriptor = descriptors[key];
       if (!descriptor || descriptor.enumerable !== true || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return false;
     }
@@ -71,7 +72,8 @@ function ownReconciliationReceipt(input) {
     const actualKeys = Reflect.ownKeys(descriptors);
     if (!arrayHasExactKeys(actualKeys, keys)) return null;
     const result = Object.create(null);
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+      const key = keys[keyIndex];
       const descriptor = descriptors[key];
       if (!descriptor || descriptor.enumerable !== true ||
           !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
@@ -95,7 +97,8 @@ function ownDataInput(input) {
     const actualKeys = Reflect.ownKeys(descriptors);
     if (!arrayHasExactKeys(actualKeys, keys)) return null;
     const result = Object.create(null);
-    for (const key of keys) {
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+      const key = keys[keyIndex];
       const descriptor = descriptors[key];
       if (!descriptor || descriptor.enumerable !== true || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
       result[key] = descriptor.value;
@@ -2696,5 +2699,42 @@ export function runTaskLeaseTests() {
     renewTokenProxyAfter.stateRevision===renewTokenProxyBefore.stateRevision+1 &&
     renewTokenProxyAfter.receipts.length===0]);
 
+  let iteratorTokenNow=12000;
+  let iteratorTokenStore;
+  let iteratorOriginal=null;
+  let iteratorDescriptorReads=0;
+  iteratorTokenStore=createTaskLeaseStore({clock:()=>iteratorTokenNow,leaseMs:10});
+  iteratorTokenStore.enqueue({...base,workUnitId:'wu-iterator-token',deadline:12400});
+  const iteratorTokenLease=iteratorTokenStore.acquire('wu-iterator-token','worker-iterator-token',0);
+  const iteratorTokenStart=iteratorTokenStore.start('wu-iterator-token',iteratorTokenLease.token);
+  const iteratorTokenKeys=['workUnitId','digest','leaseId','fencingToken','stateRevision'];
+  const iteratorTokenProxy=new Proxy({}, {
+    getPrototypeOf(){ return Object.prototype; },
+    ownKeys(){
+      iteratorOriginal=Array.prototype[Symbol.iterator];
+      Array.prototype[Symbol.iterator]=function(){throw new Error('mutable array iterator must not be used');};
+      return iteratorTokenKeys;
+    },
+    getOwnPropertyDescriptor(_target,key){
+      const descriptor={configurable:true,enumerable:true,value:iteratorTokenStart.token[key]};
+      iteratorDescriptorReads++;
+      if(iteratorDescriptorReads===iteratorTokenKeys.length)
+        Array.prototype[Symbol.iterator]=iteratorOriginal;
+      return descriptor;
+    }
+  });
+  let iteratorRenewResult;
+  try {
+    iteratorRenewResult=iteratorTokenStore.renew(
+      'wu-iterator-token',iteratorTokenProxy,iteratorTokenStart.lease.expiresAt);
+  } finally {
+    if(iteratorOriginal) Array.prototype[Symbol.iterator]=iteratorOriginal;
+  }
+  const iteratorTokenAfter=iteratorTokenStore.inspect('wu-iterator-token');
+  tests.push(['renew token key validation does not depend on mutable array iteration',
+    iteratorTokenLease.ok===true && iteratorTokenStart.ok===true &&
+    iteratorRenewResult?.ok===true && iteratorTokenAfter.state==='running' &&
+    iteratorTokenAfter.stateRevision===iteratorTokenStart.lease.stateRevision+1]);
+ 
   return tests.map(([name,ok])=>{if(!ok)throw new Error('TaskLease test failed: '+name);return name;});
 }
