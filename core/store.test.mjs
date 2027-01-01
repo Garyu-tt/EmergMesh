@@ -89,6 +89,19 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('snapshot returns detached state that cannot mutate durable state',t=>{
+  const path=fixture(t);
+  const store=use(t,path);
+  const observed=store.snapshot();
+  observed.state.workspaces.w.owner='forged';
+  observed.state.workspaces.w.epoch=99;
+  observed.state.workspaces.injected={tenant:'t2',owner:'attacker',epoch:1,active:true};
+  assert.equal(store.snapshot().revision,0);
+  assert.deepEqual(store.snapshot().state,handlers.initial);
+  const reopened=use(t,path);
+  assert.equal(reopened.snapshot().revision,0);
+  assert.deepEqual(reopened.snapshot().state,handlers.initial);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
