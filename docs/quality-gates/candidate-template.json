@@ -10,15 +10,39 @@
     "repository": "Garyu-tt/EmergMesh",
     "commit": "0000000000000000000000000000000000000000"
   },
-  "artifacts": [],
+  "artifacts": [
+    {
+      "name": "REPLACE_WITH_REAL_ARTIFACT",
+      "uri": "https://example.invalid/replace-me",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size_bytes": 1
+    }
+  ],
   "dependencies": [],
   "gates": {
-    "functional": { "status": "NOT_RUN", "evidence": [] },
-    "visual": { "status": "NOT_RUN", "evidence": [] },
-    "interaction": { "status": "NOT_RUN", "evidence": [] },
-    "performance": { "status": "NOT_RUN", "evidence": [] },
-    "security": { "status": "NOT_RUN", "evidence": [] }
+    "functional": {
+      "status": "NOT_RUN",
+      "evidence": []
+    },
+    "visual": {
+      "status": "NOT_RUN",
+      "evidence": []
+    },
+    "interaction": {
+      "status": "NOT_RUN",
+      "evidence": []
+    },
+    "performance": {
+      "status": "NOT_RUN",
+      "evidence": []
+    },
+    "security": {
+      "status": "NOT_RUN",
+      "evidence": []
+    }
   },
-  "independent_acceptance": { "status": "NOT_RUN" },
+  "independent_acceptance": {
+    "status": "NOT_RUN"
+  },
   "decision": "BLOCKED"
 }
