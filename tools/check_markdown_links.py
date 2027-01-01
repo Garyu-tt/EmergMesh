@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-LINK = re.compile(r"!?\\[[^\\]]*\\]\\((?:<([^>]+)>|([^\\s)]+))(?:\\s+[^)]*)?\\)")
-FENCE = re.compile(r"^ {0,3}([\\x60]{3,}|~{3,})")
+LINK = re.compile(r"!? \[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)".replace("!? ", "!?"))
+FENCE = re.compile(r"^ {0,3}([\x60]{3,}|~{3,})")
 
 
 def _without_fenced_code(text: str) -> str:
