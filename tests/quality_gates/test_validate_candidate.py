@@ -16,13 +16,15 @@ TEMPLATE = ROOT / "docs" / "quality-gates" / "candidate-template.json"
 
 
 class CandidateValidatorTests(unittest.TestCase):
-    def run_validator(self, candidate: Path) -> subprocess.CompletedProcess[str]:
+    def run_validator(
+        self, candidate: Path, schema: Path = SCHEMA
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
                 sys.executable,
                 str(VALIDATOR),
                 "--schema",
-                str(SCHEMA),
+                str(schema),
                 "--candidate",
                 str(candidate),
             ],
@@ -38,6 +40,16 @@ class CandidateValidatorTests(unittest.TestCase):
         self.assertEqual(evidence["result"], "PASS")
         self.assertEqual(evidence["format_checker"], "PASS")
         self.assertIn("jsonschema", evidence["format_dependencies"])
+
+
+    def test_invalid_schema_is_reported_as_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            schema = Path(directory) / "invalid-schema.json"
+            schema.write_text(json.dumps({"type": 17}), encoding="utf-8")
+            result = self.run_validator(TEMPLATE, schema)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("BLOCKED:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_invalid_uri_fails_closed(self) -> None:
         candidate = json.loads(TEMPLATE.read_text(encoding="utf-8"))
