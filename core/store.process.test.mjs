@@ -92,4 +92,11 @@ if(process.argv[2]==='race-child'){
   assert.equal(result.results.filter(x=>x.outcome.ok===true&&x.outcome.replayed===true).length,1);
   assert.deepEqual(result.final,{revision:1,operations:1,outbox:1});
  });
+ test('separate processes reject one command identity with different payloads',async()=>{
+  const result=await race([req('conflicting-command','move','node-a'),
+                           req('conflicting-command','move','node-b')]);
+  assert.equal(result.results.filter(x=>x.outcome.ok===true&&!x.outcome.replayed).length,1);
+  assert.equal(result.results.filter(x=>x.outcome.reason==='id_conflict').length,1);
+  assert.deepEqual(result.final,{revision:1,operations:1,outbox:1});
+ });
 }
