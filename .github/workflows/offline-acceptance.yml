@@ -34,3 +34,5 @@ jobs:
 
       - name: Run persistent control-store crash tests
         run: node --test core/store.test.mjs
+      - name: Run cross-process control-store races
+        run: node --test core/store.process.test.mjs
