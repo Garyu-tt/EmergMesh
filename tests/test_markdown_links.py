@@ -35,6 +35,21 @@ class MarkdownLinkCheck(unittest.TestCase):
             (root / "README.md").write_text("[section](#heading)\n", encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
 
+    def test_ignores_links_inside_fenced_and_inline_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text(
+                "Inline `[fake](inline-missing.md)` stays literal.\n"
+                "~~~text\n[tilde fake](tilde-missing.md)\n"
+                "~~~~\n"
+                "```python\n[backtick fake](fence-missing.md)\n"
+                "```\n"
+                "[real](real.md)\n",
+                encoding="utf-8",
+            )
+            (root / "real.md").write_text("ok", encoding="utf-8")
+            self.assertEqual(local_link_errors(root), [])
+
 
 if __name__ == "__main__":
     unittest.main()
