@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
+import {runInNewContext} from 'node:vm';
 import {deliverySql,reserveDelivery,finishDelivery} from './delivery.mjs';
 
 const event={id:'first',tenant:'t1',kind:'move',revision:1};
@@ -87,4 +88,19 @@ test('invalid receipt digest and verifier arguments are refused before SQL or ve
   assert.deepEqual(finishDelivery(db,check,event,'worker',digest),{ok:true,replayed:completed});
   assert.equal(calls,priorCalls+1);
  }
+});
+
+test('cross-realm rejected verifier promises are observed without changing delivery state',async t=>{
+ const db=fixture(t);
+ assert.deepEqual(reserveDelivery(db,verify,event,'worker'),{ok:true,state:'reserved'});
+ const beforeOutbox=db.prepare('SELECT * FROM outbox ORDER BY id').all();
+ const beforeReceipts=db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all();
+ const foreignPromise=runInNewContext('Promise.reject(new Error("foreign verifier failure"))');
+ assert.deepEqual(finishDelivery(db,()=>foreignPromise,event,'worker',digest),
+                  {ok:false,reason:'unverified'});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(db.isTransaction,false);
+ assert.deepEqual(db.prepare('SELECT * FROM outbox ORDER BY id').all(),beforeOutbox);
+ assert.deepEqual(db.prepare('SELECT * FROM delivery_receipts ORDER BY id').all(),beforeReceipts);
+ assert.deepEqual(finishDelivery(db,verify,event,'worker',digest),{ok:true,replayed:false});
 });
