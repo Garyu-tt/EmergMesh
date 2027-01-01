@@ -41,7 +41,6 @@ class CandidateValidatorTests(unittest.TestCase):
         self.assertEqual(evidence["format_checker"], "PASS")
         self.assertIn("jsonschema", evidence["format_dependencies"])
 
-
     def test_malformed_schema_json_is_reported_as_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             schema = Path(directory) / "malformed-schema.json"
@@ -96,6 +95,15 @@ class CandidateValidatorTests(unittest.TestCase):
             result = self.run_validator(path)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("BLOCKED:", result.stderr)
+
+    def test_invalid_utf8_candidate_is_reported_as_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            candidate = Path(directory) / "invalid-utf8.json"
+            candidate.write_bytes(b'{"candidate":"\\xff"}')
+            result = self.run_validator(candidate)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("BLOCKED:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":
