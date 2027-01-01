@@ -32,7 +32,9 @@ test('pending delivery rows are detached from durable outbox state', t => {
   rows[0].tenant = 'tenant-b';
   rows.push({ id: 'forged-extra' });
 
-  assert.deepEqual(store.pending(), [{
+  // SQLite rows are null-prototype records. Normalize only for structural
+  // comparison; the assertions below still prove caller mutations are detached.
+  assert.deepEqual(store.pending().map(row => ({ ...row })), [{
     id: 'pending-detachment',
     tenant: 'tenant-a',
     kind: 'record',
