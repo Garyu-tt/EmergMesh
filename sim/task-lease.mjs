@@ -777,6 +777,27 @@ export function runTaskLeaseTests() {
     !exhaustedFenceRetry.ok && exhaustedFenceRetry.reason==='not_queued' &&
     !exhaustedFenceCancel.ok && exhaustedFenceCancel.reason==='terminal']);
 
+  let nearExhaustionNow=100;
+  const nearExhaustionStore=createTaskLeaseStore({clock:()=>nearExhaustionNow,leaseMs:10,
+    authorize:()=>true,initialFencingTokenForTests:Number.MAX_SAFE_INTEGER-1});
+  nearExhaustionStore.enqueue({...base,workUnitId:'wu-last-safe-fence',deadline:200});
+  const lastSafeLease=nearExhaustionStore.acquire('wu-last-safe-fence','worker-last-safe',0);
+  nearExhaustionNow=110;
+  const lastSafeExpiry=nearExhaustionStore.expire('wu-last-safe-fence',lastSafeLease.lease.stateRevision);
+  const lastSafeRetry=nearExhaustionStore.reconcileRetry('wu-last-safe-fence',
+    lastSafeExpiry.lease.stateRevision,'no_effect',true);
+  const beyondLastSafe=nearExhaustionStore.acquire('wu-last-safe-fence','worker-after-limit',
+    lastSafeRetry.lease.stateRevision);
+  const nearExhaustionAfter=nearExhaustionStore.inspect('wu-last-safe-fence');
+  tests.push(['last safe fencing epoch is issued once before terminal exhaustion',
+    lastSafeLease.ok && lastSafeLease.lease.fencingToken===Number.MAX_SAFE_INTEGER &&
+    lastSafeExpiry.ok && lastSafeExpiry.lease.state==='expired' &&
+    lastSafeRetry.ok && lastSafeRetry.lease.state==='retry_wait' &&
+    !beyondLastSafe.ok && beyondLastSafe.reason==='fencing_exhausted' &&
+    nearExhaustionAfter.state==='fencing_exhausted' &&
+    nearExhaustionAfter.fencingToken===Number.MAX_SAFE_INTEGER &&
+    nearExhaustionAfter.attempt===1 && nearExhaustionAfter.leaseId===null]);
+
   const third=store.acquire('wu-3','worker-c',0);
   tests.push(['deadline caps lease expiry',third.ok&&third.lease.expiresAt===120]);
   const nearLimit=Number.MAX_SAFE_INTEGER-5;
