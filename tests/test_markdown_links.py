@@ -13,7 +13,7 @@ class MarkdownLinkCheck(unittest.TestCase):
             (root / "docs").mkdir()
             (root / "docs" / "a b.md").write_text("ok", encoding="utf-8")
             (root / "README.md").write_text(
-                "[relative](docs/a%20b.md) [external](https://example.test/x)\\n",
+                "[relative](docs/a%20b.md) [external](https://example.test/x)\n",
                 encoding="utf-8",
             )
             self.assertEqual(local_link_errors(root), [])
@@ -22,7 +22,7 @@ class MarkdownLinkCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "[missing](absent.md) [escape](../outside.md)\\n", encoding="utf-8"
+                "[missing](absent.md) [escape](../outside.md)\n", encoding="utf-8"
             )
             errors = local_link_errors(root)
             self.assertEqual(len(errors), 2)
@@ -32,16 +32,16 @@ class MarkdownLinkCheck(unittest.TestCase):
     def test_ignores_fragment_only_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "README.md").write_text("[section](#heading)\\n", encoding="utf-8")
+            (root / "README.md").write_text("[section](#heading)\n", encoding="utf-8")
             self.assertEqual(local_link_errors(root), [])
 
     def test_ignores_invalid_links_inside_backtick_and_tilde_fences(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "README.md").write_text(
-                "Prose [valid](present.md)\\n"
-                "```markdown\\n[missing](not-a-real-file.md)\\n```\\n"
-                "~~~\\n[escape](../../outside.md)\\n~~~\\n",
+                "Prose [valid](present.md)\n"
+                "\`\`\`markdown\n[missing](not-a-real-file.md)\n\`\`\`\n"
+                "~~~\n[escape](../../outside.md)\n~~~\n",
                 encoding="utf-8",
             )
             (root / "present.md").write_text("ok", encoding="utf-8")
