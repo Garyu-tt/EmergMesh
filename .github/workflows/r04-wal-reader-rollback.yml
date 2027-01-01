@@ -1,0 +1,39 @@
+name: R04 WAL reader rollback regression
+
+on:
+  push:
+    branches:
+      - test/r04-wal-reader-rollback-recovery-r02
+    paths:
+      - '.github/workflows/r04-wal-reader-rollback.yml'
+      - '.node-version'
+      - 'core/store.mjs'
+      - 'core/store.test.mjs'
+      - 'core/delivery.mjs'
+  pull_request:
+    paths:
+      - '.github/workflows/r04-wal-reader-rollback.yml'
+      - '.node-version'
+      - 'core/store.mjs'
+      - 'core/store.test.mjs'
+      - 'core/delivery.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite-reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.node-version'
+          package-manager-cache: false
+      - name: Verify exact Node runtime
+        run: node --version
+      - name: Run R04 SQLite store regression suite
+        run: node --test core/store.test.mjs
