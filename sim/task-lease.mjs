@@ -197,6 +197,10 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       if (r.stateRevision < Number.MAX_SAFE_INTEGER) r.stateRevision++;
       return {ok:false, reason:'fencing_exhausted'};
     }
+    // A successful acquire or denial must advance the revision. Refuse before
+    // invoking policy or mutating the record when no safe revision remains.
+    if (r.stateRevision >= Number.MAX_SAFE_INTEGER)
+      return {ok:false, reason:'state_revision_exhausted'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r, 'acquire');
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_revision'};
@@ -801,6 +805,25 @@ export function runTaskLeaseTests() {
     exhaustedRevisionAuthorizations===0 &&
     !exhaustedRevisionRetry.ok && exhaustedRevisionRetry.reason==='not_queued' &&
     !exhaustedRevisionCancel.ok && exhaustedRevisionCancel.reason==='terminal']);
+
+  let exhaustedAcquireRevisionAuthorizations=0;
+  const exhaustedAcquireRevisionStore=createTaskLeaseStore({clock:()=>100,leaseMs:10,
+    authorize:()=>{exhaustedAcquireRevisionAuthorizations++;return true;},
+    initialStateRevisionForTests:Number.MAX_SAFE_INTEGER});
+  exhaustedAcquireRevisionStore.enqueue({...base,workUnitId:'wu-acquire-revision-exhausted',deadline:200});
+  const exhaustedAcquireRevisionBefore=exhaustedAcquireRevisionStore.inspect('wu-acquire-revision-exhausted');
+  const exhaustedAcquireRevision=exhaustedAcquireRevisionStore.acquire(
+    'wu-acquire-revision-exhausted','worker-revision-exhausted',Number.MAX_SAFE_INTEGER);
+  const exhaustedAcquireRevisionAfter=exhaustedAcquireRevisionStore.inspect('wu-acquire-revision-exhausted');
+  tests.push(['acquire refuses exhausted state revision before authorization or mutation',
+    !exhaustedAcquireRevision.ok && exhaustedAcquireRevision.reason==='state_revision_exhausted' &&
+    exhaustedAcquireRevisionBefore.state==='queued' &&
+    exhaustedAcquireRevisionAfter.state==='queued' &&
+    exhaustedAcquireRevisionAfter.stateRevision===Number.MAX_SAFE_INTEGER &&
+    exhaustedAcquireRevisionAfter.fencingToken===0 &&
+    exhaustedAcquireRevisionAfter.attempt===0 &&
+    exhaustedAcquireRevisionAfter.leaseId===null &&
+    exhaustedAcquireRevisionAuthorizations===0]);
 
   const third=store.acquire('wu-3','worker-c',0);
   tests.push(['deadline caps lease expiry',third.ok&&third.lease.expiresAt===120]);
