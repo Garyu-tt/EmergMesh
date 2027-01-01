@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {ControlStore} from './store.mjs';
-import {DatabaseSync} from 'node:sqlite';
+import {backup,DatabaseSync} from 'node:sqlite';
 import {CONTROL_APPLICATION_ID,CONTROL_SCHEMA_VERSION} from './schema.mjs';
 
 const actor={id:'admin',tenant:'t1',allowed:true};
@@ -172,4 +172,36 @@ if(process.argv[2]==='crash-child'){
   }finally{check.close()}
   assert.equal(recovered.snapshot().revision,0);
  });
+ test('WAL backup excludes another connection uncommitted writer state',async t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  const snapshotPath=path.replace(/control\\.sqlite$/,'snapshot.sqlite');
+  const source=new DatabaseSync(path),blocker=new DatabaseSync(path);
+  try{
+   blocker.exec('BEGIN IMMEDIATE');
+   blocker.prepare('UPDATE control_state SET revision=?,payload=? WHERE id=1')
+    .run(99,JSON.stringify({workspaces:{w:{tenant:'t1',owner:'uncommitted',epoch:99,active:true}}}));
+   blocker.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)')
+    .run('ghost','t1','admin','move','f'.repeat(64),JSON.stringify({ok:true}),99);
+   blocker.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)')
+    .run('ghost','t1','move',99);
+   assert.ok(await backup(source,snapshotPath,{rate:1})>0);
+  }finally{
+   try{blocker.exec('ROLLBACK')}catch{}
+   blocker.close();
+   source.close();
+  }
+  const snapshot=new DatabaseSync(snapshotPath,{readOnly:true});
+  try{
+   assert.equal(snapshot.prepare('PRAGMA application_id').get().application_id,CONTROL_APPLICATION_ID);
+   assert.equal(snapshot.prepare('PRAGMA user_version').get().user_version,CONTROL_SCHEMA_VERSION);
+   assert.equal(snapshot.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,1);
+   assert.equal(JSON.parse(snapshot.prepare('SELECT payload FROM control_state WHERE id=1').get().payload).workspaces.w.owner,'n2');
+   assert.deepEqual(snapshot.prepare('SELECT id,revision FROM operations ORDER BY revision').all()
+    .map(row=>[row.id,row.revision]),[['move',1]]);
+   assert.deepEqual(snapshot.prepare('SELECT id,revision,delivered FROM outbox ORDER BY revision').all()
+    .map(row=>[row.id,row.revision,row.delivered]),[['move',1,0]]);
+  }finally{snapshot.close()}
+ });
+
 }
