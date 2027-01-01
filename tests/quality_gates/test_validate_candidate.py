@@ -96,6 +96,15 @@ class CandidateValidatorTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("BLOCKED:", result.stderr)
 
+    def test_invalid_utf8_schema_is_reported_as_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            schema = Path(directory) / "invalid-utf8-schema.json"
+            schema.write_bytes(b'{"type":"object","description":"\xff"}')
+            result = self.run_validator(TEMPLATE, schema)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("BLOCKED:", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
     def test_invalid_utf8_candidate_is_reported_as_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             candidate = Path(directory) / "invalid-utf8.json"
