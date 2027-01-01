@@ -21,4 +21,17 @@ The five gates are functional, visual, interaction, performance and security. Ne
 
 Set `decision` to `READY` only when all five gates are PASS and `independent_acceptance.status` is PASS with a reviewer identity, timestamp and retained evidence URI. The reviewer must be a different person from the candidate author and must inspect the exact source and artifact hashes. Otherwise the decision is BLOCKED.
 
+### Validator configuration
+
+Draft 2020-12 treats the standard `format` keyword as an annotation unless the validator enables format assertion. This schema uses `date-time` and `uri` formats, so a release check MUST enable format checking explicitly. For Python's `jsonschema` package, use:
+
+```python
+from jsonschema import Draft202012Validator, FormatChecker
+
+validator = Draft202012Validator(schema, format_checker=FormatChecker())
+validator.validate(candidate)
+```
+
+Do not report a format check as PASS when the validator silently ignores formats. Record the validator name/version and command in the candidate's retained evidence.
+
 This schema validates structure, not truth. A schema-valid manifest does not establish that a URI is accessible, a hash matches an artifact, a reviewer is independent, or a test was correctly performed. Those checks remain part of the release review. This contract does not authorize production deployment.
