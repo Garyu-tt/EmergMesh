@@ -5,6 +5,23 @@ function stableIdempotencyKey(workUnitId, capabilityRequestId) {
   return JSON.stringify([workUnitId, capabilityRequestId]);
 }
 
+function arrayHas(values, expected) {
+  for (let index = 0; index < values.length; index++)
+    if (values[index] === expected) return true;
+  return false;
+}
+function arrayHasExactKeys(actualKeys, expectedKeys) {
+  if (actualKeys.length !== expectedKeys.length) return false;
+  for (let index = 0; index < expectedKeys.length; index++)
+    if (!arrayHas(actualKeys, expectedKeys[index])) return false;
+  return true;
+}
+function arraySome(values, predicate) {
+  for (let index = 0; index < values.length; index++)
+    if (predicate(values[index], index, values)) return true;
+  return false;
+}
+
 function sameTuple(record, token) {
   if (!record || !token || typeof token !== 'object') return false;
   try {
@@ -14,7 +31,7 @@ function sameTuple(record, token) {
     const descriptors = Object.getOwnPropertyDescriptors(token);
     const keys = ['workUnitId', 'digest', 'leaseId', 'fencingToken', 'stateRevision'];
     const actualKeys = Reflect.ownKeys(descriptors);
-    if (actualKeys.length !== keys.length || keys.some(key => !actualKeys.includes(key))) return false;
+    if (!arrayHasExactKeys(actualKeys, keys)) return false;
     for (const key of keys) {
       const descriptor = descriptors[key];
       if (!descriptor || descriptor.enumerable !== true || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return false;
@@ -52,7 +69,7 @@ function ownReconciliationReceipt(input) {
     const keys = ['capabilityRequestId', 'receiptId'];
     const descriptors = Object.getOwnPropertyDescriptors(input);
     const actualKeys = Reflect.ownKeys(descriptors);
-    if (actualKeys.length !== keys.length || keys.some(key => !actualKeys.includes(key))) return null;
+    if (!arrayHasExactKeys(actualKeys, keys)) return null;
     const result = Object.create(null);
     for (const key of keys) {
       const descriptor = descriptors[key];
@@ -76,7 +93,7 @@ function ownDataInput(input) {
     const keys = ['workUnitId','digest','tenantId','agentPassportId','passportRevision','grantId','policyRevision','deadline','maxAttempts'];
     const descriptors = Object.getOwnPropertyDescriptors(input);
     const actualKeys = Reflect.ownKeys(descriptors);
-    if (actualKeys.length !== keys.length || keys.some(key => !actualKeys.includes(key))) return null;
+    if (!arrayHasExactKeys(actualKeys, keys)) return null;
     const result = Object.create(null);
     for (const key of keys) {
       const descriptor = descriptors[key];
@@ -162,7 +179,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     const now = readNow();
     if (r.stateRevision !== clockRevision || r.stateRevision !== expectedRevision)
       return {ok:false, reason:'stale_revision'};
-    if (!['queued','retry_wait'].includes(r.state)) return {ok:false, reason:'not_queued'};
+    if (!arrayHas(['queued','retry_wait'], r.state)) return {ok:false, reason:'not_queued'};
     if (now >= r.deadline) return {ok:false, reason:'deadline_expired'};
     if (r.attempt >= r.maxAttempts) return {ok:false, reason:'attempts_exhausted'};
     const authorizationRevision = r.stateRevision;
@@ -231,7 +248,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
     if (!permitted) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const key=stableIdempotencyKey(r.workUnitId,capabilityRequestId);
-    if (r.receipts.some(x=>x.key===key)) return {ok:false,reason:'duplicate_effect'};
+    if (arraySome(r.receipts, x=>x.key===key)) return {ok:false,reason:'duplicate_effect'};
     if (typeof receiptId!=='string' || !receiptId.trim()) return {ok:false,reason:'invalid_receipt'};
     r.receipts.push(Object.freeze({key,receiptId}));
     r.stateRevision++;
@@ -246,7 +263,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
     const length = descriptors.length?.value;
     if (!Number.isSafeInteger(length) || length < 0 || length > 4096) return null;
     const actualKeys = Reflect.ownKeys(descriptors);
-    if (actualKeys.length !== length + 1 || !actualKeys.includes('length')) return null;
+    if (actualKeys.length !== length + 1 || !arrayHas(actualKeys, 'length')) return null;
     const result = [];
     for (let index = 0; index < length; index++) {
       const descriptor = descriptors[String(index)];
@@ -281,7 +298,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     if (r.stateRevision !== authorizationRevision) return {ok:false,reason:'stale_fence'};
     if (!permitted) {r.state='denied';r.stateRevision++;return {ok:false,reason:'denied'};}
     const committed=new Set(r.receipts.map(x=>x.key));
-    if (requiredIds.some(x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
+    if (arraySome(requiredIds, x=>!committed.has(stableIdempotencyKey(r.workUnitId,x))))
       return {ok:false,reason:'missing_verified_receipt'};
     r.state='succeeded'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
@@ -290,7 +307,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
   function cancel(id, expectedRevision) {
     const r=current(id);
     if (r.stateRevision!==expectedRevision) return {ok:false,reason:'stale_revision'};
-    if (['succeeded','failed','cancelled','denied','expired'].includes(r.state))
+    if (arrayHas(['succeeded','failed','cancelled','denied','expired'], r.state))
       return {ok:false,reason:'terminal'};
     const authorizationRevision = r.stateRevision;
     const permitted = authorized(r, 'cancel');
@@ -298,7 +315,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
     // either an allow or deny decision to a record that changed during policy evaluation.
     if (r.stateRevision!==authorizationRevision) return {ok:false,reason:'stale_revision'};
     if (!permitted) return {ok:false,reason:'denied'};
-    if (['succeeded','failed','cancelled','denied','expired'].includes(r.state))
+    if (arrayHas(['succeeded','failed','cancelled','denied','expired'], r.state))
       return {ok:false,reason:'terminal'};
     r.state='cancelled'; r.stateRevision++;
     return {ok:true,lease:snapshot(r)};
@@ -306,7 +323,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
 
   function expire(id) {
     const r=current(id);
-    if (!['leased','running'].includes(r.state))
+    if (!arrayHas(['leased','running'], r.state))
       return {ok:false,reason:'not_expired'};
     const clockRevision = r.stateRevision;
     const now = readNow();
@@ -339,7 +356,7 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
         return {ok:false,reason:'stale_or_not_expired'};
       if (!receipt) return {ok:false,reason:'verified_receipt_required'};
       receiptKey=stableIdempotencyKey(r.workUnitId,receipt.capabilityRequestId);
-      if (r.receipts.some(x=>x.key===receiptKey))
+      if (arraySome(r.receipts, x=>x.key===receiptKey))
         return {ok:false,reason:'duplicate_effect'};
     }
 
@@ -2607,7 +2624,7 @@ export function runTaskLeaseTests() {
     getOwnPropertyDescriptor(_target,key){
       const current=tokenProxyStore.inspect('wu-token-proxy-reentry');
       const values={...tokenProxyStart.token,stateRevision:current.stateRevision};
-      return tokenProxyKeys.includes(key)
+      return arrayHas(tokenProxyKeys, key)
         ? {configurable:true,enumerable:true,value:values[key]}
         : undefined;
     }
@@ -2653,7 +2670,7 @@ export function runTaskLeaseTests() {
     getOwnPropertyDescriptor(_target,key){
       const current=renewTokenProxyStore.inspect('wu-renew-token-proxy-reentry');
       const values={...renewTokenProxyStart.token,stateRevision:current.stateRevision};
-      return renewTokenProxyKeys.includes(key)
+      return arrayHas(renewTokenProxyKeys, key)
         ? {configurable:true,enumerable:true,value:values[key]}
         : undefined;
     }
