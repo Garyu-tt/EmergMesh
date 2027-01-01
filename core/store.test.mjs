@@ -1230,4 +1230,36 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.finishDelivery(event,ids[winner],receipt),{ok:true,replayed:false});
   assert.deepEqual(s.pending(),[]);
  });
+ test('WAL reader snapshot keeps control state, operation journal and outbox mutually consistent',t=>{
+  const path=fixture(t),reader=new DatabaseSync(path),writer=new DatabaseSync(path);
+  try{
+   reader.exec('BEGIN');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,0);
+   assert.equal(reader.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+   assert.equal(reader.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+   writer.exec('BEGIN IMMEDIATE');
+   writer.prepare('UPDATE control_state SET revision=1,payload=? WHERE id=1').run(
+    JSON.stringify({workspaces:{w:{tenant:'t1',owner:'n2',epoch:2,active:true}}}));
+   writer.prepare('INSERT INTO operations VALUES(?,?,?,?,?,?,?)').run(
+    'consistent-snapshot','t1','admin','move','fingerprint',JSON.stringify({ok:true}),1);
+   writer.prepare('INSERT INTO outbox(id,tenant,kind,revision) VALUES(?,?,?,?)').run(
+    'consistent-snapshot','t1','move',1);
+   writer.exec('COMMIT');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,0);
+   assert.equal(reader.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+   assert.equal(reader.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+   reader.exec('COMMIT');
+   assert.equal(reader.prepare('SELECT revision FROM control_state WHERE id=1').get().revision,1);
+   assert.deepEqual(reader.prepare('SELECT id,revision FROM operations').all(),
+    [{id:'consistent-snapshot',revision:1}]);
+   assert.deepEqual(reader.prepare('SELECT id,revision FROM outbox').all(),
+    [{id:'consistent-snapshot',revision:1}]);
+  }finally{
+   try{reader.exec('ROLLBACK')}catch{}
+   try{writer.exec('ROLLBACK')}catch{}
+   reader.close();
+   writer.close();
+  }
+ });
+
 }
