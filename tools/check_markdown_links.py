@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 LINK = re.compile(r"!?\[[^\]]*\]\((?:<([^>]+)>|([^\s)]+))(?:\s+[^)]*)?\)")
-INLINE_CODE = re.compile(r"(?<!\x60)(\x60+)(?!\x60)(.*?)\1(?!\x60)", re.VERBOSE)
+INLINE_CODE = re.compile(r"(?<!\x60)(\x60+)(?!\x60)(.*?)\1(?!\x60)", re.VERBOSE | re.DOTALL)
 
 
 def without_code(text: str) -> str:
@@ -38,9 +38,13 @@ def without_code(text: str) -> str:
             output.append("\n" if line.endswith(("\n", "\r")) else "")
             continue
 
-        output.append(INLINE_CODE.sub("", line))
+        output.append(line)
 
-    return "".join(output)
+    fenced_text = "".join(output)
+    return INLINE_CODE.sub(
+        lambda match: "\\n" * match.group(0).count("\\n"),
+        fenced_text,
+    )
 
 
 def local_link_errors(root: Path) -> list[str]:
