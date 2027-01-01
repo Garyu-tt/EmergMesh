@@ -109,7 +109,7 @@ function ownDataInput(input) {
   }
 }
 
-export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000, initialFencingTokenForTests = 0} = {}) {
+function createTaskLeaseStoreInternal({clock, authorize = () => true, leaseMs = 1000, initialFencingTokenForTests = 0} = {}) {
   if (typeof clock !== 'function' || !Number.isSafeInteger(leaseMs) || leaseMs <= 0 ||
       !Number.isSafeInteger(initialFencingTokenForTests) || initialFencingTokenForTests < 0)
     throw new TypeError('clock, positive leaseMs and a non-negative safe fencing seed are required');
@@ -408,8 +408,19 @@ function complete(id, supplied, requiredCapabilityRequestIds = []) {
   return Object.freeze({enqueue,acquire,start,renew,commitReceipt,complete,cancel,expire,reconcileRetry,inspect});
 }
 
+export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1000} = {}) {
+  return createTaskLeaseStoreInternal({clock, authorize, leaseMs});
+}
+
 export function runTaskLeaseTests() {
   const tests=[];
+  const publicSeedStore=createTaskLeaseStore({clock:()=>100,leaseMs:10,
+    initialFencingTokenForTests:Number.MAX_SAFE_INTEGER});
+  publicSeedStore.enqueue({workUnitId:'wu-public-seed',digest:'sha256:public-seed',
+    tenantId:'tenant-a',agentPassportId:'agent-a',passportRevision:1,grantId:'grant-a',
+    policyRevision:1,deadline:200,maxAttempts:1});
+  tests.push(['public TaskLease factory cannot inject a fencing seed',
+    publicSeedStore.inspect('wu-public-seed').fencingToken===0]);
   let now=100;
   let allowed=true;
   let lastAuthorizationPhase=null;
@@ -759,7 +770,7 @@ export function runTaskLeaseTests() {
   allowed=true;
   store.enqueue({...base,workUnitId:'wu-3'});
   let exhaustedFenceAuthorizations=0;
-  const exhaustedFenceStore=createTaskLeaseStore({clock:()=>100,leaseMs:10,
+  const exhaustedFenceStore=createTaskLeaseStoreInternal({clock:()=>100,leaseMs:10,
     authorize:()=>{exhaustedFenceAuthorizations++;return true;},
     initialFencingTokenForTests:Number.MAX_SAFE_INTEGER});
   exhaustedFenceStore.enqueue({...base,workUnitId:'wu-fencing-exhausted',deadline:200});
@@ -778,7 +789,7 @@ export function runTaskLeaseTests() {
     !exhaustedFenceCancel.ok && exhaustedFenceCancel.reason==='terminal']);
 
   let nearExhaustionNow=100;
-  const nearExhaustionStore=createTaskLeaseStore({clock:()=>nearExhaustionNow,leaseMs:10,
+  const nearExhaustionStore=createTaskLeaseStoreInternal({clock:()=>nearExhaustionNow,leaseMs:10,
     authorize:()=>true,initialFencingTokenForTests:Number.MAX_SAFE_INTEGER-1});
   nearExhaustionStore.enqueue({...base,workUnitId:'wu-last-safe-fence',deadline:200});
   const lastSafeLease=nearExhaustionStore.acquire('wu-last-safe-fence','worker-last-safe',0);
