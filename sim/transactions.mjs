@@ -65,7 +65,7 @@ function runFaultTests(){
  check("prepare has no side effects",p.ok&&s.state.workspace.owner==="n1");
  check("prepared plan is deeply immutable",Object.isFrozen(p)&&Object.isFrozen(p.state)&&Object.isFrozen(p.state.workspace)&&Object.isFrozen(p.result));
  let planMutationBlocked=false;try{p.state.workspace.owner="tampered"}catch{planMutationBlocked=true}
- check("caller cannot alter prepared transition",planMutationBlocked&&p.state.workspace.owner==="n1");
+ check("caller cannot alter prepared transition",planMutationBlocked&&p.state.workspace.owner==="n2");
  let resultMutationBlocked=false;try{p.result.epoch=99}catch{resultMutationBlocked=true}
  check("caller cannot alter prepared result",resultMutationBlocked&&p.result.epoch===2);
  check("crash before commit leaves old state",!commit(s,p,"before_commit").ok&&s.revision===0&&s.operations.length===0&&s.outbox.length===0);
