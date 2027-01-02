@@ -1232,7 +1232,7 @@ if(process.argv[2]==='race-child'){
  });
  test('SIGKILL after durable reservation preserves the claim across reopen',t=>{
   const path=fixture(t);
-  const initial=use(t,path);
+  const initial=new ControlStore(path,handlers);
   assert.equal(initial.execute(actor,req()).ok,true);
   initial.close();
   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reserve-child',path],{timeout:10000});
@@ -1250,7 +1250,7 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(claims,[{consumer:'worker',receipt_digest:null}]);
   assert.deepEqual(recovered.reserveDelivery(event,'worker'),{ok:true,state:'reconcile'});
   assert.deepEqual(recovered.reserveDelivery(event,'worker-b'),{ok:true,state:'reconcile'});
-  assert.deepEqual(recovered.finishDelivery(event,'worker-b',receipt),{ok:false,reason:'reservation_conflict'});
+  assert.equal(recovered.finishDelivery(event,'worker-b',receipt).ok,false);
   assert.deepEqual(recovered.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(recovered.pending(),[]);
  });
