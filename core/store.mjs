@@ -11,26 +11,29 @@ function asynchronous(value){
  return true;
 }
 
-function canonical(v){
+const MAX_JSON_CONTAINER_DEPTH = 128;
+function canonical(v,depth=0){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
  // Reject proxies before inspecting shape, including revoked array proxies.
  if(isProxy(v))throw Error('invalid_json');
  if(Array.isArray(v)){
+  if(depth>=MAX_JSON_CONTAINER_DEPTH)throw Error('invalid_json');
   // JSON arrays must have an own data value at every index. Never call map
   // on caller-owned arrays; it can skip holes or be overridden.
   const length=v.length,items=[];
   for(let i=0;i<length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
-   items.push(canonical(entry.value));
+   items.push(canonical(entry.value,depth+1));
   }
   return '['+items.join(',')+']';
  }
  if(v&&typeof v==='object'&&Object.getPrototypeOf(v)===Object.prototype){
+  if(depth>=MAX_JSON_CONTAINER_DEPTH)throw Error('invalid_json');
   const fields=Reflect.ownKeys(v);
   const descriptors=Object.getOwnPropertyDescriptors(v);
   if(fields.some(k=>typeof k!=='string'||!descriptors[k].enumerable||!Object.hasOwn(descriptors[k],'value')))throw Error('invalid_json');
-  return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value)).join(',')+'}';
+  return '{'+fields.sort().map(k=>JSON.stringify(k)+':'+canonical(descriptors[k].value,depth+1)).join(',')+'}';
  }
  throw Error('invalid_json');
 }
@@ -40,12 +43,13 @@ function parseDurableJson(text){
  const decoded=JSON.parse(text);
  // A reviver recursively visits every value and can overflow the JS call
  // stack even for finite JSON that the writer successfully serialized.
- const pending=[decoded];
+ const pending=[{value:decoded,depth:0}];
  while(pending.length){
-  const value=pending.pop();
+  const {value,depth}=pending.pop();
   if(typeof value==='number'&&!Number.isFinite(value))throw Error('invalid_json');
   if(value!==null&&typeof value==='object'){
-   for(const child of Object.values(value))pending.push(child);
+   if(depth>=MAX_JSON_CONTAINER_DEPTH)throw Error('invalid_json');
+   for(const child of Object.values(value))pending.push({value:child,depth:depth+1});
   }
  }
  return decoded;
