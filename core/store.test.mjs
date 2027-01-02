@@ -1230,4 +1230,17 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.finishDelivery(event,ids[winner],receipt),{ok:true,replayed:false});
   assert.deepEqual(s.pending(),[]);
  });
+ test('revision overflow refuses a command without durable writes',t=>{
+  const path=fixture(t),s=use(t,path),db=new DatabaseSync(path);
+  try{
+   db.prepare('UPDATE control_state SET revision=? WHERE id=1').run(Number.MAX_SAFE_INTEGER);
+   const command=req('revision-overflow',Number.MAX_SAFE_INTEGER);
+   assert.throws(()=>s.execute(actor,command),/revision_overflow/);
+   assert.deepEqual(s.snapshot(),{revision:Number.MAX_SAFE_INTEGER,state:handlers.initial});
+   assert.deepEqual(s.pending(),[]);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+  }finally{db.close()}
+ });
+
 }
