@@ -98,6 +98,13 @@ if(process.argv[2]==='race-child'){
   assert.throws(()=>new ControlStore(fixture(t),{...handlers,initial:nested(129)}),/invalid_json/);
   const rejectedPath=fixture(t);
   assert.throws(()=>new ControlStore(rejectedPath,{...handlers,initial:nested(129)}),/invalid_json/);
+  const durablePath=fixture(t);
+  const seed=new ControlStore(durablePath,handlers);
+  seed.close();
+  const tamper=new DatabaseSync(durablePath);
+  tamper.prepare('UPDATE control_state SET payload=? WHERE id=1').run(JSON.stringify(nested(129)));
+  tamper.close();
+  assert.throws(()=>new ControlStore(durablePath,handlers),/invalid_control_state/);
   const db=new DatabaseSync(rejectedPath);try{
    assert.deepEqual(meta(db),[0,0]);
    assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
