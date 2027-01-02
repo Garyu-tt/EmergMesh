@@ -1231,3 +1231,17 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.pending(),[]);
  });
 }
+
+
+test('canonical JSON rejects nesting beyond the bounded depth before durable writes',t=>{
+ const path=fixture(t);
+ const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>({ok:true})});cleanup.get(t).push(s);
+ let value=null;
+ for(let depth=0;depth<130;depth++) value={child:value};
+ const command={id:'deep-json',kind:'deep-json',expectedRevision:0,args:{value}};
+ assert.throws(()=>s.execute(actor,command),/invalid_json/);
+ assert.equal(s.snapshot().revision,0);
+ assert.deepEqual(s.pending(),[]);
+ const db=inspect(t,path);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+});
