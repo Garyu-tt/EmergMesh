@@ -1043,7 +1043,6 @@ if(process.argv[2]==='race-child'){
   const path=fixture(t),s=use(t,path);
   assert.equal(s.execute(actor,req()).ok,true);
   assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
-  s.close();
   const outcomes=await race(path,'finish',['worker','worker']);
   assert.ok(outcomes.every(x=>x.ok));
   assert.deepEqual(outcomes.map(x=>x.replayed).sort(),[false,true]);
