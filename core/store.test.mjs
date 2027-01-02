@@ -1257,4 +1257,24 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(recovered.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(recovered.pending(),[]);
  });
+ test('delivery completion rolls back receipt when outbox update aborts',t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  assert.deepEqual(store.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  const db=inspect(t,path);
+  db.exec(`CREATE TRIGGER reject_delivery_completion
+   BEFORE UPDATE OF delivered ON outbox
+   WHEN NEW.delivered=1
+   BEGIN SELECT RAISE(ABORT,'injected_outbox_failure'); END`);
+  assert.throws(()=>store.finishDelivery(event,'worker',receipt),/injected_outbox_failure/);
+  assert.deepEqual(
+   db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row})),
+   [{consumer:'worker',receipt_digest:null}]);
+  assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,0);
+  db.exec('DROP TRIGGER reject_delivery_completion');
+  assert.deepEqual(store.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+  assert.deepEqual(store.pending(),[]);
+ });
+
 }
