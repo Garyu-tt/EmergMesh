@@ -1231,3 +1231,19 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.pending(),[]);
  });
 }
+
+
+test('revision exhaustion rolls back workspace, journal and outbox',t=>{
+ const path=fixture(t);
+ const s=use(t,path);
+ const db=new DatabaseSync(path);
+ try{db.prepare('UPDATE control_state SET revision=? WHERE id=1').run(Number.MAX_SAFE_INTEGER)}finally{db.close()}
+ const before=s.snapshot();
+ assert.equal(before.revision,Number.MAX_SAFE_INTEGER);
+ assert.throws(()=>s.execute(actor,{...req('overflow',Number.MAX_SAFE_INTEGER),args:{workspace:'w',epoch:1,target:'n3',fenced:true}}),/revision_overflow/);
+ assert.deepEqual(s.snapshot(),before);
+ assert.deepEqual(s.pending(),[]);
+ const rows=inspect(t,path);
+ assert.equal(rows.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+ assert.equal(rows.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+});
