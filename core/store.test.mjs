@@ -89,6 +89,20 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('canonical JSON bounds nested container depth without partial writes',t=>{
+  const path=fixture(t);
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:(state,kind,args)=>{state.value=args.value;return {ok:true}}});
+  cleanup.get(t).push(s);
+  const nested=depth=>{let value=null;for(let i=0;i<depth;i++)value={child:value};return value};
+  const accepted={id:'depth-ok',kind:'depth',expectedRevision:0,args:{value:nested(128)}};
+  assert.equal(s.execute(actor,accepted).ok,true);
+  const rejected={id:'depth-too-deep',kind:'depth',expectedRevision:1,args:{value:nested(129)}};
+  assert.throws(()=>s.execute(actor,rejected),/invalid_json/);
+  assert.equal(s.snapshot().revision,1);
+  assert.equal(s.pending().length,1);
+  const db=inspect(t,path);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
