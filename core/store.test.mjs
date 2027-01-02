@@ -89,6 +89,19 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('canonical and durable JSON enforce the same container depth bound',t=>{
+  const nested=depth=>{let value=null;for(let i=0;i<depth;i++)value={child:value};return value};
+  const acceptedPath=fixture(t);
+  const accepted=use(t,acceptedPath);
+  assert.equal(accepted.snapshot().revision,0);
+  assert.throws(()=>new ControlStore(fixture(t),{...handlers,initial:nested(129)}),/invalid_json/);
+  const rejectedPath=fixture(t);
+  assert.throws(()=>new ControlStore(rejectedPath,{...handlers,initial:nested(129)}),/invalid_json/);
+  const db=new DatabaseSync(rejectedPath);try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
