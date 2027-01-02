@@ -46,6 +46,12 @@ function use(t,path){
  cleanup.get(t).push(s);
  return s;
 }
+function closeTracked(t,store){
+ const stores=cleanup.get(t);
+ const index=stores.indexOf(store);
+ if(index!==-1)stores.splice(index,1);
+ store.close();
+}
 function inspect(t,path){
  const db=new DatabaseSync(path,{readOnly:true});
  cleanup.get(t).push(db);
@@ -1234,7 +1240,7 @@ if(process.argv[2]==='race-child'){
  test('SIGKILL reservation stays owned while concurrent recovery workers reconcile',async t=>{
   const path=fixture(t),store=use(t,path);
   assert.equal(store.execute(actor,req()).ok,true);
-  store.close();
+  closeTracked(t,store);
   const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reserve-child',path],{timeout:10000});
   assert.ifError(child.error);
   assert.equal(String(child.stdout).trim(),'crash-phase:after_reservation',String(child.stderr));
