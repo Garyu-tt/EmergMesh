@@ -89,6 +89,19 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('canonical JSON rejects excessive container depth before schema creation',t=>{
+  const path=fixture(t);
+  const initial={};
+  let cursor=initial;
+  for(let i=0;i<129;i++){cursor.child={};cursor=cursor.child;}
+  assert.throws(()=>new ControlStore(path,{...handlers,initial}),/invalid_json/);
+  const db=new DatabaseSync(path);
+  try{
+   assert.equal(db.prepare('PRAGMA application_id').get().application_id,0);
+   assert.equal(db.prepare('PRAGMA user_version').get().user_version,0);
+   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close();}
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
