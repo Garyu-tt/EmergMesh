@@ -93,14 +93,14 @@ if(process.argv[2]==='race-child'){
   const acceptedPath=fixture(t);
   const acceptedInitial={};
   let acceptedCursor=acceptedInitial;
-  for(let i=0;i<128;i++){acceptedCursor.child={};acceptedCursor=acceptedCursor.child;}
+  for(let i=0;i<127;i++){acceptedCursor.child={};acceptedCursor=acceptedCursor.child;}
   const accepted=new ControlStore(acceptedPath,{...handlers,initial:acceptedInitial});
   cleanup.get(t).push(accepted);
   assert.equal(accepted.snapshot().revision,0);
   const path=fixture(t);
   const initial={};
   let cursor=initial;
-  for(let i=0;i<129;i++){cursor.child={};cursor=cursor.child;}
+  for(let i=0;i<128;i++){cursor.child={};cursor=cursor.child;}
   assert.throws(()=>new ControlStore(path,{...handlers,initial}),/invalid_json/);
   const db=new DatabaseSync(path);
   try{
