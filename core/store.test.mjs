@@ -101,8 +101,10 @@ if(process.argv[2]==='race-child'){
 
   const persisted=fixture(t);
   const store=new ControlStore(persisted,{...handlers,initial:nested(128)});
+  cleanup.get(t).push(store);
   assert.deepEqual(store.snapshot().state,nested(128));
   store.close();
+  cleanup.get(t).pop();
   const writer=new DatabaseSync(persisted);
   try{writer.prepare('UPDATE control_state SET payload=? WHERE id=1').run(JSON.stringify(nested(129)))}
   finally{writer.close()}
