@@ -46,3 +46,12 @@ The 0.5.0 model has four synthetic roles, explicit modeled session consent and r
 Known candidate limits include scroll gutter overlap, immediate large-page/panel transitions, a secondary untranslated preset label, repeated Enter submit in a single-line input, incomplete Windows UI Automation, and physical coverage limited to one monitor at 125% scaling. Touch/gamepad and a Linux graphics host are separate work. See the [native guide](https://github.com/Garyu-tt/EmergMesh/blob/4be6f012ab45310113a9019e81b32fd0b968196f/companion/native/README.md) and [PR #1576](https://github.com/Garyu-tt/EmergMesh/pull/1576).
 
 Actual enrollment, trusted identity, consensus/ownership fencing, real VM actions, external outbox reconciliation, audio integration and independently measured recovery remain explicit gates. Passing the offline suite or drawing a network graph cannot establish these capabilities.
+
+
+## Review boundary update — 2 January 2027
+
+The repository's current public README still identifies `d187d56b` as the audited default-branch snapshot and explicitly separates implementation workstreams from `main`. The R04 engineering policy at `architecture/r03-simulator` continues to require independent acceptance, fault/security tests and no protected merge without review.
+
+A current branch inventory contains multiple R04 workstreams, including canonical-depth, blank-schema retry, offline outbox reconciliation and scoped workspace boundary branches. Branch existence is not evidence of a passing test or an accepted PR. In particular, no claim is made here that the depth-bound changes have passed the Node 22.16.0 laboratory suite.
+
+The open PR queue must be evaluated by its actual PR metadata, head SHA, review submissions and required checks. A Ready/non-Draft flag or mergeable result alone is insufficient. This status page does not grant approval and does not authorize merging a stacked PR ahead of its dependency.
