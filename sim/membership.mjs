@@ -17,6 +17,41 @@ function normalizeCapacity(c){
  }catch{return null}
 }
 
+function normalizeStringList(value){
+ try{
+  if(!Array.isArray(value)||Object.getPrototypeOf(value)!==Array.prototype)return null;
+  const descriptors=Object.getOwnPropertyDescriptors(value),length=descriptors.length?.value;
+  if(!Number.isSafeInteger(length)||length>64)return null;
+  const result=[];
+  for(let i=0;i<length;i++){
+   const descriptor=descriptors[String(i)];
+   if(!descriptor||!("value" in descriptor)||!validIdentifier(descriptor.value))return null;
+   result[i]=descriptor.value;
+  }
+  return result;
+ }catch{return null}
+}
+
+function normalizeWorkload(value){
+ try{
+  if(!value||typeof value!=="object"||Array.isArray(value))return null;
+  const proto=Object.getPrototypeOf(value);
+  if(proto!==Object.prototype&&proto!==null)return null;
+  const descriptors=Object.getOwnPropertyDescriptors(value);
+  const allowed=["id","tenant","role","resources","requires","allowedDomains"];
+  if(Object.keys(descriptors).some(key=>!allowed.includes(key)))return null;
+  const read=key=>descriptors[key]&&("value" in descriptors[key])?descriptors[key].value:undefined;
+  const id=read("id"),tenant=descriptors.tenant?read("tenant"):undefined;
+  const role=read("role"),resources=normalizeCapacity(read("resources"));
+  const requires=normalizeStringList(read("requires"));
+  const allowedDomains=descriptors.allowedDomains?normalizeStringList(read("allowedDomains")):undefined;
+  if(!validIdentifier(id)||!validIdentifier(role)||!resources||!requires||
+     (descriptors.tenant&&!validIdentifier(tenant))||
+     (descriptors.allowedDomains&&!allowedDomains))return null;
+  return {id,role,resources,requires,...(tenant!==undefined?{tenant}:{}),...(allowedDomains?{allowedDomains}:{})};
+ }catch{return null}
+}
+
 function invite(p,id,roles,expires){if(!p.quorum||!validIdentifier(id)||p.invites.some(t=>t.id===id)||!Array.isArray(roles)||!roles.every(validIdentifier)||!Number.isFinite(expires))return false;p.invites.push({id,roles:[...new Set(roles)],expires,used:false});return true}
 
 function join(p,request,now){
@@ -34,12 +69,12 @@ function used(p,id){return p.workloads.filter(w=>w.node===id).reduce((a,w)=>{for
 
 function eligible(p,w,n){const u=used(p,n.id);return n.state==="ready"&&n.fresh&&n.roles.includes(w.role)&&w.requires.every(c=>n.capabilities.includes(c))&&(!w.allowedDomains||w.allowedDomains.includes(n.domain))&&Object.keys(u).every(k=>u[k]+w.resources[k]<=n.capacity[k])}
 
-function schedule(p,w){
- let resources;try{resources=normalizeCapacity(w?.resources)}catch{return null}
- if(!p.quorum||!w||!validIdentifier(w.id)||!validIdentifier(w.role)||!resources||!Array.isArray(w.requires)||!w.requires.every(validIdentifier)||p.workloads.some(x=>x.id===w.id))return null;
+function schedule(p,input){
+ const w=normalizeWorkload(input);
+ if(!p.quorum||!w||p.workloads.some(x=>x.id===w.id))return null;
  const choices=p.nodes.filter(n=>eligible(p,w,n)).map(n=>({n,load:used(p,n.id).ram/Math.max(1,n.capacity.ram)})).sort((a,b)=>a.load-b.load||a.n.id.localeCompare(b.n.id));
  if(!choices.length)return null;
- const id=choices[0].n.id;p.workloads.push({...w,resources,requires:[...w.requires],node:id,epoch:1});p.revision++;return id
+ const id=choices[0].n.id;p.workloads.push({...w,node:id,epoch:1});p.revision++;return id
 }
 
 function beginDrain(p,id){const n=p.nodes.find(n=>n.id===id);if(!p.quorum||!n||n.state!=="ready")return false;n.state="draining";p.revision++;return true}
@@ -74,6 +109,12 @@ function runMembershipTests(){
  const workloadCount=p.workloads.length,workloadRevision=p.revision;
  check("throwing resource descriptor trap rejected without scheduling",schedule(p,{...w(91),resources:descriptorTrapResources})===null&&p.workloads.length===workloadCount&&p.revision===workloadRevision);
  check("throwing resource prototype trap rejected without scheduling",schedule(p,{...w(92),resources:prototypeTrapResources})===null&&p.workloads.length===workloadCount&&p.revision===workloadRevision);
+ let workloadIdReads=0;const accessorWorkload={...w(93)};Object.defineProperty(accessorWorkload,"id",{enumerable:true,get(){workloadIdReads++;return "work-93"}});
+ check("workload accessors rejected without execution",schedule(p,accessorWorkload)===null&&workloadIdReads===0&&p.workloads.length===workloadCount&&p.revision===workloadRevision);
+ const descriptorTrapWorkload=new Proxy({...w(94)},{getOwnPropertyDescriptor(target,key){if(key==="role")throw Error("hostile workload descriptor trap");return Reflect.getOwnPropertyDescriptor(target,key)}});
+ check("throwing workload descriptor trap rejected atomically",schedule(p,descriptorTrapWorkload)===null&&p.workloads.length===workloadCount&&p.revision===workloadRevision);
+ const accessorRequires=["kvm"];Object.defineProperty(accessorRequires,"0",{enumerable:true,configurable:true,get(){throw Error("hostile requires getter")}});
+ check("required capability accessors rejected without execution",schedule(p,{...w(95),requires:accessorRequires})===null&&p.workloads.length===workloadCount&&p.revision===workloadRevision);
  check("single node workload",schedule(p,w(0))==="node-0");
  check("single node HA not promised",poolHealth(p).controlRedundancy==="not_guaranteed");
  check("unapproved join denied",!join(p,req(1),1));
