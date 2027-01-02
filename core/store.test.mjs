@@ -175,6 +175,20 @@ if(process.argv[2]==='race-child'){
   }finally{s.close()}
   const reopened=use(t,path);assert.equal(reopened.execute(actor,req()).ok,true);
  });
+ test('canonical arrays reject extra own properties without reading them',t=>{
+  const path=fixture(t);let reads=0,calls=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
+  const command={id:'array-shape',kind:'array',expectedRevision:0,args:{values:[1]}};
+  assert.equal(s.execute(actor,command).ok,true);
+  const hidden=[1];Object.defineProperty(hidden,'note',{enumerable:false,get(){reads++;return 'x'}});
+  const named=[1];named.note='x';
+  const symbolic=[1];symbolic[Symbol('note')]='x';
+  for(const values of [hidden,named,symbolic])
+   assert.deepEqual(s.execute(actor,{...command,args:{values}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(reads,0);assert.equal(calls,1);
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+ });
  test('canonical arrays reject proxies and accessor indices without invoking traps',t=>{
   const path=fixture(t);let calls=0,reads=0;
   const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
