@@ -122,6 +122,22 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,{...command,args:{values:[{a:1,b:2},[null,false],[]]}}).replayed,true);
   assert.deepEqual(s.snapshot().state,{values:[{a:1,b:2},[null,false],[]]});assert.equal(calls,1);
  });
+ test('canonical JSON enforces a bounded container depth without partial writes',t=>{
+  const path=fixture(t);
+  const opts={authorize:()=>true,transition:()=>({ok:true})};
+  const nested=count=>{let value=null;for(let i=0;i<count;i++)value=[value];return value};
+  const accepted=new ControlStore(path,{...opts,initial:{values:nested(127)}});
+  cleanup.get(t).push(accepted);
+  assert.deepEqual(accepted.snapshot(),{revision:0,state:{values:nested(127)}});
+  accepted.close();
+  const rejectedPath=fixture(t);
+  assert.throws(()=>new ControlStore(rejectedPath,{...opts,initial:{values:nested(128)}}),/invalid_json/);
+  const db=new DatabaseSync(rejectedPath);
+  try{
+   assert.deepEqual(meta(db),[0,0]);
+   assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'").get().n,0);
+  }finally{db.close()}
+ });
  for(const target of ['state','result'])test('sparse transition '+target+' rolls back durable writes',t=>{
   const path=fixture(t);let malformed=true;
   const opts={initial:{values:[]},authorize:()=>true,transition:state=>{
