@@ -1188,6 +1188,18 @@ if(process.argv[2]==='race-child'){
   if(failed)throw failed.reason;
   return settled.map(x=>x.value);
  }
+ test('revision exhaustion rolls back state, operation and outbox atomically',t=>{
+  const path=fixture(t),s=use(t,path),db=inspect(t,path);
+  db.prepare('UPDATE control_state SET revision=? WHERE id=1').run(Number.MAX_SAFE_INTEGER);
+  assert.equal(s.snapshot().revision,Number.MAX_SAFE_INTEGER);
+  assert.throws(()=>s.execute(actor,{...req('overflow',Number.MAX_SAFE_INTEGER)}),/revision_overflow/);
+  assert.equal(s.snapshot().revision,Number.MAX_SAFE_INTEGER);
+  assert.equal(s.snapshot().state.workspaces.w.owner,'n1');
+  assert.deepEqual(s.pending(),[]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,0);
+ });
+
  test('independent processes cannot commit two distinct commands at one revision',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
   const ids=['move-a','move-b'];
