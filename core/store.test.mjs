@@ -64,7 +64,7 @@ if(process.argv[2]==='race-child'){
  process.once('message',message=>{
   try{
    assert.equal(message,'go');
-   const result=mode==='claim'?s.reserveDelivery(event,identity):s.execute(actor,req(identity));
+   const result=mode==='claim'?s.reserveDelivery(event,identity):mode==='conflict'?(()=>{const input=JSON.parse(identity);return s.execute(actor,{...req(input.id),args:{...req().args,target:input.target}})})():s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
   }finally{s.close();process.disconnect()}
  });
@@ -1216,6 +1216,22 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.pending().length,1);
   assert.equal(s.pending()[0].id,ids[winner]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+ });
+ test('independent processes cannot reuse one command ID with different payloads',async t=>{
+  const path=fixture(t);new ControlStore(path,handlers).close();
+  const inputs=[{id:'shared-command',target:'node-a'},{id:'shared-command',target:'node-b'}];
+  const results=await race(path,'conflict',inputs.map(value=>JSON.stringify(value)));
+  const winner=results.findIndex(result=>result.ok);
+  assert.notEqual(winner,-1);
+  assert.equal(results.filter(result=>result.ok).length,1);
+  assert.deepEqual(results[1-winner],{ok:false,reason:'id_conflict'});
+  const store=use(t,path),db=inspect(t,path);
+  assert.equal(store.snapshot().revision,1);
+  assert.equal(store.snapshot().state.workspaces.w.owner,inputs[winner].target);
+  assert.equal(store.pending().length,1);
+  assert.equal(store.pending()[0].id,'shared-command');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
  });
  test('independent processes replay one identical command without duplicate writes',async t=>{
   const path=fixture(t);new ControlStore(path,handlers).close();
