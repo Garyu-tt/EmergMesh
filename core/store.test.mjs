@@ -1249,7 +1249,7 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(results.map(result=>result.state),['reconcile','reconcile']);
   assert.ok(results.every(result=>result.ok));
   const db=inspect(t,path);
-  const claims=db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all();
+  const claims=db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all().map(row=>({...row}));
   assert.deepEqual(claims,[{id:event.id,consumer:'worker',receipt_digest:null}]);
   const recovered=use(t,path);
   assert.deepEqual(recovered.finishDelivery(event,'recovery-a',receipt),{ok:false,reason:'rejected'});
