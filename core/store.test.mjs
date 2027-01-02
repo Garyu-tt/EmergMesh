@@ -60,11 +60,11 @@ CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY REFERENCES operations(id)
 const meta=db=>[db.prepare('PRAGMA application_id').get().application_id,db.prepare('PRAGMA user_version').get().user_version];
 if(process.argv[2]==='race-child'){
  const s=new ControlStore(process.argv[3],handlers);
- const [mode,identity]=process.argv.slice(4);
+ const [mode,identity,target]=process.argv.slice(4);
  process.once('message',message=>{
   try{
    assert.equal(message,'go');
-   const result=mode==='claim'?s.reserveDelivery(event,identity):s.execute(actor,req(identity));
+   const result=mode==='claim'?s.reserveDelivery(event,identity):s.execute(actor,mode==='conflict'?{...req(identity),args:{...req(identity).args,target}}:req(identity));
    console.log(JSON.stringify(result));
   }finally{s.close();process.disconnect()}
  });
@@ -1158,10 +1158,10 @@ if(process.argv[2]==='race-child'){
 
  // Each child opens its own SQLite connection before the parent releases both.
  // This proves cross-process outcomes, not a deterministic overlap of locks.
- async function race(path,mode,identities){
+ async function race(path,mode,identities,targets){
   const children=[],ready=new Set();
   const jobs=identities.map((identity,index)=>new Promise((resolve,reject)=>{
-   const c=spawn(process.execPath,[fileURLToPath(import.meta.url),'race-child',path,mode,identity],
+   const c=spawn(process.execPath,[fileURLToPath(import.meta.url),'race-child',path,mode,identity,targets?.[index]??'n2'],
     {stdio:['ignore','pipe','pipe','ipc'],timeout:15000});
    children.push(c);
    let stdout='',stderr='',failure;
@@ -1213,6 +1213,23 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.snapshot().revision,1);
   assert.equal(s.pending().length,1);
   assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+ });
+ test('independent processes reject reuse of one command ID with a different payload',async t=>{
+  const path=fixture(t);new ControlStore(path,handlers).close();
+  const results=await race(path,'conflict',['same-command','same-command'],['n2','n3']);
+  assert.equal(results.filter(r=>r.ok&&!r.replayed).length,1);
+  assert.equal(results.filter(r=>!r.ok&&r.reason==='id_conflict').length,1);
+  const winner=results.findIndex(r=>r.ok);
+  const loser=results[1-winner];
+  assert.deepEqual(loser,{ok:false,reason:'id_conflict'});
+  const s=use(t,path),db=inspect(t,path);
+  assert.equal(s.snapshot().revision,1);
+  assert.equal(s.snapshot().state.workspaces.w.epoch,2);
+  assert.equal(s.snapshot().state.workspaces.w.owner,results[winner].result.owner??(winner===0?'n2':'n3'));
+  assert.equal(db.prepare('SELECT count(*) AS n FROM operations').get().n,1);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM outbox').get().n,1);
+  assert.equal(s.pending().length,1);
+  assert.equal(s.pending()[0].id,'same-command');
  });
  test('independent processes acquire only one durable delivery claim',async t=>{
   const path=fixture(t),s=use(t,path);
