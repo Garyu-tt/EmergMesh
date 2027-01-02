@@ -12,8 +12,8 @@ function asynchronous(value){
 }
 
 function canonical(v,depth=0){
- if(depth>128)throw Error('invalid_json');
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
+ if(depth>=128)throw Error('invalid_json');
  // Reject proxies before inspecting shape, including revoked array proxies.
  if(isProxy(v))throw Error('invalid_json');
  if(Array.isArray(v)){
