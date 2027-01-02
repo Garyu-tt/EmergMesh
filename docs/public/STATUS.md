@@ -1,6 +1,19 @@
 # Status and evidence
 
-Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
+Snapshot: 2 January 2027. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
+
+## Current public review boundary — 2 January 2027
+
+The default branch remains a documentation/project-definition snapshot; the implementation sources referenced below live on separately pinned work branches. Do not infer that an open pull request or a successful branch check has been merged into `main`.
+
+| Pull request | Observed state | Review boundary |
+| --- | --- | --- |
+| [#1721 — repository-local Markdown link checker](https://github.com/Garyu-tt/EmergMesh/pull/1721) | Open, non-Draft, mergeable at the current lookup | Targets `main`; no submitted review was present in the fetched review list. |
+| [#1751 — reject symlinked Markdown sources](https://github.com/Garyu-tt/EmergMesh/pull/1751) | Open, non-Draft, mergeable at the current lookup | Stacked on the QA branch for #1721, not directly on `main`; no submitted review was present. |
+| [#1799 — Unicode receipt-control regression](https://github.com/Garyu-tt/EmergMesh/pull/1799) | Open, non-Draft, not mergeable | Stacked on `chat/run14-fix-reconcile-control-regex`; it is not a standalone candidate for `main`. |
+| [#2063–#2071 — R04 SQLite review series](https://github.com/Garyu-tt/EmergMesh/pulls) | Open Draft work | Laboratory work remains separate from the default-branch source snapshot. |
+
+This is a point-in-time queue observation, not an approval or a claim that the listed checks still describe the latest head. Sourcery/review-bot output is not used as independent acceptance. No merge or production-readiness conclusion follows from this table.
 
 ## Source ledger
 
