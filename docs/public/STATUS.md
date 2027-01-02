@@ -1,6 +1,20 @@
 # Status and evidence
 
-Snapshot: 18 December 2026. **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
+Snapshot: 18 December 2026.
+
+## Review snapshot — 2 January 2027
+
+This dated queue check is separate from the 18 December 2026 source ledger above. It records open review work, not merged capability or a new laboratory acceptance.
+
+| Repository work | Observed state | Acceptance boundary |
+| --- | --- | --- |
+| Motes receipt Unicode controls, [PR #2072](https://github.com/Garyu-tt/EmergMesh/pull/2072) | Open, ready, based on the #1799 workstream | No independent submitted approval recorded; retain its existing review gate |
+| Strict WorkUnit JSON depth, [PR #1748](https://github.com/Garyu-tt/EmergMesh/pull/1748) | Open, ready, based on a dedicated WorkUnit branch | Test-only; parent/base chain and exact-head evidence must be reviewed before integration |
+| Markdown symlink protection, [PR #1751](https://github.com/Garyu-tt/EmergMesh/pull/1751) | Open, ready, stacked on #1721 | Its reported Ubuntu checks are branch-specific; review the full stack before integration |
+| R04 snapshot isolation, [PR #2071](https://github.com/Garyu-tt/EmergMesh/pull/2071) | Draft | Not eligible for merge |
+
+No PR is treated as accepted solely because it is mergeable or reports a green workflow. A merge still requires the repository's protected-branch conditions, correct stack order, exact-head checks and independent approval where required. The default branch remains a documentation-oriented snapshot; R04 implementation and acceptance work remains on its separate laboratory branch.
+ **Design, offline laboratory and native UI candidates; no established production deployment.** The source branches are separate workstreams, not a single assembled operational system.
 
 ## Source ledger
 
