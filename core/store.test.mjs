@@ -89,6 +89,22 @@ if(process.argv[2]==='race-child'){
  s.close();
  process.exit(0);
 }else{
+ test('canonical arrays reject enumerable side properties and symbols without getters',t=>{
+  const path=fixture(t);let reads=0,calls=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,transition:()=>{calls++;return {ok:true}}});cleanup.get(t).push(s);
+  const command={id:'array-shape',kind:'array',expectedRevision:0,args:{values:[1]}};
+  assert.equal(s.execute(actor,command).ok,true);
+  const extra=[1];extra.note='not-json';
+  const accessor=[1];Object.defineProperty(accessor,'note',{enumerable:true,get(){reads++;return 2}});
+  const symbol=[1];symbol[Symbol('extra')]=2;
+  for(const values of [extra,accessor,symbol])
+   assert.deepEqual(s.execute(actor,{...command,args:{values}}),{ok:false,reason:'invalid_payload'});
+  assert.equal(reads,0);assert.equal(calls,1);
+  assert.equal(s.execute(actor,command).replayed,true);
+  assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
+  const nonEnumerable=[1];Object.defineProperty(nonEnumerable,'note',{value:2});
+  assert.equal(s.execute(actor,{...command,id:'non-enumerable',args:{values:nonEnumerable}}).ok,true);
+ });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
