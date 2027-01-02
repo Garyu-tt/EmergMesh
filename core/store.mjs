@@ -4,7 +4,7 @@ import {initializeSchema} from './schema.mjs';
 
 function canonical(v){
  if(v===null||typeof v==='string'||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return JSON.stringify(v);
- if(Array.isArray(v))return '['+v.map(canonical).join(',')+']';
+ if(Array.isArray(v)){const items=[];for(let i=0;i<v.length;i++){if(!Object.prototype.hasOwnProperty.call(v,i))throw Error('invalid_json');items.push(canonical(v[i]));}return '['+items.join(',')+']';}
  if(v&&Object.getPrototypeOf(v)===Object.prototype)return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
  throw Error('invalid_json');
 }
