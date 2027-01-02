@@ -1,0 +1,23 @@
+name: R04 array canonicalization regression
+on:
+  push:
+    branches:
+      - fix/r04-reject-array-extra-properties-r01
+    paths:
+      - 'core/store.mjs'
+      - 'core/store.test.mjs'
+      - '.github/workflows/r04-array-shape.yml'
+  pull_request:
+    paths:
+      - 'core/store.mjs'
+      - 'core/store.test.mjs'
+      - '.github/workflows/r04-array-shape.yml'
+jobs:
+  node-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test core/store.test.mjs
