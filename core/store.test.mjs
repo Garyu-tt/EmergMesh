@@ -92,7 +92,8 @@ if(process.argv[2]==='race-child'){
  test('canonical and durable JSON enforce the same container depth bound',t=>{
   const nested=depth=>{let value=null;for(let i=0;i<depth;i++)value={child:value};return value};
   const acceptedPath=fixture(t);
-  const accepted=use(t,acceptedPath);
+  const accepted=new ControlStore(acceptedPath,{...handlers,initial:nested(128)});
+  cleanup.get(t).push(accepted);
   assert.equal(accepted.snapshot().revision,0);
   assert.throws(()=>new ControlStore(fixture(t),{...handlers,initial:nested(129)}),/invalid_json/);
   const rejectedPath=fixture(t);
