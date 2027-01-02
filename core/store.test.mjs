@@ -102,8 +102,9 @@ if(process.argv[2]==='race-child'){
   assert.equal(reads,0);assert.equal(calls,1);
   assert.equal(s.execute(actor,command).replayed,true);
   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
-  const nonEnumerable=[1];Object.defineProperty(nonEnumerable,'note',{value:2});
+  const nonEnumerable=[1];Object.defineProperty(nonEnumerable,'note',{get(){reads++;return 2}});
   assert.equal(s.execute(actor,{...command,id:'non-enumerable',expectedRevision:1,args:{values:nonEnumerable}}).ok,true);
+  assert.equal(reads,0);
  });
  test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
