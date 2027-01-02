@@ -64,7 +64,7 @@ if(process.argv[2]==='race-child'){
  process.once('message',message=>{
   try{
    assert.equal(message,'go');
-   const result=mode==='claim'?s.reserveDelivery(event,identity):s.execute(actor,req(identity));
+   const result=mode==='claim'?s.reserveDelivery(event,identity):mode==='finish'?s.finishDelivery(event,identity,receipt):s.execute(actor,req(identity));
    console.log(JSON.stringify(result));
   }finally{s.close();process.disconnect()}
  });
@@ -1039,6 +1039,22 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(reopened.pending(),[]);
  });
+ test('concurrent same-owner delivery completion is idempotent across processes',async t=>{
+  const path=fixture(t),s=use(t,path);
+  assert.equal(s.execute(actor,req()).ok,true);
+  assert.deepEqual(s.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
+  s.close();
+  const outcomes=await race(path,'finish',['worker','worker']);
+  assert.ok(outcomes.every(x=>x.ok));
+  assert.deepEqual(outcomes.map(x=>x.replayed).sort(),[false,true]);
+  const reopened=use(t,path),db=inspect(t,path);
+  assert.equal(db.prepare('SELECT delivered FROM outbox WHERE id=?').get(event.id).delivered,1);
+  assert.deepEqual({...db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts WHERE id=?').get(event.id)},
+   {consumer:'worker',receipt_digest:receipt});
+  assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:true});
+  assert.deepEqual(reopened.pending(),[]);
+ });
+
  test('SIGKILL after reservation leaves ambiguous outcome for reconciliation',t=>{
   const path=fixture(t),s=new ControlStore(path,handlers);s.execute(actor,req());s.close();
   const c=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reserve-child',path],{timeout:10000});
