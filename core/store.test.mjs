@@ -90,6 +90,13 @@ if(process.argv[2]==='race-child'){
  process.exit(0);
 }else{
  test('canonical JSON rejects excessive container depth before schema creation',t=>{
+  const acceptedPath=fixture(t);
+  const acceptedInitial={};
+  let acceptedCursor=acceptedInitial;
+  for(let i=0;i<128;i++){acceptedCursor.child={};acceptedCursor=acceptedCursor.child;}
+  const accepted=new ControlStore(acceptedPath,{...handlers,initial:acceptedInitial});
+  cleanup.get(t).push(accepted);
+  assert.equal(accepted.snapshot().revision,0);
   const path=fixture(t);
   const initial={};
   let cursor=initial;
