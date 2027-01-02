@@ -31,7 +31,7 @@ function sameTuple(record, token) {
 
 function canonicalReceiptId(value) {
   return typeof value === 'string' && value.length > 0 &&
-    value === value.trim() && !/[\u0000-\u001f\u007f-\u009f]/u.test(value);
+    value === value.trim() && !/[\u0000-\u001f\u007f-\u009f\p{Cf}]/u.test(value);
 }
 
 function ownReconciliationReceipt(input) {
@@ -641,7 +641,7 @@ export function runTaskLeaseTests() {
   tests.push(['revoked reconciliation receipt Proxy fails closed without mutation',
     !revokedReceiptResult.ok&&revokedReceiptResult.reason==='verified_receipt_required'&&
     store.inspect('wu-reconcile-accessor').stateRevision===reconcileBefore.stateRevision]);
-  for (const invalidId of [' cap-control', 'cap-control ', 'cap\u0085control', 'cap\u009fcontrol', 'cap\u0007control']) {
+  for (const invalidId of [' cap-control', 'cap-control ', 'cap\u0085control', 'cap\u009fcontrol', 'cap\u0007control', 'cap\u200bcontrol', 'cap\u202econtrol']) {
     for (const field of ['capabilityRequestId', 'receiptId']) {
       const invalidReceipt = {capabilityRequestId:'cap-valid',receiptId:'receipt-valid'};
       invalidReceipt[field] = invalidId;
