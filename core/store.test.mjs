@@ -95,7 +95,6 @@ if(process.argv[2]==='race-child'){
   const accepted=new ControlStore(acceptedPath,{...handlers,initial:nested(128)});
   cleanup.get(t).push(accepted);
   assert.equal(accepted.snapshot().revision,0);
-  assert.throws(()=>new ControlStore(fixture(t),{...handlers,initial:nested(129)}),/invalid_json/);
   const rejectedPath=fixture(t);
   assert.throws(()=>new ControlStore(rejectedPath,{...handlers,initial:nested(129)}),/invalid_json/);
   const durablePath=fixture(t);
