@@ -16,9 +16,14 @@ function canonical(v){
  // Reject proxies before inspecting shape, including revoked array proxies.
  if(isProxy(v))throw Error('invalid_json');
  if(Array.isArray(v)){
-  // JSON arrays must have an own data value at every index. Never call map
-  // on caller-owned arrays; it can skip holes or be overridden.
-  const length=v.length,items=[];
+  // JSON arrays have only indexed elements and the intrinsic length field.
+  // Reject hidden, symbolic and named properties instead of silently dropping
+  // them from the canonical representation.
+  const length=v.length,keys=Reflect.ownKeys(v),items=[];
+  if(keys.length!==length+1||keys.some(k=>k!=='length'&&
+   (typeof k!=='string'||!/^(0|[1-9][0-9]*)$/.test(k)||Number(k)>=length)))
+   throw Error('invalid_json');
+  // Never call map on caller-owned arrays; it can skip holes or be overridden.
   for(let i=0;i<length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
