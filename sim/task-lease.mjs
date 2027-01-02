@@ -225,7 +225,7 @@ export function createTaskLeaseStore({clock, authorize = () => true, leaseMs = 1
       const descriptor = descriptors[String(index)];
       if (!descriptor || descriptor.enumerable !== true ||
           !Object.prototype.hasOwnProperty.call(descriptor, 'value') ||
-          typeof descriptor.value !== 'string' || !descriptor.value.trim()) return null;
+          typeof descriptor.value !== 'string' || !canonicalReceiptId(descriptor.value)) return null;
       result.push(descriptor.value);
     }
     return result;
@@ -611,6 +611,16 @@ export function runTaskLeaseTests() {
     store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision &&
     store.inspect('wu-5').receipts.length===completionBeforeHostileInput.receipts.length]);
 
+  for (const invalidRequiredId of ['cap-5\\u200b', 'cap-5\\u202e', 'cap-5\\ud800', 'cap-5\\udfff']) {
+    const beforeInvalidRequired = store.inspect('wu-5');
+    const invalidRequiredResult = store.complete('wu-5', fifthStart.token, [invalidRequiredId]);
+    const afterInvalidRequired = store.inspect('wu-5');
+    tests.push(['complete rejects non-canonical required effect IDs without mutation',
+      invalidRequiredResult.reason === 'invalid_required_effects' &&
+      afterInvalidRequired.state === beforeInvalidRequired.state &&
+      afterInvalidRequired.stateRevision === beforeInvalidRequired.stateRevision &&
+      afterInvalidRequired.receipts.length === beforeInvalidRequired.receipts.length]);
+  }
   const fifthEffect=store.commitReceipt('wu-5',fifthStart.token,'cap-5','receipt-5');
   const fifthDone=store.complete('wu-5',fifthEffect.token,['cap-5']);
   tests.push(['running task succeeds after verified receipts',fifthDone.ok&&fifthDone.lease.state==='succeeded']);
