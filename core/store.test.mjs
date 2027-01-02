@@ -150,4 +150,14 @@ if(process.argv[2]==='crash-child'){
   assert.equal(r.snapshot().revision,committed?1:0);assert.equal(r.pending().length,committed?1:0);assert.equal(r.snapshot().state.workspaces.w.owner,committed?'n2':'n1');
   const retry=r.execute(actor,req());assert.equal(retry.ok,true);assert.equal(retry.replayed===true,committed);assert.equal(r.snapshot().revision,1);assert.equal(r.pending().length,1);
  });
+ test('reject sparse arrays before opening a write transaction',t=>{
+  const s=use(t,fixture(t));
+  const sparse=[];sparse.length=1;
+  const result=s.execute(actor,{...req(),args:{...req().args,extra:sparse}});
+  assert.deepEqual(result,{ok:false,reason:'invalid_payload'});
+  assert.equal(s.snapshot().revision,0);
+  assert.equal(s.snapshot().state.workspaces.w.owner,'n1');
+  assert.deepEqual(s.pending(),[]);
+ });
+
 }
