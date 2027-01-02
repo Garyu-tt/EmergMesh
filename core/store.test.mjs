@@ -1034,7 +1034,7 @@ if(process.argv[2]==='race-child'){
   assert.ok(outcomes.every(x=>x.ok&&x.state==='reconcile'));
   const reopened=use(t,path),db=inspect(t,path);
   const claims=db.prepare('SELECT consumer,receipt_digest FROM delivery_receipts').all();
-  assert.deepEqual(claims,[{consumer:'worker',receipt_digest:null}]);
+  assert.deepEqual(claims.map(row=>({...row})),[{consumer:'worker',receipt_digest:null}]);
   assert.equal(reopened.finishDelivery(event,'parallel',receipt).ok,false);
   assert.deepEqual(reopened.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
   assert.deepEqual(reopened.pending(),[]);
