@@ -61,6 +61,17 @@ if(process.argv[2]==='crash-child'){
  test('authorization precedes replay and tenant isolation',t=>{
   const s=use(t,fixture(t));assert.equal(s.execute(actor,req()).ok,true);assert.equal(s.execute({...actor,allowed:false},req()).reason,'authorization');assert.equal(s.execute({...actor,tenant:'t2'},req()).reason,'authorization');
  });
+ test('request accessors are rejected without invoking getters or mutating state',t=>{
+  const s=use(t,fixture(t));
+  let reads=0;
+  const args={workspace:'w',epoch:1,fenced:true};
+  Object.defineProperty(args,'target',{enumerable:true,configurable:true,get(){reads++;return 'n2'}});
+  assert.equal(s.execute(actor,{...req(),args}).reason,'invalid_payload');
+  assert.equal(reads,0);
+  assert.equal(s.snapshot().revision,0);
+  assert.deepEqual(s.snapshot().state,handlers.initial);
+  assert.deepEqual(s.pending(),[]);
+ });
  test('ID collision and stale revision',t=>{
   const s=use(t,fixture(t));s.execute(actor,req());assert.equal(s.execute(actor,{...req(),args:{...req().args,target:'n3'}}).reason,'id_conflict');assert.equal(s.execute(actor,req('new')).reason,'revision_conflict');
  });
