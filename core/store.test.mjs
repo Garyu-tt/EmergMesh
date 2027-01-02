@@ -106,7 +106,25 @@ if(process.argv[2]==='race-child'){
   assert.equal(s.execute(actor,{...command,id:'non-enumerable',expectedRevision:1,args:{values:nonEnumerable}}).ok,true);
   assert.equal(reads,0);
  });
- test('sparse initial state is refused before schema creation',t=>{
+ test('non-enumerable array accessors are ignored without execution',t=>{
+  const path=fixture(t);let reads=0,calls=0;
+  const s=new ControlStore(path,{initial:{},authorize:()=>true,
+    transition:(state,kind,args)=>{calls++;state.values=args.values;return {ok:true}}});
+  cleanup.get(t).push(s);
+  const values=[1];
+  Object.defineProperty(values,'note',{get(){reads++;return 'hidden'}});
+  const command={id:'hidden-array-property',kind:'array',expectedRevision:0,args:{values}};
+  assert.equal(s.execute(actor,command).ok,true);
+  assert.equal(reads,0);
+  assert.equal(calls,1);
+  assert.deepEqual(s.snapshot().state,{values:[1]});
+  assert.equal(s.execute(actor,{...command,args:{values:[1]}}).replayed,true);
+  assert.equal(reads,0);
+  assert.equal(calls,1);
+  assert.equal(s.snapshot().revision,1);
+  assert.equal(s.pending().length,1);
+});
+test('sparse initial state is refused before schema creation',t=>{
   const path=fixture(t);
   const opts={authorize:()=>true,transition:()=>({ok:true})};
   for(const values of [Array(1),[1,,2]])
