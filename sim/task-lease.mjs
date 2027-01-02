@@ -611,7 +611,7 @@ export function runTaskLeaseTests() {
     store.inspect('wu-5').stateRevision===completionBeforeHostileInput.stateRevision &&
     store.inspect('wu-5').receipts.length===completionBeforeHostileInput.receipts.length]);
 
-  for (const invalidRequiredId of ['cap-5\\u200b', 'cap-5\\u202e', 'cap-5\\ud800', 'cap-5\\udfff']) {
+  for (const invalidRequiredId of ['cap-5\u200b', 'cap-5\u202e', 'cap-5\ud800', 'cap-5\udfff']) {
     const beforeInvalidRequired = store.inspect('wu-5');
     const invalidRequiredResult = store.complete('wu-5', fifthStart.token, [invalidRequiredId]);
     const afterInvalidRequired = store.inspect('wu-5');
