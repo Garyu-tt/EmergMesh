@@ -149,6 +149,10 @@ if(process.argv[2]==='race-child'){
    new Proxy({...args},{getPrototypeOf(target){traps++;return Reflect.getPrototypeOf(target)}})
   ];
   for(const value of malformed)assert.equal(s.execute(actor,{...req(),args:value}).reason,'invalid_payload');
+  // Array indices are inspected as own data descriptors; getters must never run.
+  const indexed=Array(1);
+  Object.defineProperty(indexed,'0',{enumerable:true,configurable:true,get(){reads++;return 'n2'}});
+  assert.equal(s.execute(actor,{...req(),args:{...args,values:indexed}}).reason,'invalid_payload');
   assert.equal(reads,0);assert.equal(traps,0);
   assert.equal(s.snapshot().revision,1);assert.equal(s.pending().length,1);
   assert.equal(s.execute(actor,{...req(),args:Object.freeze({...args})}).replayed,true);
