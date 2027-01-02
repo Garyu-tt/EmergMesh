@@ -1261,7 +1261,8 @@ if(process.argv[2]==='race-child'){
   const path=fixture(t),store=use(t,path);
   assert.equal(store.execute(actor,req()).ok,true);
   assert.deepEqual(store.reserveDelivery(event,'worker'),{ok:true,state:'reserved'});
-  const db=inspect(t,path);
+  const db=new DatabaseSync(path);
+  cleanup.get(t).push(db);
   db.exec(`CREATE TRIGGER reject_delivery_completion
    BEFORE UPDATE OF delivered ON outbox
    WHEN NEW.delivered=1
