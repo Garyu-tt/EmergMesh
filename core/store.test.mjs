@@ -1230,4 +1230,31 @@ if(process.argv[2]==='race-child'){
   assert.deepEqual(s.finishDelivery(event,ids[winner],receipt),{ok:true,replayed:false});
   assert.deepEqual(s.pending(),[]);
  });
+
+ test('SIGKILL reservation stays owned while concurrent recovery workers reconcile',async t=>{
+  const path=fixture(t),store=use(t,path);
+  assert.equal(store.execute(actor,req()).ok,true);
+  store.close();
+  const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'reserve-child',path],{timeout:10000});
+  assert.ifError(child.error);
+  assert.equal(String(child.stdout).trim(),'crash-phase:after_reservation',String(child.stderr));
+  if(process.platform==='win32'){
+   assert.equal(child.signal,null);
+   assert.equal(child.status,1,String(child.stderr));
+  }else{
+   assert.equal(child.signal,'SIGKILL',String(child.stderr));
+   assert.equal(child.status,null);
+  }
+  const results=await race(path,'claim',['recovery-a','recovery-b']);
+  assert.deepEqual(results.map(result=>result.state),['reconcile','reconcile']);
+  assert.ok(results.every(result=>result.ok));
+  const db=inspect(t,path);
+  const claims=db.prepare('SELECT id,consumer,receipt_digest FROM delivery_receipts').all();
+  assert.deepEqual(claims,[{id:event.id,consumer:'worker',receipt_digest:null}]);
+  const recovered=use(t,path);
+  assert.deepEqual(recovered.finishDelivery(event,'recovery-a',receipt),{ok:false,reason:'rejected'});
+  assert.deepEqual(recovered.finishDelivery(event,'recovery-b',receipt),{ok:false,reason:'rejected'});
+  assert.deepEqual(recovered.finishDelivery(event,'worker',receipt),{ok:true,replayed:false});
+  assert.deepEqual(recovered.pending(),[]);
+ });
 }
