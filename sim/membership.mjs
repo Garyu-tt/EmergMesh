@@ -69,6 +69,11 @@ function runMembershipTests(){
  check("single node bootstrap",add(0)&&poolHealth(p).nodes===1);
  let workloadGetterReads=0;const accessorResources={cpu:2,disk:10,gpu:0};Object.defineProperty(accessorResources,"ram",{enumerable:true,get(){workloadGetterReads++;return 4}});
  check("workload resource accessors rejected without execution",schedule(p,{...w(90),resources:accessorResources})===null&&workloadGetterReads===0);
+ const descriptorTrapResources=new Proxy({ram:4,cpu:2,disk:10,gpu:0},{getOwnPropertyDescriptor(target,key){if(key==="ram")throw Error("hostile resource descriptor trap");return Reflect.getOwnPropertyDescriptor(target,key)}});
+ const prototypeTrapResources=new Proxy({ram:4,cpu:2,disk:10,gpu:0},{getPrototypeOf(){throw Error("hostile resource prototype trap")}});
+ const workloadCount=p.workloads.length,workloadRevision=p.revision;
+ check("throwing resource descriptor trap rejected without scheduling",schedule(p,{...w(91),resources:descriptorTrapResources})===null&&p.workloads.length===workloadCount&&p.revision===workloadRevision);
+ check("throwing resource prototype trap rejected without scheduling",schedule(p,{...w(92),resources:prototypeTrapResources})===null&&p.workloads.length===workloadCount&&p.revision===workloadRevision);
  check("single node workload",schedule(p,w(0))==="node-0");
  check("single node HA not promised",poolHealth(p).controlRedundancy==="not_guaranteed");
  check("unapproved join denied",!join(p,req(1),1));
