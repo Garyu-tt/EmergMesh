@@ -19,6 +19,18 @@ function canonical(v){
   // JSON arrays must have an own data value at every index. Never call map
   // on caller-owned arrays; it can skip holes or be overridden.
   const length=v.length,items=[];
+  // JSON arrays have indexed elements only. Reject enumerable side-channel
+  // properties and symbols without reading them or invoking accessors.
+  for(const key of Reflect.ownKeys(v)){
+   if(typeof key==='symbol')throw Error('invalid_json');
+   if(key==='length')continue;
+   const index=String(Number(key));
+   const isIndex=index===key&&Number.isInteger(Number(key))&&
+    Number(key)>=0&&Number(key)<length&&Number(key)<4294967295;
+   const descriptor=Object.getOwnPropertyDescriptor(v,key);
+   if(!descriptor)throw Error('invalid_json');
+   if(!isIndex&&descriptor.enumerable)throw Error('invalid_json');
+  }
   for(let i=0;i<length;i++){
    const entry=Object.getOwnPropertyDescriptor(v,String(i));
    if(!entry||!Object.hasOwn(entry,'value'))throw Error('invalid_json');
