@@ -129,7 +129,6 @@ if(process.argv[2]==='race-child'){
   const accepted=new ControlStore(path,{...opts,initial:{values:nested(127)}});
   cleanup.get(t).push(accepted);
   assert.deepEqual(accepted.snapshot(),{revision:0,state:{values:nested(127)}});
-  accepted.close();
   const rejectedPath=fixture(t);
   assert.throws(()=>new ControlStore(rejectedPath,{...opts,initial:{values:nested(128)}}),/invalid_json/);
   const db=new DatabaseSync(rejectedPath);
